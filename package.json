@@ -1,0 +1,30 @@
+{
+  "name": "figuraria",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "scripts": {
+    "build:whatsapp": "vite build --config vite.whatsapp.config.js",
+    "migrate": "node --env-file-if-exists=.env src/migrate.ts",
+    "start": "node --env-file-if-exists=.env src/server.ts",
+    "worker": "node --env-file-if-exists=.env src/worker.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "baileys": "7.0.2",
+    "idb-keyval": "6.3.0",
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/pg": "^8",
+    "stream-browserify": "^3.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.8",
+    "vite-plugin-node-polyfills": "^0.28.0"
+  }
+}

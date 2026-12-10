@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.pnpm-store/
+coverage/
+/.local-tls/
+/.tools/
+/.local-whatsapp/
+/.local-billing/
+*.log

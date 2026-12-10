@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101413">
+  <meta name="description" content="Crie figurinhas para WhatsApp com seu próprio editor de fotos.">
+  <title>Figuraria · Seu estúdio de figurinhas</title>
+  <link rel="icon" type="image/svg+xml" href="/figuraria-mark.svg">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+  <script src="/billing.js" defer></script>
+  <script src="/receive.js" type="module"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Figuraria, início">
+      <img src="/figuraria-logo.svg" alt="" width="220" height="50">
+    </a>
+    <nav aria-label="Navegação principal"><a href="#upload-section">Criar figurinha</a><a href="#exemplos">Exemplos</a><a href="#como-funciona">Como funciona</a><a href="#planos">Planos</a></nav>
+  </header>
+
+  <main>
+    <section class="intro">
+      <div class="intro-copy">
+        <p class="intro-kicker"><span class="status-dot" aria-hidden="true"></span> Foto, vídeo e som. Do seu jeito.</p>
+        <h1>Tem coisa que só uma figurinha resolve.</h1>
+        <p class="intro-text">Aquela foto, o melhor trecho do vídeo ou um áudio que virou piada. Crie aqui e leve para a conversa no WhatsApp.</p>
+        <a class="hero-cta" href="#upload-section">Criar minha figurinha <span aria-hidden="true">+</span></a>
+        <p class="intro-footnote">Sem instalar outro aplicativo.</p>
+      </div>
+    <section class="upload-card" id="upload-section" aria-labelledby="upload-title">
+      <div class="studio-topline"><span>Seu criador de figurinhas</span><span class="file-limit">Até 16 MB</span></div>
+      <ol class="studio-steps" aria-label="Etapas"><li class="current"><span>1</span> Escolher</li><li><span>2</span> Editar</li><li><span>3</span> Receber no Zap</li></ol>
+      <div class="section-heading">
+        <div><h2 id="upload-title">O que vai virar figurinha?</h2></div>
+      </div>
+      <label class="dropzone" id="dropzone" for="media" tabindex="0" role="button" aria-label="Escolher foto ou vídeo">
+        <input id="media" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm,video/3gpp,video/3gpp2" hidden>
+        <span class="upload-symbol" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none"><path d="M16 21V5m0 0-6 6m6-6 6 6M6 19v7h20v-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span class="drop-title">Escolher foto ou vídeo</span>
+        <span class="drop-hint">Toque para abrir a galeria ou arraste aqui</span>
+        <span class="selected-file" id="selected-file" hidden></span>
+      </label>
+      <div class="upload-formats"><span>Foto estática</span><span>GIF ou vídeo animado</span><span>Vídeo com som</span></div>
+      <p class="connection-status" id="delivery-status" role="status" aria-live="polite">Consultando disponibilidade da entrega…</p>
+    </section>
+    </section>
+
+    <section class="editor-board" id="editor" hidden aria-labelledby="editor-title">
+      <div class="editor-heading">
+        <div><h2 id="editor-title">Deixe com a sua cara</h2><p class="editor-subtitle">Confira a prévia e escolha como vai ficar.</p></div>
+        <span class="privacy-chip"><span aria-hidden="true">✓</span> Arquivo apagado após o processo</span>
+      </div>
+
+      <div class="editor-layout">
+        <aside class="preview-panel" id="preview-panel" aria-label="Prévia da figurinha">
+          <div class="preview-topline"><span id="preview-mode-label">Prévia ao vivo</span><span class="dimension-tag">512 × 512</span></div>
+          <div class="preview-stage" id="preview-stage">
+            <div class="sticker-frame" id="sticker-frame" data-shape="square">
+              <img class="stage-media" id="photo-preview" alt="Prévia da mídia escolhida" hidden draggable="false">
+              <video class="stage-media" id="video-preview" muted playsinline hidden></video>
+              <video class="stage-media" id="processed-preview" controls playsinline hidden aria-label="Prévia do trecho com os efeitos escolhidos"></video>
+              <div class="preview-empty" id="preview-empty"><span aria-hidden="true">✦</span><p>Sua figurinha<br>aparece aqui</p></div>
+            </div>
+          </div>
+          <p class="preview-caption" id="preview-caption">Escolha uma mídia para começar.</p>
+          <p id="preview-selection" class="preview-selection" hidden></p>
+          <p id="preview-status" class="preview-status" role="status" aria-live="polite" hidden></p>
+          <p class="drag-hint" id="drag-hint" hidden>Arraste a imagem para ajustar o enquadramento.</p>
+            <div class="clip-options" id="clip-options" hidden>
+              <div class="clip-heading"><h3>Escolha o trecho</h3><span id="clip-total"></span></div>
+              <div class="filmstrip" aria-label="Visão geral do vídeo"><canvas id="video-filmstrip" width="720" height="90" role="img" aria-label="Miniaturas ao longo do vídeo"></canvas><span id="clip-window" class="clip-window" aria-hidden="true"></span></div>
+              <label for="clip-start">Começar em <output id="clip-start-value">0:00</output></label>
+              <input id="clip-start" type="range" min="0" max="0" value="0" step="0.1">
+              <div id="clip-length-controls" class="clip-length-controls">
+              <label for="clip-duration">Trecho <output id="clip-duration-value">5 s</output></label>
+              <input id="clip-duration" type="range" min="1" max="10" value="5" step="0.1">
+              </div>
+              <p id="clip-summary" class="clip-summary"></p>
+              <button id="play-clip" class="clip-play" type="button">▶ Reproduzir trecho</button>
+              <p class="clip-help">Mova o início para ver o quadro. Reproduza para conferir o trecho e os efeitos antes de criar.</p>
+            </div>
+
+        </aside>
+
+        <div class="editor-controls">
+          <section class="control-section">
+            <div class="control-title"><span class="step-mark small">02</span><div><h3>Formato</h3><p>Como sua figurinha vai se mover?</p></div></div>
+            <div class="mode-grid" role="group" aria-label="Formato da figurinha">
+              <button class="mode-card active" type="button" data-mode="static" aria-pressed="true">
+                <span class="mode-icon still-icon" aria-hidden="true"><span></span></span>
+                <span class="mode-name">Estática</span><span class="mode-detail">Foto ou vídeo</span>
+              </button>
+              <button class="mode-card" type="button" data-mode="animated" aria-pressed="false">
+                <span class="mode-icon motion-icon" aria-hidden="true"><span>↗</span></span>
+                <span class="mode-name">Animada</span><span class="mode-detail">GIF ou vídeo</span>
+              </button>
+              <button class="mode-card" type="button" data-mode="sound" aria-pressed="false">
+                <span class="mode-icon sound-icon" aria-hidden="true"><span>♫</span></span>
+                <span class="mode-name">Com som</span><span class="mode-detail">Vídeo + som escolhido</span>
+              </button>
+            </div>
+            <div class="sound-options" id="sound-options" hidden>
+              <label class="audio-picker" for="audio-input"><span>♪</span><span><b>Escolher outro som</b><small id="audio-name">Opcional · usar o som original do vídeo</small></span><input id="audio-input" type="file" accept="audio/*" hidden></label>
+              <audio id="audio-preview" controls hidden></audio>
+              <p class="sound-note" id="sound-note">Som experimental: o envio vincula áudio e animação na mesma mensagem de figurinha. A reprodução depende da versão do WhatsApp; no iPhone pode chegar sem som. O vídeo MP4 com som também fica disponível para baixar.</p>
+            </div>
+            <div class="effect-options" id="effect-options" hidden>
+              <h3>Efeito do vídeo</h3>
+              <div class="effect-buttons" role="group" aria-label="Efeito do vídeo">
+                <button type="button" class="effect-button active" data-effect="normal" aria-pressed="true">Normal</button>
+                <button type="button" class="effect-button" data-effect="squirrel" aria-pressed="false">Esquilo</button>
+                <button type="button" class="effect-button" data-effect="distorted" aria-pressed="false">Estourado</button>
+                <button type="button" class="effect-button" data-effect="deep" aria-pressed="false">Grave</button>
+                <button type="button" class="effect-button" data-effect="speed_1_4" aria-pressed="false">1.4x</button>
+              </div>
+              <button id="play-effect" class="clip-play" type="button">▶ Reproduzir com este efeito</button>
+              <p id="effect-hint" class="clip-help">Esquilo, Estourado e Grave mudam a voz. 1.4x acelera vídeo e áudio juntos.</p>
+            </div>
+          </section>
+
+          <section class="control-section framing-section" id="framing-controls">
+            <div class="control-title"><span class="step-mark small">03</span><div><h3>Enquadramento</h3><p>Você decide o que fica dentro.</p></div></div>
+            <div class="segmented" role="group" aria-label="Enquadramento">
+              <button type="button" class="segment active" data-fit="contain" aria-pressed="true"><span class="fit-icon fit-all" aria-hidden="true"></span><span><b>Mostrar tudo</b><small>Sem cortar</small></span></button>
+              <button type="button" class="segment" data-fit="cover" aria-pressed="false"><span class="fit-icon fit-fill" aria-hidden="true"></span><span><b>Preencher</b><small>Cortar bordas</small></span></button>
+            </div>
+          </section>
+
+          <section class="control-section photo-tools" id="photo-tools" hidden>
+            <div class="control-title"><span class="step-mark small">04</span><div><h3>Acabamento</h3><p>Toque numa forma para aplicar.</p></div></div>
+            <div class="shape-row" role="group" aria-label="Formato da borda">
+              <button class="shape-option active" type="button" data-shape="square" aria-pressed="true"><span class="shape-swatch shape-square" aria-hidden="true"></span><span>Quadrada</span></button>
+              <button class="shape-option" type="button" data-shape="rounded" aria-pressed="false"><span class="shape-swatch shape-rounded" aria-hidden="true"></span><span>Arredondada</span></button>
+              <button class="shape-option" type="button" data-shape="circle" aria-pressed="false"><span class="shape-swatch shape-circle" aria-hidden="true"></span><span>Redonda</span></button>
+            </div>
+            <div class="zoom-row">
+              <label for="zoom">Zoom <output id="zoom-value" for="zoom">1×</output></label>
+              <input id="zoom" type="range" min="100" max="250" value="100" step="1">
+            </div>
+            <button class="rotate-button" id="rotate" type="button"><span aria-hidden="true">⟳</span> Girar 90°</button>
+          </section>
+
+          <div class="editor-actions">
+            <button class="create-button" id="create" type="button" disabled>Criar figurinha <span aria-hidden="true">↗</span></button>
+            <p class="privacy-note">A mídia temporária é apagada após a conversão.</p>
+          </div>
+          <div class="feedback" id="feedback" role="status" aria-live="polite" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="results" id="results" hidden>
+      <div class="result-heading"><div><h2>Pronta para a conversa.</h2><p>Confira o resultado e receba no WhatsApp.</p></div><button id="reset" class="reset-button" type="button">Criar outra</button></div>
+      <div id="redemption" class="redemption" hidden>
+        <strong id="redemption-title">Código de uso único</strong>
+        <div class="code-row"><code id="redemption-code" tabindex="0" aria-label="Código de entrega"></code><button id="copy-code" class="download-button" type="button">Copiar código</button></div>
+        <p id="redemption-status" role="status" aria-live="polite">Válido por 10 minutos. Cada código entrega uma figurinha uma única vez.</p>
+        <p id="copy-status" class="copy-status" role="status" aria-live="polite" hidden></p>
+      </div>
+      <div class="share-actions"><button id="share" class="share-button" type="button">Preparar código de entrega</button><a id="wa-open-chat" class="share-button" href="#" target="_blank" rel="noopener noreferrer" hidden>Abrir WhatsApp <span aria-hidden="true">↗</span></a><button id="download-all" class="download-button" type="button">Baixar arquivos</button></div>
+      <p id="share-hint" class="share-hint" role="status" aria-live="polite">Seu código vai aparecer aqui antes de abrir o WhatsApp. A Figuraria continua aberta nesta aba.</p>
+      <div id="artifact-list" class="artifact-list"></div>
+    </section>
+    <section class="examples" id="exemplos" aria-labelledby="examples-title">
+      <div class="examples-heading"><div><h2 id="examples-title">Já dá pra imaginar no grupo.</h2><p>Ouça um exemplo ou use um deles para testar o editor.</p></div><span class="example-label">Exemplos com som</span></div>
+      <div class="example-grid">
+        <article class="example-card"><div class="example-media"><video controls playsinline preload="none" poster="/examples/de-boa.jpg" src="/examples/de-boa.mp4" aria-label="Ouvir exemplo: De boa"></video></div><div class="example-info"><h3>De boa</h3><p>Eu, sem me envolver em nada.</p><button type="button" class="example-use" data-example="de-boa">Usar no editor <span aria-hidden="true">+</span></button></div></article>
+        <article class="example-card"><div class="example-media"><video controls playsinline preload="none" poster="/examples/olha-a-fofoca.jpg" src="/examples/olha-a-fofoca.mp4" aria-label="Ouvir exemplo: Olha a fofoca"></video></div><div class="example-info"><h3>Olha a fofoca</h3><p>O grupo inteiro prestando atenção.</p><button type="button" class="example-use" data-example="olha-a-fofoca">Usar no editor <span aria-hidden="true">+</span></button></div></article>
+        <article class="example-card"><div class="example-media"><video controls playsinline preload="none" poster="/examples/nao-acredito.jpg" src="/examples/nao-acredito.mp4" aria-label="Ouvir exemplo: Não acredito"></video></div><div class="example-info"><h3>Não acredito</h3><p>Quando a mensagem pede uma reação.</p><button type="button" class="example-use" data-example="nao-acredito">Usar no editor <span aria-hidden="true">+</span></button></div></article>
+      </div>
+      <p class="examples-credit">Trechos de <a href="https://peach.blender.org/" target="_blank" rel="noopener noreferrer">Big Buck Bunny</a> · © 2008 Blender Foundation · <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer">CC BY 3.0</a>. Recortados e convertidos para demonstração.</p>
+      <p id="example-feedback" class="feedback" role="status" aria-live="polite" hidden></p>
+    </section>
+    <section class="how-it-works" id="como-funciona" aria-labelledby="delivery-title">
+      <h2 id="delivery-title">Da galeria para o WhatsApp.</h2>
+      <ol class="connection-facts"><li><span class="step-mark">1</span><div><h3>Escolha e edite</h3><p>Uma foto, um GIF ou um vídeo. Ajuste o enquadramento e o trecho.</p></div></li><li><span class="step-mark">2</span><div><h3>Envie seu código</h3><p>Crie a figurinha e abra o WhatsApp. O código já vai preenchido: é só enviar.</p></div></li><li><span class="step-mark">3</span><div><h3>Guarde sua figurinha</h3><p>Receba na conversa, toque na figurinha e adicione aos favoritos.</p></div></li></ol>
+      <p class="how-note">Você não precisa conectar sua conta ao site. Cada código é de uso único e vale por 10 minutos.</p>
+      <details class="connection-details" id="previous-connection" hidden><summary>Remover acesso de um teste anterior</summary><p>Se você conectou sua conta durante os testes anteriores, pode remover o aparelho em WhatsApp → Aparelhos conectados.</p><button id="forget-connection" class="download-button" type="button">Apagar chaves do teste neste navegador</button><p id="forget-status" role="status"></p></details>
+    </section>
+    <!-- plan-catalog -->
+  </main>
+
+  <footer><img class="brand-footer" src="/figuraria-logo.svg" alt="Figuraria" width="176" height="40"><span>Feita para virar figurinha.</span></footer>
+</body>
+</html>

@@ -1,0 +1,778 @@
+'use strict';
+
+const mediaInput=document.getElementById('media');
+const dropzone=document.getElementById('dropzone');
+const editor=document.getElementById('editor');
+const createButton=document.getElementById('create');
+const feedback=document.getElementById('feedback');
+const results=document.getElementById('results');
+const photoPreview=document.getElementById('photo-preview');
+const videoPreview=document.getElementById('video-preview');
+const processedPreview=document.getElementById('processed-preview');
+const previewStage=document.getElementById('preview-stage');
+const stickerFrame=document.getElementById('sticker-frame');
+const photoTools=document.getElementById('photo-tools');
+const audioInput=document.getElementById('audio-input');
+const audioPreview=document.getElementById('audio-preview');
+const artifacts=[];
+let selectedFile=null;
+let selectedAudio=null;
+let selectedMode='static';
+let previewUrl='';
+let audioUrl='';
+let fitMode='contain';
+let shape='square';
+let zoom=100;
+let rotation=0;
+let panX=0;
+let panY=0;
+let dragStart=null;
+let redemptionTimer;
+let redemptionVersion=0;
+let selectedEffect='normal';
+let processedUrl='';
+let previewRequest;
+let clipVersion=0;
+let timelineVersion=0;
+
+const names={sticker:'Figurinha WebP',audio:'Áudio separado',video:'Vídeo com som'};
+const sizes={sticker:'512 × 512 · até 500 KB animada ou 100 KB estática',audio:'Arquivo OGG separado',video:'Arquivo MP4 curto com som'};
+
+function message(text,state='') {
+  feedback.textContent=text;
+  feedback.className='feedback '+state;
+  feedback.hidden=!text;
+}
+
+function updateStep(step){
+  document.querySelectorAll('.studio-steps li').forEach((item,index)=>{
+    item.classList.toggle('current',index===step-1);
+    if(index===step-1)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current');
+  });
+}
+
+function isPhoto(file) {
+  return Boolean(file?.type.startsWith('image/')&&file.type!=='image/gif');
+}
+
+function clearPreview() {
+  invalidateClipPreview();
+  timelineVersion++;
+  selectedEffect='normal';
+  document.getElementById('clip-start').value='0';
+  document.getElementById('clip-duration').max='10';
+  document.getElementById('clip-duration').value='5';
+  if(previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl='';
+  photoPreview.removeAttribute('src');
+  photoPreview.hidden=true;
+  videoPreview.pause();
+  videoPreview.removeAttribute('src');
+  videoPreview.load();
+  videoPreview.hidden=true;
+  if(audioUrl) URL.revokeObjectURL(audioUrl);
+  audioUrl='';
+  selectedAudio=null;
+  audioInput.value='';
+  audioPreview.pause();
+  audioPreview.removeAttribute('src');
+  audioPreview.load();
+  audioPreview.hidden=true;
+  document.getElementById('audio-name').textContent='Opcional · usar o som original do vídeo';
+  document.getElementById('preview-empty').hidden=false;
+}
+
+function updateModes() {
+  const canAnimate=Boolean(selectedFile&&(selectedFile.type==='image/gif'||selectedFile.type.startsWith('video/')));
+  const canUseSound=Boolean(selectedFile?.type.startsWith('video/'));
+  for(const button of document.querySelectorAll('.mode-card')) {
+    const supported=button.dataset.mode==='static'||(button.dataset.mode==='animated'&&canAnimate)||(button.dataset.mode==='sound'&&canUseSound);
+    button.disabled=!supported;
+    const active=button.dataset.mode===selectedMode;
+    button.classList.toggle('active',active);
+    button.setAttribute('aria-pressed',String(active));
+  }
+  if(selectedMode==='animated'&&!canAnimate) selectedMode='static';
+  if(selectedMode==='sound'&&!canUseSound) selectedMode='static';
+  for(const button of document.querySelectorAll('.mode-card')) {
+    const active=button.dataset.mode===selectedMode;
+    button.classList.toggle('active',active);
+    button.setAttribute('aria-pressed',String(active));
+  }
+  document.getElementById('sound-note').hidden=selectedMode!=='sound';
+  document.getElementById('sound-options').hidden=selectedMode!=='sound';
+  const video=Boolean(selectedFile?.type.startsWith('video/'));
+  document.getElementById('preview-panel').classList.toggle('is-video',video);
+  document.getElementById('clip-options').hidden=!video;
+  document.getElementById('clip-length-controls').hidden=selectedMode==='static';
+  document.getElementById('play-clip').hidden=selectedMode==='static';
+  document.getElementById('preview-selection').hidden=!video;
+  document.getElementById('effect-options').hidden=!video||selectedMode==='static';
+  updateEffects();
+  updateClipControls();
+  createButton.disabled=!selectedFile;
+}
+
+function updateEffects(){
+  const supports=effect=>effect==='normal'||(selectedMode!=='static'&&(effect==='speed_1_4'||selectedMode==='sound'));
+  if(!supports(selectedEffect))selectedEffect='normal';
+  document.querySelectorAll('[data-effect]').forEach(button=>{
+    button.disabled=!supports(button.dataset.effect);
+    button.classList.toggle('active',button.dataset.effect===selectedEffect);
+    button.setAttribute('aria-pressed',String(button.dataset.effect===selectedEffect));
+  });
+  document.getElementById('effect-hint').textContent=selectedMode==='sound'
+    ?'Esquilo e Grave mudam o tom sem alterar a duração. 1.4x acelera vídeo e áudio juntos.'
+    :'Sem som, 1.4x acelera a animação. Selecione Com som para usar os efeitos de voz.';
+}
+
+function formatTime(seconds) {
+  const tenths=Math.max(0,Math.round((Number(seconds)||0)*10));
+  return `${Math.floor(tenths/600)}:${String(Math.floor(tenths/10)%60).padStart(2,'0')}.${tenths%10}`;
+}
+
+function clipSelection(){
+  const total=Number.isFinite(videoPreview.duration)?videoPreview.duration:0;
+  const start=Number(document.getElementById('clip-start').value)||0;
+  const length=Number(document.getElementById('clip-duration').value)||5;
+  const duration=total>0?Math.max(0,Math.min(length,total-start)):length;
+  const speed=selectedEffect==='speed_1_4'?1.4:1;
+  return {start,end:start+duration,duration,speed,outputDuration:duration/speed,total};
+}
+
+function updateClipControls() {
+  const duration=Number(videoPreview.duration);
+  const length=document.getElementById('clip-duration');
+  const start=document.getElementById('clip-start');
+  const startMax=Number.isFinite(duration)?Math.min(3600,Math.max(0,duration-(selectedMode==='static'?0.05:1))):0;
+  start.max=String(startMax);
+  if(Number(start.value)>startMax)start.value=String(startMax);
+  if(Number.isFinite(duration)&&duration>0){
+    length.max=String(Math.max(1,Math.min(window.figurariaClipLimit||10,Math.floor((duration-Number(start.value))*10)/10)));
+    if(Number(length.value)>Number(length.max))length.value=length.max;
+  }
+  document.getElementById('clip-start-value').textContent=formatTime(start.value);
+  const selection=clipSelection();
+  document.getElementById('clip-duration-value').textContent=`${selection.duration.toFixed(1)} s`;
+  document.getElementById('clip-total').textContent=`Vídeo ${formatTime(selection.total)}`;
+  const summary=selectedMode==='static'?`Quadro em ${formatTime(selection.start)}`
+    :`${formatTime(selection.start)} até ${formatTime(selection.end)} · Resultado: ${selection.outputDuration.toFixed(1)} s`;
+  document.getElementById('clip-summary').textContent=summary;
+  document.getElementById('preview-selection').textContent=summary;
+  const selectionWindow=document.getElementById('clip-window');
+  selectionWindow.style.left=(selection.total?selection.start/selection.total*100:0)+'%';
+  selectionWindow.style.width=(selection.total?Math.max(1,(selectedMode==='static'?0.1:selection.duration)/selection.total*100):100)+'%';
+}
+
+function previewStatus(text){const status=document.getElementById('preview-status');status.textContent=text;status.hidden=!text;}
+
+function invalidateClipPreview(){
+  clipVersion++;
+  previewRequest?.abort();previewRequest=undefined;
+  processedPreview.pause();processedPreview.removeAttribute('src');processedPreview.load();processedPreview.hidden=true;
+  if(processedUrl)URL.revokeObjectURL(processedUrl);processedUrl='';
+  if(selectedFile?.type.startsWith('video/'))videoPreview.hidden=false;
+  document.getElementById('preview-mode-label').textContent='Quadro do vídeo';
+  document.getElementById('play-clip').textContent='▶ Reproduzir trecho';
+  document.getElementById('play-clip').disabled=false;
+  previewStatus('');
+}
+
+function seekSelection(){
+  videoPreview.pause();
+  if(Number.isFinite(videoPreview.duration))videoPreview.currentTime=Math.min(clipSelection().start,Math.max(0,videoPreview.duration-0.02));
+}
+
+async function drawFilmstrip(){
+  const version=++timelineVersion;
+  const source=document.createElement('video');
+  source.muted=true;source.playsInline=true;source.preload='auto';
+  const wait=(event)=>new Promise(resolve=>{
+    let timer;const done=()=>{clearTimeout(timer);source.removeEventListener(event,done);source.removeEventListener('error',done);resolve();};
+    source.addEventListener(event,done,{once:true});source.addEventListener('error',done,{once:true});timer=setTimeout(done,4000);
+  });
+  try{
+    const loaded=wait('loadeddata');source.src=previewUrl;source.load();await loaded;
+    if(version!==timelineVersion||!Number.isFinite(source.duration)||!source.videoWidth)return;
+    const canvas=document.getElementById('video-filmstrip'),ctx=canvas.getContext('2d');
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    for(let index=0;index<8;index++){
+      if(version!==timelineVersion)return;
+      const time=Math.max(0,Math.min(source.duration-0.02,(index+0.5)*source.duration/8));
+      const sought=wait('seeked');source.currentTime=time;await sought;
+      if(version!==timelineVersion)return;
+      const crop=Math.min(source.videoWidth,source.videoHeight);
+      ctx.drawImage(source,(source.videoWidth-crop)/2,(source.videoHeight-crop)/2,crop,crop,index*90,0,90,90);
+    }
+  }catch{/* Source preview and sliders remain available when thumbnails cannot be decoded. */}
+  finally{source.pause();source.removeAttribute('src');source.load();}
+}
+
+async function playClipPreview(){
+  if(previewRequest)return;
+  if(processedUrl&&!processedPreview.hidden){
+    if(!processedPreview.paused){processedPreview.pause();return;}
+    processedPreview.currentTime=0;
+    processedPreview.play().catch(()=>previewStatus('Toque em reproduzir no vídeo para assistir ao trecho.'));return;
+  }
+  if(!selectedFile?.type.startsWith('video/')||selectedMode==='static')return;
+  const version=clipVersion,button=document.getElementById('play-clip');
+  const controller=new AbortController();previewRequest=controller;
+  button.disabled=true;button.textContent='Preparando prévia…';previewStatus('Aplicando o recorte e o efeito escolhido…');
+  try{
+    const params=new URLSearchParams({mode:selectedMode,fit:fitMode,start:document.getElementById('clip-start').value,
+      duration:document.getElementById('clip-duration').value,effect:selectedEffect});
+    const form=new FormData();form.append('media',selectedFile);
+    if(selectedAudio&&selectedMode==='sound')form.append('audio',selectedAudio);
+    const response=await fetch('/api/preview?'+params,{method:'POST',body:form,signal:controller.signal});
+    const data=await readJsonResponse(response,'Não foi possível preparar a prévia.');
+    if(!response.ok)throw Error(data.error||'Não foi possível preparar a prévia.');
+    if(version!==clipVersion)return;
+    const output=data.outputs?.find(item=>item.type==='video');
+    if(!output)throw Error('A prévia do vídeo não foi gerada.');
+    processedUrl=URL.createObjectURL(asBlob(output.bytes,output.mime));
+    audioPreview.pause();
+    processedPreview.src=processedUrl;processedPreview.muted=selectedMode!=='sound';processedPreview.hidden=false;
+    videoPreview.pause();videoPreview.hidden=true;
+    document.getElementById('preview-mode-label').textContent='Prévia do trecho e efeito';
+    previewStatus(selectedMode==='sound'?'Prévia com o som escolhido. Aumente o volume para ouvir.':'Prévia da animação sem som.');
+    processedPreview.play().catch(()=>previewStatus('Prévia pronta. Toque em reproduzir no vídeo.'));
+    if(window.matchMedia('(max-width:680px)').matches)document.getElementById('preview-panel').scrollIntoView({behavior:'smooth',block:'start'});
+  }catch(error){if(error.name!=='AbortError'&&version===clipVersion)previewStatus(error.message||'Não foi possível preparar a prévia.');}
+  finally{if(version===clipVersion){previewRequest=undefined;button.disabled=false;button.textContent=processedPreview.paused?'▶ Reproduzir trecho':'Ⅱ Pausar prévia';}}
+}
+document.getElementById('play-clip').addEventListener('click',playClipPreview);
+document.getElementById('play-effect').addEventListener('click',playClipPreview);
+processedPreview.addEventListener('play',()=>{document.getElementById('play-clip').textContent='Ⅱ Pausar prévia';});
+processedPreview.addEventListener('pause',()=>{document.getElementById('play-clip').textContent='▶ Reproduzir trecho';});
+document.querySelectorAll('[data-effect]').forEach(button=>button.addEventListener('click',()=>{
+  if(button.disabled)return;
+  selectedEffect=button.dataset.effect;updateEffects();updateClipControls();invalidateClipPreview();seekSelection();results.hidden=true;
+}));
+
+function updatePreview() {
+  if(isPhoto(selectedFile))document.getElementById('preview-mode-label').textContent='Prévia ao vivo';
+  stickerFrame.dataset.shape=isPhoto(selectedFile)?shape:'square';
+  const objectFit=fitMode==='cover'?'cover':'contain';
+  const scale=zoom/100;
+  const transform=`translate(${panX}px,${panY}px) rotate(${rotation}deg) scale(${scale})`;
+  for(const media of [photoPreview,videoPreview]) {
+    media.style.objectFit=objectFit;
+    media.style.transform=transform;
+  }
+  document.querySelectorAll('[data-fit]').forEach(button=>{
+    const active=button.dataset.fit===fitMode;
+    button.classList.toggle('active',active);
+    button.setAttribute('aria-pressed',String(active));
+  });
+  document.querySelectorAll('[data-shape]').forEach(button=>{
+    if(button.matches('button')) {
+      const active=button.dataset.shape===shape;
+      button.classList.toggle('active',active);
+      button.setAttribute('aria-pressed',String(active));
+    }
+  });
+  document.getElementById('zoom').value=String(zoom);
+  document.getElementById('zoom-value').value=(zoom/100).toFixed(zoom%100===0?0:1)+'×';
+  document.getElementById('drag-hint').hidden=!isPhoto(selectedFile);
+}
+
+function setFile(file) {
+  if(!file) return;
+  if(file.size>16*1024*1024) {
+    message('O limite é 16 MB. Escolha um arquivo menor.','error');
+    return;
+  }
+  const accepted=file.type.startsWith('image/')||file.type.startsWith('video/');
+  if(!accepted) {
+    message('Escolha uma foto, GIF ou vídeo compatível.','error');
+    return;
+  }
+  clearPreview();
+  resetShareLink();
+  selectedFile=file;
+  previewUrl=URL.createObjectURL(file);
+  document.getElementById('selected-file').textContent=file.name+' · '+(file.size/1024/1024).toFixed(1)+' MB';
+  document.getElementById('selected-file').hidden=false;
+  dropzone.querySelector('.drop-title').textContent='Toque para trocar a mídia';
+  document.getElementById('preview-empty').hidden=true;
+  document.getElementById('preview-caption').textContent=file.name;
+  if(file.type.startsWith('video/')) {
+    videoPreview.src=previewUrl;
+    videoPreview.hidden=false;
+    videoPreview.pause();
+    updateClipControls();
+  } else {
+    photoPreview.src=previewUrl;
+    photoPreview.hidden=false;
+  }
+  fitMode='contain';
+  shape='square';
+  zoom=100;
+  rotation=0;
+  panX=0;
+  panY=0;
+  photoTools.hidden=!isPhoto(file);
+  editor.hidden=false;
+  results.hidden=true;
+  message('');
+  updateModes();
+  updatePreview();
+  updateStep(2);
+  editor.scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+audioInput.addEventListener('change',()=>{
+  const file=audioInput.files?.[0];
+  if(!file) return;
+  invalidateClipPreview();seekSelection();
+  if(file.size>16*1024*1024||!file.type.startsWith('audio/')) {
+    selectedAudio=null;
+    audioPreview.pause();
+    audioPreview.removeAttribute('src');
+    audioPreview.load();
+    audioPreview.hidden=true;
+    document.getElementById('audio-name').textContent='Opcional · usar o som original do vídeo';
+    audioInput.value='';
+    message('Escolha um arquivo de áudio compatível de até 16 MB.','error');
+    return;
+  }
+  if(audioUrl) URL.revokeObjectURL(audioUrl);
+  selectedAudio=file;
+  audioUrl=URL.createObjectURL(file);
+  audioPreview.src=audioUrl;
+  audioPreview.hidden=false;
+  document.getElementById('audio-name').textContent=`${file.name} · ${(file.size/1024/1024).toFixed(1)} MB`;
+  message('Som escolhido. Ouça a prévia antes de criar.','success');
+});
+
+videoPreview.addEventListener('loadedmetadata',()=>{
+  updateClipControls();seekSelection();drawFilmstrip();
+});
+document.getElementById('clip-start').addEventListener('input',()=>{
+  updateClipControls();invalidateClipPreview();seekSelection();results.hidden=true;
+});
+document.getElementById('clip-duration').addEventListener('input',()=>{
+  updateClipControls();invalidateClipPreview();seekSelection();results.hidden=true;
+});
+
+mediaInput.addEventListener('change',()=>setFile(mediaInput.files[0]));
+dropzone.addEventListener('keydown',event=>{
+  if(event.key==='Enter'||event.key===' '){event.preventDefault();mediaInput.click();}
+});
+document.querySelectorAll('[data-example]').forEach(button=>button.addEventListener('click',async()=>{
+  const status=document.getElementById('example-feedback');
+  button.disabled=true;
+  const label=button.textContent;
+  button.textContent='Abrindo exemplo…';
+  try {
+    const slug=button.dataset.example;
+    if(!['de-boa','olha-a-fofoca','nao-acredito'].includes(slug))return;
+    const response=await fetch('/examples/'+slug+'.mp4');
+    if(!response.ok)throw Error('Não foi possível abrir o exemplo. Escolha um arquivo da sua galeria ou tente novamente.');
+    setFile(new File([await response.blob()],slug+'.mp4',{type:'video/mp4'}));
+    selectedMode='sound';updateModes();
+    document.querySelectorAll('.example-media video').forEach(video=>video.pause());
+    status.hidden=true;
+    editor.scrollIntoView({behavior:'smooth',block:'start'});
+  }catch(error){status.textContent=error.message;status.hidden=false;status.className='feedback error';}
+  finally{button.disabled=false;button.textContent=label;}
+}));
+document.querySelectorAll('.example-media video').forEach(video=>video.addEventListener('play',()=>{
+  document.querySelectorAll('.example-media video').forEach(other=>{if(other!==video)other.pause();});
+}));
+dropzone.addEventListener('dragover',event=>{
+  event.preventDefault();
+  dropzone.classList.add('dragging');
+});
+dropzone.addEventListener('dragleave',()=>dropzone.classList.remove('dragging'));
+dropzone.addEventListener('drop',event=>{
+  event.preventDefault();
+  dropzone.classList.remove('dragging');
+  setFile(event.dataTransfer.files[0]);
+});
+
+document.querySelectorAll('.mode-card').forEach(button=>button.addEventListener('click',()=>{
+  if(button.disabled) return;
+  selectedMode=button.dataset.mode;
+  results.hidden=true;
+  message('');
+  updateModes();
+  invalidateClipPreview();seekSelection();
+}));
+
+document.querySelectorAll('[data-fit]').forEach(button=>button.addEventListener('click',()=>{
+  fitMode=button.dataset.fit;
+  panX=0;
+  panY=0;
+  zoom=100;
+  updatePreview();
+  invalidateClipPreview();seekSelection();
+  results.hidden=true;
+}));
+
+document.querySelectorAll('.shape-option').forEach(button=>button.addEventListener('click',()=>{
+  shape=button.dataset.shape;
+  updatePreview();
+  results.hidden=true;
+}));
+
+document.getElementById('zoom').addEventListener('input',event=>{
+  zoom=Number(event.currentTarget.value);
+  updatePreview();
+  results.hidden=true;
+});
+
+document.getElementById('rotate').addEventListener('click',()=>{
+  rotation=(rotation+90)%360;
+  panX=0;
+  panY=0;
+  updatePreview();
+  results.hidden=true;
+});
+
+previewStage.addEventListener('pointerdown',event=>{
+  if(!isPhoto(selectedFile)) return;
+  dragStart={x:event.clientX,y:event.clientY,panX,panY,pointerId:event.pointerId};
+  previewStage.setPointerCapture(event.pointerId);
+});
+previewStage.addEventListener('pointermove',event=>{
+  if(!dragStart||event.pointerId!==dragStart.pointerId) return;
+  panX=dragStart.panX+event.clientX-dragStart.x;
+  panY=dragStart.panY+event.clientY-dragStart.y;
+  updatePreview();
+  results.hidden=true;
+});
+previewStage.addEventListener('pointerup',()=>{dragStart=null;});
+previewStage.addEventListener('pointercancel',()=>{dragStart=null;});
+
+function roundedPath(ctx,x,y,size,radius) {
+  const r=Math.min(radius,size/2);
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+size,y,x+size,y+size,r);
+  ctx.arcTo(x+size,y+size,x,y+size,r);
+  ctx.arcTo(x,y+size,x,y,r);
+  ctx.arcTo(x,y,x+size,y,r);
+  ctx.closePath();
+}
+
+function clipSticker(ctx) {
+  if(shape==='square') return;
+  if(shape==='circle') {
+    ctx.beginPath();
+    ctx.arc(256,256,256,0,Math.PI*2);
+    ctx.clip();
+    return;
+  }
+  roundedPath(ctx,0,0,512,512,92);
+  ctx.clip();
+}
+
+async function editedPhoto(file) {
+  if(!isPhoto(file)) return file;
+  const image=new Image();
+  image.src=previewUrl;
+  await image.decode();
+  if(image.naturalWidth*image.naturalHeight>24_000_000) {
+    throw Error('A foto tem resolução muito alta. Escolha uma versão menor.');
+  }
+  const canvas=document.createElement('canvas');
+  canvas.width=512;
+  canvas.height=512;
+  const ctx=canvas.getContext('2d',{alpha:true});
+  if(!ctx) throw Error('Não foi possível abrir o editor neste navegador.');
+  ctx.save();
+  clipSticker(ctx);
+  const angle=rotation*Math.PI/180;
+  const rotatedWidth=rotation%180===0?image.naturalWidth:image.naturalHeight;
+  const rotatedHeight=rotation%180===0?image.naturalHeight:image.naturalWidth;
+  const baseScale=fitMode==='cover'
+    ?Math.max(512/rotatedWidth,512/rotatedHeight)
+    :Math.min(512/rotatedWidth,512/rotatedHeight);
+  const finalScale=baseScale*(zoom/100);
+  const frameSize=stickerFrame.getBoundingClientRect().width||512;
+  ctx.translate(256+panX*512/frameSize,256+panY*512/frameSize);
+  ctx.rotate(angle);
+  ctx.drawImage(image,-image.naturalWidth*finalScale/2,-image.naturalHeight*finalScale/2,
+    image.naturalWidth*finalScale,image.naturalHeight*finalScale);
+  ctx.restore();
+  const blob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error('Não foi possível preparar a foto.')),'image/png'));
+  return new File([blob],'figuraria-editada.png',{type:'image/png'});
+}
+
+function asBlob(base64,mime) {
+  const binary=atob(base64);
+  const bytes=new Uint8Array(binary.length);
+  for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+  return new Blob([bytes],{type:mime});
+}
+
+function download(file) {
+  if(!file) return;
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(file.blob);
+  link.download=file.name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(link.href),30_000);
+}
+
+async function readJsonResponse(response,fallback) {
+  const body=await response.text();
+  let data;
+  try {
+    data=JSON.parse(body);
+  } catch {
+    if(response.status===404) {
+      throw Error('Servidor local desatualizado ou parado. Reinicie o app e recarregue esta página.');
+    }
+    throw Error(body.trim()&&body.length<240?body.trim():fallback);
+  }
+  if(!data||typeof data!=='object') throw Error(fallback);
+  return data;
+}
+
+async function openShare(items) {
+  const button=document.getElementById('share');
+  const hint=document.getElementById('share-hint');
+  if(button.dataset.busy==='true'||button.dataset.ready==='true')return;
+  button.dataset.busy='true';button.disabled=true;
+  button.textContent='Preparando código…';
+  try {
+    if(!window.figurariaWhatsApp)throw Error('A conexão ainda está carregando. Tente novamente em alguns segundos.');
+    const delivery=await window.figurariaWhatsApp.send(items,{
+      duration:selectedFile?.type.startsWith('video/')?clipSelection().outputDuration:Number(document.getElementById('clip-duration').value),
+      onProgress:text=>{hint.textContent=text;},
+    });
+    button.dataset.ready='true';
+    if(delivery?.url){
+      button.textContent='Pedido preparado ✓';
+      const link=document.getElementById('wa-open-chat');
+      link.href=delivery.url;link.target='_blank';link.rel='noopener noreferrer';
+      hint.textContent='O WhatsApp abre em outra aba. Envie o código já preenchido na conversa; a Figuraria continua aberta aqui.';
+      document.getElementById('redemption').hidden=false;
+      document.getElementById('redemption-title').textContent='Código de uso único';
+      document.getElementById('redemption-code').textContent=delivery.code;
+      document.getElementById('redemption-status').textContent='Envie o código no WhatsApp para resgatar sua figurinha. Ele vale por 10 minutos.';
+      document.getElementById('copy-code').disabled=false;
+      document.getElementById('copy-status').hidden=true;
+      link.hidden=false;button.hidden=true;
+      if(delivery.statusAvailable)watchRedemption(delivery.code);
+      message('Pedido preparado. Envie a mensagem no WhatsApp para receber sua figurinha.','success');
+      return;
+    }
+    button.textContent='Figurinha enviada ✓';
+    hint.textContent='Enviada para sua conversa “Você”. Abra o WhatsApp, toque na figurinha e adicione aos favoritos.';
+    const phone=document.getElementById('wa-phone').value.replace(/\D/g,'');
+    if(phone){const link=document.getElementById('wa-open-chat');link.href='https://wa.me/'+phone;link.hidden=false;}
+    message('Figurinha enviada para sua conversa no WhatsApp.','success');
+  }catch(error){button.textContent='Tentar preparar código novamente';hint.textContent=error instanceof Error?error.message:'Não foi possível enviar. Confira sua conversa antes de tentar novamente.';
+    message(hint.textContent,'error');
+  }finally{
+    delete button.dataset.busy;button.disabled=button.dataset.ready==='true';
+  }
+}
+
+function clearArtifacts() {
+  for(const item of artifacts) if(item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  artifacts.splice(0,artifacts.length);
+}
+
+function resetShareLink() {
+  redemptionVersion++;
+  clearTimeout(redemptionTimer);
+  document.getElementById('redemption').hidden=true;
+  delete document.getElementById('redemption').dataset.state;
+  const share=document.getElementById('share');
+  share.disabled=false;share.hidden=false;
+  share.textContent=window.figurariaWhatsApp?.transport==='service'?'Preparar código de entrega':'Enviar figurinha para meu WhatsApp';
+  document.getElementById('copy-code').textContent='Copiar código';
+  document.getElementById('copy-status').hidden=true;
+  document.getElementById('wa-open-chat').hidden=true;
+  document.getElementById('share-hint').textContent=window.figurariaWhatsApp?.transport==='service'
+    ?'Seu código vai aparecer aqui antes de abrir o WhatsApp. A Figuraria continua aberta nesta aba.'
+    :'O envio aparece como figurinha na conversa com você. Toque na figurinha no WhatsApp e adicione aos favoritos para guardá-la.';
+  share.removeAttribute('aria-disabled');
+  delete share.dataset.busy;
+  delete share.dataset.ready;
+}
+
+async function copyDeliveryCode(){
+  const code=document.getElementById('redemption-code');
+  const status=document.getElementById('copy-status');
+  try{
+    await navigator.clipboard.writeText(code.textContent);
+    document.getElementById('copy-code').textContent='Copiado ✓';
+    status.textContent='Código copiado. Ele também já está preenchido no botão Abrir WhatsApp.';
+  }catch{
+    code.focus();
+    const selection=window.getSelection(),range=document.createRange();
+    range.selectNodeContents(code);selection.removeAllRanges();selection.addRange(range);
+    status.textContent='Código selecionado. Use Copiar no menu do seu aparelho.';
+  }
+  status.hidden=false;
+}
+document.getElementById('copy-code').addEventListener('click',copyDeliveryCode);
+
+async function watchRedemption(code,version=++redemptionVersion,started=Date.now()) {
+  if(version!==redemptionVersion)return;
+  let terminal=false;
+  try {
+    const response=await fetch('/api/whatsapp-transfer/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
+    if(response.ok){
+      const data=await response.json();
+      if(version!==redemptionVersion)return;
+      const status=document.getElementById('redemption-status');
+      if(data.state==='redeemed'){
+        document.getElementById('redemption-title').textContent='Figurinha já resgatada';
+        document.getElementById('redemption').dataset.state='redeemed';
+        status.textContent='Sua figurinha foi entregue no WhatsApp. Este código já foi utilizado e não pode ser usado novamente.';
+        document.getElementById('wa-open-chat').hidden=true;
+        document.getElementById('share').textContent='Figurinha já resgatada ✓';
+        document.getElementById('share').hidden=false;
+        document.getElementById('copy-code').disabled=true;
+        document.getElementById('share-hint').textContent='Toque na figurinha recebida no WhatsApp e adicione aos favoritos.';
+        terminal=true;
+      }else if(data.state==='processing')status.textContent='Código em uso. Aguardando a confirmação de entrega pelo WhatsApp…';
+      else if(data.state==='expired'||data.state==='unavailable'){
+        status.textContent=data.state==='expired'?'Código expirado. Crie outra figurinha para gerar um novo código.':'Não foi possível confirmar esta entrega. Confira sua conversa no WhatsApp antes de criar outro pedido.';
+        document.getElementById('wa-open-chat').hidden=true;terminal=true;
+        document.getElementById('copy-code').disabled=true;
+      }
+    }
+  }catch{/* A failed status check never implies successful redemption. */}
+  if(!terminal&&version===redemptionVersion&&Date.now()-started<660_000)
+    redemptionTimer=setTimeout(()=>watchRedemption(code,version,started),5000);
+}
+
+function displayFiles(outputs) {
+  resetShareLink();
+  clearArtifacts();
+  const list=document.getElementById('artifact-list');
+  list.replaceChildren();
+  for(const output of outputs) {
+    const blob=asBlob(output.bytes,output.mime);
+    const file=new File([blob],output.filename,{type:output.mime});
+    const item={blob,file,name:output.filename,type:output.type,previewUrl:URL.createObjectURL(blob)};
+    artifacts.push(item);
+    const card=document.createElement('article');
+    card.className='artifact';
+    const preview=document.createElement('div');
+    preview.className='artifact-preview';
+    const media=document.createElement(output.type==='sticker'?'img':output.type);
+    media.src=item.previewUrl;
+    if(output.type==='sticker') media.alt='Prévia da figurinha criada';
+    if(output.type==='video'||output.type==='audio') {
+      media.controls=true;
+      media.playsInline=true;
+    }
+    preview.append(media);
+    const title=document.createElement('p');
+    title.className='artifact-title';
+    title.textContent=names[output.type]||'Arquivo';
+    const detail=document.createElement('p');
+    detail.className='artifact-meta';
+    detail.textContent=sizes[output.type]||'';
+    const save=document.createElement('button');
+    save.className='download-button';
+    save.type='button';
+    save.textContent='Baixar';
+    save.addEventListener('click',()=>download(item));
+    const actions=document.createElement('div');
+    actions.className='artifact-actions';
+    actions.append(save);
+    card.append(preview,title,detail,actions);
+    list.append(card);
+  }
+  results.hidden=false;
+  updateStep(3);
+  results.scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+function encodeBase64(bytes) {
+  let binary='';
+  for(let offset=0;offset<bytes.length;offset+=0x8000) {
+    binary+=String.fromCharCode(...bytes.subarray(offset,offset+0x8000));
+  }
+  return btoa(binary);
+}
+
+createButton.addEventListener('click',async()=>{
+  if(!selectedFile) {
+    message('Escolha uma foto, GIF ou vídeo para começar.','error');
+    return;
+  }
+  if(selectedMode==='animated'&&selectedFile.type!=='image/gif'&&!selectedFile.type.startsWith('video/')) {
+    message('Para uma figurinha animada, escolha um GIF ou vídeo.','error');
+    return;
+  }
+  if(selectedMode==='sound'&&!selectedFile.type.startsWith('video/')) {
+    message('Para uma figurinha com som, escolha um vídeo com áudio.','error');
+    return;
+  }
+  createButton.disabled=true;
+  createButton.textContent='Criando sua figurinha…';
+  results.hidden=true;
+  message('Preparando a imagem e ajustando o tamanho.','loading');
+  try {
+    const upload=isPhoto(selectedFile)?await editedPhoto(selectedFile):selectedFile;
+    const params=new URLSearchParams({mode:selectedMode,fit:fitMode,
+      start:selectedFile.type.startsWith('video/')?document.getElementById('clip-start').value:'0',
+      duration:document.getElementById('clip-duration').value,effect:selectedEffect});
+    let body=upload;
+    const headers={'Content-Type':upload.type||selectedFile.type};
+    if(selectedFile.type.startsWith('video/')||selectedFile.type==='image/gif') {
+      const form=new FormData();
+      form.append('media',selectedFile);
+      if(selectedAudio&&selectedMode==='sound') form.append('audio',selectedAudio);
+      body=form;
+      delete headers['Content-Type'];
+    }
+    const response=await fetch('/api/create?'+params.toString(),{method:'POST',headers,body});
+    const data=await readJsonResponse(response,'Não foi possível criar a figurinha.');
+    if(!response.ok) throw Error(data.error||'Não foi possível criar a figurinha.');
+    if(!Array.isArray(data.outputs)||!data.outputs.length) throw Error('Não foi possível criar os arquivos.');
+    window.figurariaGenerationReceipt=data.generationReceipt;
+    window.dispatchEvent(new Event('figuraria:created'));
+    displayFiles(data.outputs);
+    message('Pronto. Confira a prévia e toque em enviar para seu WhatsApp.');
+    if(window.figurariaWhatsApp?.transport==='service')await openShare(artifacts);
+  } catch(error) {
+    message(error instanceof Error?error.message:'Não foi possível criar a figurinha.','error');
+  } finally {
+    createButton.disabled=!selectedFile;
+    createButton.innerHTML='Criar figurinha <span aria-hidden="true">↗</span>';
+  }
+});
+
+document.getElementById('reset').addEventListener('click',()=>{
+  mediaInput.value='';
+  selectedFile=null;
+  clearPreview();
+  clearArtifacts();
+  document.getElementById('selected-file').hidden=true;
+  document.getElementById('preview-caption').textContent='Escolha uma mídia para começar.';
+  dropzone.querySelector('.drop-title').textContent='Toque para escolher sua mídia';
+  editor.hidden=true;
+  results.hidden=true;
+  resetShareLink();
+  fitMode='contain'; shape='square'; zoom=100; rotation=0; panX=0; panY=0; selectedMode='static';
+  createButton.disabled=true;
+  message('');
+  updateStep(1);
+  dropzone.scrollIntoView({behavior:'smooth',block:'center'});
+});
+
+document.getElementById('download-all').addEventListener('click',()=>{
+  artifacts.forEach((item,index)=>setTimeout(()=>download(item),index*250));
+});
+
+document.getElementById('share').addEventListener('click',async event=>{
+  if(event.currentTarget.dataset.ready==='true') return;
+  event.preventDefault();
+  await openShare(artifacts);
+});
+
+window.addEventListener("figuraria:billing",event=>{window.figurariaClipLimit=event.detail.active?(event.detail.lifetime?20:15):10;updateClipControls();});

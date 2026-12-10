@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 100" role="img" aria-labelledby="title">
+  <title id="title">Figuraria</title>
+  <path d="M50 8C30 8 18 24 18 46v29c0 9 10 12 17 3 5-7 9-7 13 1 2 5 4 9 8 9s6-4 8-9c4-8 8-8 13-1 7 9 17 6 17-3V46C94 24 74 8 50 8Z" fill="none" stroke="#39df83" stroke-width="9" stroke-linejoin="round"/>
+  <path d="M50 8C30 8 18 24 18 46v29c0 9 10 12 17 3 5-7 9-7 13 1 2 5 4 9 8 9s6-4 8-9c4-8 8-8 13-1 7 9 17 6 17-3V46C94 24 74 8 50 8Z" fill="#d8f7e1" stroke="#080c09" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="39" cy="43" r="6" fill="#080c09"/>
+  <circle cx="61" cy="43" r="6" fill="#080c09"/>
+  <text x="126" y="68" fill="#f3f7f4" font-family="Segoe UI,Arial,sans-serif" font-size="51" font-weight="750" letter-spacing="-2.7">figuraria</text>
+</svg>

@@ -1,0 +1,304 @@
+import {createHash,createHmac,randomBytes,timingSafeEqual} from 'node:crypto'
+import {DatabaseSync} from 'node:sqlite'
+import {mkdirSync} from 'node:fs'
+import type {IncomingMessage,ServerResponse} from 'node:http'
+import {catalog} from './catalog.ts'
+import {clientAddress} from './client-address.ts'
+import {pool,transaction} from './db.ts'
+
+const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
+const token=()=>randomBytes(32).toString('hex')
+const same=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y)}
+export class CaktoCreditsError extends Error{
+  constructor(message:string){super(message);this.name='CaktoCreditsError'}
+}
+export class CaktoStorageError extends Error{
+  constructor(){super('O armazenamento do checkout está temporariamente indisponível.');this.name='CaktoStorageError'}
+}
+export function caktoOffers(){return catalog.plans.map(plan=>{
+  const id=process.env[plan.lifetime?'CAKTO_VIP_OFFER_ID':'CAKTO_PACK_OFFER_ID']||''
+  return {...plan,offerId:id,url:id&&/^[a-zA-Z0-9_-]{3,100}$/.test(id)?`https://pay.cakto.com.br/${id}`:''}
+})}
+const storageDriver=()=>process.env.CAKTO_STORAGE_DRIVER||(process.env.CAKTO_DATABASE_PATH?'sqlite':process.env.NODE_ENV==='production'||process.env.DATABASE_URL?'postgres':'sqlite')
+const storageReady=()=>storageDriver()==='postgres'?Boolean(process.env.DATABASE_URL):storageDriver()==='sqlite'&&process.env.NODE_ENV!=='production'
+export const caktoReady=()=>Boolean(storageReady()&&process.env.CAKTO_ENABLED==='true'&&process.env.CAKTO_WEBHOOK_SECRET&&caktoOffers().every(x=>x.url)&&caktoOffers()[0].offerId!==caktoOffers()[1].offerId)
+
+export function validCaktoSignature(raw:Buffer,timestamp:string,signature:string,secret:string,now=Date.now()){
+  if(!secret||!/^\d{10}$/.test(timestamp)||Math.abs(now/1000-Number(timestamp))>300)return false
+  const digest=createHmac('sha256',secret).update(timestamp+'.').update(raw).digest('hex')
+  return signature.split(',').some(value=>same(value.trim(),'v1='+digest))
+}
+
+export class CaktoStore{
+  db:DatabaseSync
+  constructor(file:string){
+    this.db=new DatabaseSync(file)
+    this.db.exec(`PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS wallets(id TEXT PRIMARY KEY,created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS checkout_intents(callback TEXT PRIMARY KEY,wallet TEXT NOT NULL,plan TEXT NOT NULL,created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS purchases(id TEXT PRIMARY KEY,wallet TEXT,plan TEXT,state TEXT NOT NULL,used INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS conversions(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,purchase_id TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS purchases_wallet ON purchases(wallet,state);
+      CREATE INDEX IF NOT EXISTS conversions_purchase ON conversions(purchase_id,state);`)
+    this.db.exec('CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,digest TEXT NOT NULL,created INTEGER NOT NULL)')
+    this.db.prepare("UPDATE conversions SET state='released' WHERE state='reserved' AND created<?").run(Date.now()-600000)
+    this.db.prepare('DELETE FROM checkout_intents WHERE created<?').run(Date.now()-30*86400000)
+  }
+  createWallet(){const raw=token();this.db.prepare('INSERT INTO wallets VALUES(?,?)').run(hash(raw),Date.now());return raw}
+  hasWallet(raw:string){return /^[a-f0-9]{64}$/.test(raw)&&Boolean(this.db.prepare('SELECT 1 FROM wallets WHERE id=?').get(hash(raw)))}
+  intent(raw:string,plan:string){
+    if(!this.hasWallet(raw))throw Error('Acesso inválido.')
+    const callback=token()
+    this.db.prepare('INSERT INTO checkout_intents VALUES(?,?,?,?)').run(callback,hash(raw),plan,Date.now())
+    return callback
+  }
+  apply(event:string,data:any){
+    if(!['purchase_approved','refund','chargeback'].includes(event))return 'ignored'
+    if(!data||typeof data.id!=='string'||!data.id||data.id.length>200)return 'ignored'
+    // Refund tombstones prevent a late approval from restoring revoked access.
+    if(event!=='purchase_approved'){
+      this.db.prepare("INSERT INTO purchases(id,state) VALUES(?,'revoked') ON CONFLICT(id) DO UPDATE SET state='revoked'").run(data.id)
+      return 'revoked'
+    }
+    const plan=caktoOffers().find(x=>x.offerId&&x.offerId===data.offer?.id)
+    if(!plan||data.status!=='paid'||data.currency!=='BRL'||typeof data.amount!=='number'||Math.round(data.amount*100)!==plan.priceCents||data.offer_type!=='main'||data.product?.type!=='unique')return 'ignored'
+    if(typeof data.callback!=='string')return 'unmatched'
+    const intent=this.db.prepare('SELECT wallet,plan FROM checkout_intents WHERE callback=?').get(data.callback)
+    if(!intent||intent.plan!==plan.id)return 'unmatched'
+    const result=this.db.prepare("INSERT INTO purchases(id,wallet,plan,state) VALUES(?,?,?,'paid') ON CONFLICT DO NOTHING").run(data.id,String(intent.wallet),plan.id)
+    return result.changes?'approved':'duplicate'
+  }
+  status(raw:string){
+    if(!this.hasWallet(raw))return {active:false,lifetime:false,credits:0}
+    const rows=this.db.prepare("SELECT p.*, (SELECT count(*) FROM conversions c WHERE c.purchase_id=p.id AND c.state='reserved' AND c.created>?) AS reserved FROM purchases p WHERE wallet=? AND state='paid'").all(Date.now()-600000,hash(raw))
+    const lifetime=rows.some(x=>x.plan==='vip_lifetime')
+    const credits=rows.filter(x=>x.plan==='pack_15').reduce((n,x)=>n+Math.max(0,15-Number(x.used)-Number(x.reserved)),0)
+    return {active:lifetime||credits>0,lifetime,credits:lifetime?null:credits}
+  }
+  reserve(raw:string){
+    if(!this.hasWallet(raw))throw new CaktoCreditsError('Escolha um plano para criar sua figurinha.')
+    this.db.exec('BEGIN IMMEDIATE')
+    try{
+      const row=this.db.prepare(`SELECT p.id FROM purchases p WHERE wallet=? AND state='paid' AND (plan='vip_lifetime' OR (plan='pack_15' AND used+(SELECT count(*) FROM conversions c WHERE c.purchase_id=p.id AND c.state='reserved' AND c.created>?)<15)) ORDER BY CASE plan WHEN 'vip_lifetime' THEN 0 ELSE 1 END LIMIT 1`).get(hash(raw),Date.now()-600000)
+      if(!row)throw new CaktoCreditsError('Seus créditos acabaram. Escolha um plano para continuar.')
+      const id=token()
+      this.db.prepare("INSERT INTO conversions VALUES(?,?,?,'reserved',?)").run(id,hash(raw),String(row.id),Date.now())
+      this.db.exec('COMMIT');return id
+    }catch(error){this.db.exec('ROLLBACK');throw error}
+  }
+  finish(id:string,success:boolean){
+    this.db.exec('BEGIN IMMEDIATE')
+    try{
+      const row=this.db.prepare("SELECT purchase_id FROM conversions WHERE id=? AND state='reserved'").get(id)
+      if(row){
+        this.db.prepare('UPDATE conversions SET state=? WHERE id=?').run(success?'completed':'released',id)
+        if(success)this.db.prepare('UPDATE purchases SET used=used+1 WHERE id=?').run(String(row.purchase_id))
+      }
+      this.db.exec('COMMIT')
+    }catch(error){this.db.exec('ROLLBACK');throw error}
+  }
+  receipt(raw:string,outputs:{type:string,bytes:Buffer}[]){
+    const id=token();this.db.prepare('DELETE FROM receipts WHERE created<?').run(Date.now()-3600000)
+    this.db.prepare('INSERT INTO receipts VALUES(?,?,?,?)').run(id,hash(raw),outputDigest(outputs),Date.now());return id
+  }
+  validReceipt(raw:string,id:unknown,outputs:{type:string,bytes:Buffer}[]){
+    if(typeof id!=='string'||!this.hasWallet(raw))return false
+    const row=this.db.prepare('SELECT 1 FROM receipts WHERE id=? AND wallet=? AND digest=? AND created>?').get(id,hash(raw),outputDigest(outputs),Date.now()-3600000)
+    return Boolean(row)
+  }
+}
+
+export class PostgresCaktoStore{
+  private ready:Promise<void>
+  constructor(){
+    this.ready=this.persist(async()=>{
+      await pool.query("UPDATE cakto_conversions SET state='released' WHERE state='reserved' AND created<$1",[Date.now()-600000])
+      await pool.query('DELETE FROM cakto_checkout_intents WHERE created<$1',[Date.now()-30*86400000])
+    })
+  }
+  private async persist<T>(operation:()=>Promise<T>):Promise<T>{
+    try{return await operation()}
+    catch(error){
+      if(error instanceof CaktoCreditsError||error instanceof CaktoStorageError)throw error
+      throw new CaktoStorageError()
+    }
+  }
+  async createWallet(){
+    return this.persist(async()=>{
+      await this.ready
+      const raw=token()
+      await pool.query('INSERT INTO cakto_wallets(id,created) VALUES($1,$2)',[hash(raw),Date.now()])
+      return raw
+    })
+  }
+  async hasWallet(raw:string){
+    if(!/^[a-f0-9]{64}$/.test(raw))return false
+    return this.persist(async()=>{
+      await this.ready
+      const result=await pool.query('SELECT 1 FROM cakto_wallets WHERE id=$1',[hash(raw)])
+      return Boolean(result.rowCount)
+    })
+  }
+  async intent(raw:string,plan:string){
+    return this.persist(async()=>{
+      if(!await this.hasWallet(raw))throw new CaktoCreditsError('Acesso inválido.')
+      const callback=token()
+      await pool.query('INSERT INTO cakto_checkout_intents(callback,wallet,plan,created) VALUES($1,$2,$3,$4)',[callback,hash(raw),plan,Date.now()])
+      return callback
+    })
+  }
+  async apply(event:string,data:any){
+    if(!['purchase_approved','refund','chargeback'].includes(event))return 'ignored'
+    if(!data||typeof data.id!=='string'||!data.id||data.id.length>200)return 'ignored'
+    return this.persist(async()=>{
+      await this.ready
+      if(event!=='purchase_approved'){
+        await pool.query("INSERT INTO cakto_purchases(id,state) VALUES($1,'revoked') ON CONFLICT(id) DO UPDATE SET state='revoked'",[data.id])
+        return 'revoked'
+      }
+      const plan=caktoOffers().find(x=>x.offerId&&x.offerId===data.offer?.id)
+      if(!plan||data.status!=='paid'||data.currency!=='BRL'||typeof data.amount!=='number'||Math.round(data.amount*100)!==plan.priceCents||data.offer_type!=='main'||data.product?.type!=='unique')return 'ignored'
+      if(typeof data.callback!=='string')return 'unmatched'
+      const intent=await pool.query<{wallet:string,plan:string}>('SELECT wallet,plan FROM cakto_checkout_intents WHERE callback=$1',[data.callback])
+      const matched=intent.rows[0]
+      if(!matched||matched.plan!==plan.id)return 'unmatched'
+      const result=await pool.query('INSERT INTO cakto_purchases(id,wallet,plan,state) VALUES($1,$2,$3,\'paid\') ON CONFLICT DO NOTHING RETURNING id',[data.id,matched.wallet,plan.id])
+      return result.rowCount?'approved':'duplicate'
+    })
+  }
+  async status(raw:string){
+    return this.persist(async()=>{
+      if(!await this.hasWallet(raw))return {active:false,lifetime:false,credits:0}
+      const result=await pool.query<{plan:string,used:number,reserved:number}>(`SELECT p.plan,p.used,
+        (COUNT(c.id) FILTER (WHERE c.state='reserved' AND c.created>$1))::integer AS reserved
+        FROM cakto_purchases p LEFT JOIN cakto_conversions c ON c.purchase_id=p.id
+        WHERE p.wallet=$2 AND p.state='paid' GROUP BY p.id`,[Date.now()-600000,hash(raw)])
+      const rows=result.rows
+      const lifetime=rows.some(x=>x.plan==='vip_lifetime')
+      const credits=rows.filter(x=>x.plan==='pack_15').reduce((n,x)=>n+Math.max(0,15-Number(x.used)-Number(x.reserved)),0)
+      return {active:lifetime||credits>0,lifetime,credits:lifetime?null:credits}
+    })
+  }
+  async reserve(raw:string){
+    if(!await this.hasWallet(raw))throw new CaktoCreditsError('Escolha um plano para criar sua figurinha.')
+    return this.persist(()=>transaction(async client=>{
+        const purchases=await client.query<{id:string,plan:string,used:number}>(`SELECT id,plan,used FROM cakto_purchases
+          WHERE wallet=$1 AND state='paid' ORDER BY CASE plan WHEN 'vip_lifetime' THEN 0 ELSE 1 END FOR UPDATE`,[hash(raw)])
+        if(!purchases.rowCount)throw new CaktoCreditsError('Seus créditos acabaram. Escolha um plano para continuar.')
+        const reserved=await client.query<{purchase_id:string,count:number}>(`SELECT purchase_id,
+          (COUNT(*) FILTER (WHERE state='reserved' AND created>$2))::integer AS count
+          FROM cakto_conversions WHERE purchase_id=ANY($1::text[]) GROUP BY purchase_id`,[purchases.rows.map(x=>x.id),Date.now()-600000])
+        const counts=new Map(reserved.rows.map(x=>[x.purchase_id,Number(x.count)]))
+        const purchase=purchases.rows.find(x=>x.plan==='vip_lifetime'||Number(x.used)+(counts.get(x.id)||0)<15)
+        if(!purchase)throw new CaktoCreditsError('Seus créditos acabaram. Escolha um plano para continuar.')
+        const id=token()
+        await client.query("INSERT INTO cakto_conversions(id,wallet,purchase_id,state,created) VALUES($1,$2,$3,'reserved',$4)",[id,hash(raw),purchase.id,Date.now()])
+        return id
+      }))
+  }
+  async finish(id:string,success:boolean){
+    await this.persist(async()=>{
+      await this.ready
+      await transaction(async client=>{
+        const result=await client.query<{purchase_id:string}>("SELECT purchase_id FROM cakto_conversions WHERE id=$1 AND state='reserved' FOR UPDATE",[id])
+        const row=result.rows[0]
+        if(!row)return
+        await client.query('UPDATE cakto_conversions SET state=$1 WHERE id=$2',[success?'completed':'released',id])
+        if(success)await client.query('UPDATE cakto_purchases SET used=used+1 WHERE id=$1',[row.purchase_id])
+      })
+    })
+  }
+  async receipt(raw:string,outputs:{type:string,bytes:Buffer}[]){
+    return this.persist(async()=>{
+      await this.ready
+      const id=token()
+      await transaction(async client=>{
+        await client.query('DELETE FROM cakto_receipts WHERE created<$1',[Date.now()-3600000])
+        await client.query('INSERT INTO cakto_receipts(id,wallet,digest,created) VALUES($1,$2,$3,$4)',[id,hash(raw),outputDigest(outputs),Date.now()])
+      })
+      return id
+    })
+  }
+  async validReceipt(raw:string,id:unknown,outputs:{type:string,bytes:Buffer}[]){
+    if(typeof id!=='string'||!await this.hasWallet(raw))return false
+    return this.persist(async()=>{
+      const result=await pool.query('SELECT 1 FROM cakto_receipts WHERE id=$1 AND wallet=$2 AND digest=$3 AND created>$4',[id,hash(raw),outputDigest(outputs),Date.now()-3600000])
+      return Boolean(result.rowCount)
+    })
+  }
+}
+const outputDigest=(outputs:{type:string,bytes:Buffer}[])=>createHash('sha256').update(outputs.filter(x=>x.type!=='video').sort((a,b)=>a.type.localeCompare(b.type)).map(x=>x.type+':'+createHash('sha256').update(x.bytes).digest('hex')).join('|')).digest('hex')
+let instance:CaktoStore|PostgresCaktoStore|undefined
+export function caktoStore(){
+  if(!instance){
+    const driver=storageDriver()
+    if(driver==='sqlite'&&process.env.NODE_ENV!=='production'){
+      mkdirSync('.local-billing',{recursive:true})
+      instance=new CaktoStore(process.env.CAKTO_DATABASE_PATH||'.local-billing/cakto.sqlite')
+    }else if(driver==='postgres'&&process.env.DATABASE_URL)instance=new PostgresCaktoStore()
+    else throw Error('Configure o armazenamento PostgreSQL do checkout.')
+  }
+  return instance
+}
+export const walletFromRequest=(req:IncomingMessage)=>/(?:^|;\s*)figuraria_wallet=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1]||''
+const json=(res:ServerResponse,status:number,data:unknown)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer'});res.end(JSON.stringify(data))}
+async function body(req:IncomingMessage){const chunks:Buffer[]=[];let size=0;for await(const chunk of req.iterator({destroyOnReturn:false})){size+=chunk.length;if(size>262144)throw Error('Evento muito grande.');chunks.push(Buffer.from(chunk))}return Buffer.concat(chunks)}
+function cookie(req:IncomingMessage,res:ServerResponse,raw:string){
+  const secure=Boolean((req.socket as any).encrypted)||(process.env.TRUST_CLOUDFLARE_TUNNEL==='true'&&req.headers['x-forwarded-proto']==='https')
+  res.setHeader('Set-Cookie',`figuraria_wallet=${raw}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure?'; Secure':''}`)
+}
+const attempts=new Map<string,{count:number,until:number}>()
+export async function caktoRoute(req:IncomingMessage,res:ServerResponse,url:URL){
+  if(!['/webhooks/cakto','/api/cakto/checkout','/api/cakto/access','/api/cakto/restore'].includes(url.pathname))return false
+  if(!caktoReady()){json(res,503,{error:'O checkout ainda está sendo configurado.'});return true}
+  if(url.pathname==='/webhooks/cakto'){
+    if(req.method!=='POST'){json(res,405,{error:'Método inválido.'});return true}
+    let raw:Buffer
+    try{
+      raw=await body(req)
+    }catch{json(res,413,{error:'Evento muito grande.'});return true}
+    if(!validCaktoSignature(raw,String(req.headers['x-cakto-timestamp']||''),String(req.headers['x-cakto-signature']||''),process.env.CAKTO_WEBHOOK_SECRET!)){json(res,401,{error:'Assinatura inválida.'});return true}
+    let payload:any
+    try{payload=JSON.parse(raw.toString())}catch{json(res,400,{error:'Evento inválido.'});return true}
+    if(!payload||typeof payload!=='object'||typeof payload.event!=='string'||!Object.hasOwn(payload,'data')){json(res,400,{error:'Evento inválido.'});return true}
+    const results=[]
+    try{
+      for(const data of (Array.isArray(payload.data)?payload.data:[payload.data]))results.push(await caktoStore().apply(payload.event,data))
+    }catch{
+      console.error('Falha ao registrar evento da Cakto no banco.')
+      json(res,503,{error:'Não foi possível registrar o evento. Tente novamente.'});return true
+    }
+    json(res,200,{received:true,results})
+    return true
+  }
+  if(req.method==='GET'&&url.pathname==='/api/cakto/access'){
+    try{json(res,200,await caktoStore().status(walletFromRequest(req)))}
+    catch{console.error('Falha ao consultar acesso Cakto.');json(res,503,{error:'Acesso temporariamente indisponível.'})}
+    return true
+  }
+  if(req.method!=='POST'){json(res,405,{error:'Método inválido.'});return true}
+  if(!req.headers.origin||new URL(req.headers.origin).host!==req.headers.host){json(res,403,{error:'Atualize a página.'});return true}
+  const key=clientAddress(req)
+  const old=attempts.get(key);const limit=old&&old.until>Date.now()?old:{count:0,until:Date.now()+60000}
+  if(++limit.count>20){json(res,429,{error:'Aguarde um minuto.'});return true}
+  if(attempts.size>2000)attempts.delete(attempts.keys().next().value!);attempts.set(key,limit)
+  let data:any
+  try{data=JSON.parse((await body(req)).toString())}catch{json(res,400,{error:'Não foi possível ler a solicitação.'});return true}
+  try{
+    if(url.pathname==='/api/cakto/restore'){
+      if(typeof data.code!=='string'||!await caktoStore().hasWallet(data.code)){json(res,400,{error:'Código de acesso inválido.'});return true}
+      cookie(req,res,data.code);json(res,200,{restored:true});return true
+    }
+    const plan=caktoOffers().find(x=>x.id===data.plan)
+    if(!plan){json(res,400,{error:'Escolha um plano válido.'});return true}
+    let raw=walletFromRequest(req)
+    if(!await caktoStore().hasWallet(raw))raw=await caktoStore().createWallet()
+    cookie(req,res,raw)
+    const target=new URL(plan.url);target.searchParams.set('callback',await caktoStore().intent(raw,plan.id))
+    json(res,201,{url:target.href,accessCode:raw})
+  }catch{
+    console.error('Falha ao atender o checkout Cakto.')
+    json(res,503,{error:'Checkout temporariamente indisponível. Tente novamente.'})
+  }
+  return true
+}

@@ -1,0 +1,70 @@
+services:
+  - type: web
+    name: figuraria
+    runtime: docker
+    region: virginia
+    plan: 0.5c-512mb
+    healthCheckPath: /health
+    maxShutdownDelaySeconds: 120
+    envVars:
+      - key: NODE_ENV
+        value: "production"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: LOCAL_WHATSAPP_ENABLED
+        value: "false"
+      - key: GROUPS_ENABLED
+        value: "false"
+      - key: WHATSAPP_TEST_MODE
+        value: "false"
+      - key: CAKTO_ENABLED
+        value: "false"
+      - key: TRUST_CLOUDFLARE_TUNNEL
+        value: "false"
+      - key: WA_GRAPH_VERSION
+        value: "v27.0"
+      - key: RETENTION_DAYS
+        value: "30"
+      - key: APP_BASE_URL
+        fromService:
+          type: web
+          name: figuraria
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: DATABASE_URL
+        fromDatabase:
+          name: figuraria-db
+          property: connectionString
+
+  - type: worker
+    name: figuraria-worker
+    runtime: docker
+    dockerCommand: node src/worker.ts
+    region: virginia
+    plan: 0.5c-512mb
+    maxShutdownDelaySeconds: 120
+    envVars:
+      - key: NODE_ENV
+        value: "production"
+      - key: LOCAL_WHATSAPP_ENABLED
+        value: "false"
+      - key: WA_GRAPH_VERSION
+        value: "v27.0"
+      - key: RETENTION_DAYS
+        value: "30"
+      - key: APP_BASE_URL
+        fromService:
+          type: web
+          name: figuraria
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: DATABASE_URL
+        fromDatabase:
+          name: figuraria-db
+          property: connectionString
+
+databases:
+  - name: figuraria-db
+    databaseName: figuraria
+    postgresMajorVersion: "17"
+    region: virginia
+    plan: 0.1c-256mb
+    ipAllowList: []

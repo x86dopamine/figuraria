@@ -1,0 +1,248 @@
+import { execFile } from 'node:child_process'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import {isMediaEffect,mediaEffects,type MediaEffect} from './effects.ts'
+
+const execute = promisify(execFile)
+const maxInput = 16 * 1024 * 1024
+const maxPixels = 24_000_000
+const maxSide = 12_000
+const maxVideo = 8_000_000
+const maxAudio = 1_000_000
+
+export type AudioMode = 'silent' | 'separate' | 'video'
+export type MediaOutput = { type: 'sticker' | 'audio' | 'video', mime: string, bytes: Buffer }
+type Stream = { codec_type: string, width?: number, height?: number, disposition?: { attached_pic?: number } }
+type Format = { demuxer: string, animated: boolean, duration?: number }
+class MediaError extends Error {}
+
+function identify(bytes: Buffer, mime: string): Format {
+  const label = mime.split(';')[0].trim().toLowerCase()
+  const signature = (offset: number, size: number) => bytes.toString('latin1', offset, offset + size)
+  switch (label) {
+    case 'image/png':
+      if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) {
+        return { demuxer: 'png_pipe', animated: false }
+      }
+      break
+    case 'image/jpeg':
+      if (signature(0, 3) === '\xff\xd8\xff') return { demuxer: 'jpeg_pipe', animated: false }
+      break
+    case 'image/webp':
+      if (signature(0, 4) === 'RIFF' && signature(8, 4) === 'WEBP') {
+        if (signature(12, 4) === 'VP8X' && (bytes[20] & 2)) {
+          throw new MediaError('Envie a animação em GIF ou vídeo.')
+        }
+        return { demuxer: 'webp_pipe', animated: false }
+      }
+      break
+    case 'image/gif':
+      if (['GIF89a', 'GIF87a'].includes(signature(0, 6))) return { demuxer: 'gif', animated: true }
+      break
+    case 'video/mp4':
+    case 'video/quicktime':
+    case 'video/3gpp':
+    case 'video/3gpp2': {
+      if (signature(4, 4) === 'ftyp') {
+        const brand = signature(8, 4)
+        const expected = brand === 'qt  ' ? 'video/quicktime'
+          : brand.startsWith('3g2') ? 'video/3gpp2' : brand.startsWith('3gp') ? 'video/3gpp' : 'video/mp4'
+        if (label === expected) return { demuxer: 'mov', animated: true }
+      }
+      if (label === 'video/quicktime' && ['moov', 'mdat', 'wide'].includes(signature(4, 4))) {
+        return { demuxer: 'mov', animated: true }
+      }
+      break
+    }
+    case 'video/webm':
+      if (bytes.subarray(0, 4).equals(Buffer.from('1a45dfa3', 'hex')) &&
+          bytes.subarray(0, 256).includes(Buffer.from([0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]))) {
+        return { demuxer: 'matroska', animated: true }
+      }
+      break
+  }
+  throw new MediaError('O formato do arquivo é incompatível com a mídia informada.')
+}
+
+async function run(binary: string, args: string[], deadline: number): Promise<string> {
+  const timeout = Math.min(30_000, deadline - Date.now())
+  if (timeout <= 0) throw new MediaError('Essa mídia levou muito tempo para converter. Envie um arquivo menor.')
+  const { stdout } = await execute(binary, args, {
+    encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 256 * 1024, windowsHide: true,
+  })
+  return stdout
+}
+
+async function artifact(file: string, type: MediaOutput['type'], mime: string, limit: number): Promise<MediaOutput> {
+  const { size } = await stat(file)
+  if (size === 0 || size > limit) throw new MediaError('Não foi possível ajustar a mídia ao tamanho permitido.')
+  return { type, mime, bytes: await readFile(file) }
+}
+
+// Preserve the full image by default; the editor can instead fill the square and crop its edges.
+const contain = "scale=w='max(2,2*round(256*min(1,dar)))':h='max(2,2*round(256*min(1,1/dar)))',setsar=1"
+const cover = 'scale=512:512:force_original_aspect_ratio=increase:force_divisible_by=2,crop=512:512,setsar=1'
+
+// libwebp folds identical frames into a still. Keep the animation container for
+// WhatsApp by reusing that encoded frame twice with the source's display time.
+function keepAnimation(bytes: Buffer, seconds: number): Buffer {
+  const frameParts: Buffer[] = []
+  const frames: Buffer[] = []
+  for (let offset = 12; offset + 8 <= bytes.length;) {
+    const tag = bytes.toString('ascii', offset, offset + 4)
+    const size = bytes.readUInt32LE(offset + 4)
+    const end = offset + 8 + size + size % 2
+    if (tag === 'ANMF') frames.push(bytes.subarray(offset + 8, offset + 8 + size))
+    if (['ALPH', 'VP8 ', 'VP8L'].includes(tag)) frameParts.push(bytes.subarray(offset, end))
+    offset = end
+  }
+  if (frames.length > 1) return bytes
+  if (!frames.length && !frameParts.length) throw new MediaError('O arquivo não gerou quadros para a figurinha.')
+  function chunk(tag: string, data: Buffer): Buffer {
+    const header = Buffer.alloc(8)
+    header.write(tag)
+    header.writeUInt32LE(data.length, 4)
+    return Buffer.concat([header, data, Buffer.alloc(data.length % 2)])
+  }
+  const canvas = Buffer.alloc(10)
+  canvas[0] = 0x12 // animation and alpha
+  canvas.writeUIntLE(511, 4, 3)
+  canvas.writeUIntLE(511, 7, 3)
+  const frame = frames.length ? Buffer.from(frames[0]) : Buffer.concat([Buffer.alloc(16), ...frameParts])
+  if (!frames.length) {
+    frame.writeUIntLE(511, 6, 3)
+    frame.writeUIntLE(511, 9, 3)
+    frame[15] = 2 // replace the full canvas without blending
+  }
+  const duration = Math.max(200, Math.min(20000, Math.round(seconds * 1000) || 200))
+  frame.writeUIntLE(Math.floor(duration / 2), 12, 3)
+  const first = chunk('ANMF', frame)
+  frame.writeUIntLE(Math.ceil(duration / 2), 12, 3)
+  const second = chunk('ANMF', frame)
+  return chunk('RIFF', Buffer.concat([Buffer.from('WEBP'), chunk('VP8X', canvas),
+    chunk('ANIM', Buffer.alloc(6)), first, second]))
+}
+
+export async function convertMedia(
+  input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
+  framing: 'contain' | 'cover' = 'contain',
+  externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
+  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number}={},
+): Promise<MediaOutput[]> {
+  if (!Buffer.isBuffer(input) || !input.length || input.length > maxInput) {
+    throw new MediaError('Envie um arquivo de mídia de até 16 MiB.')
+  }
+  const format = identify(input, mime)
+  const effect=options.effect??'normal'
+  if(!isMediaEffect(effect))throw new MediaError('Escolha um efeito de vídeo válido.')
+  const modifier=mediaEffects[effect]
+  const deadline = Date.now() + 65_000
+  let directory: string | undefined
+  try {
+    directory = await mkdtemp(join(tmpdir(), 'wa-media-'))
+    const source = join(directory, 'input')
+    await writeFile(source, input)
+    const clipStart = Math.max(0, Math.min(3600, Number(startSeconds) || 0))
+    const clipDuration = Math.max(1, Math.min(Math.max(1,Math.min(20,options.maxDurationSeconds??10)), Number(durationSeconds) || 10))
+    const probeOptions = ['-v', 'error', '-max_alloc', '134217728', '-protocol_whitelist', 'file',
+      '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', '1', '-max_pixels', String(maxPixels),
+      '-f', format.demuxer, '-i', source]
+    const inputOptions = ['-v', 'error', '-max_alloc', '134217728', '-protocol_whitelist', 'file',
+      '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', '1', '-max_pixels', String(maxPixels),
+      '-ss', String(clipStart), '-f', format.demuxer, '-i', source]
+    const json = await run(process.env.FFPROBE_PATH || 'ffprobe', [
+      ...probeOptions, '-show_entries', 'format=duration:stream=codec_type,width,height:stream_disposition=attached_pic',
+      '-of', 'json',
+    ], deadline)
+    const metadata = JSON.parse(json) as { streams: Stream[], format?: { duration?: string } }
+    const streams = metadata.streams as Stream[]
+    const sourceDuration = Number(metadata.format?.duration)
+    if(format.animated&&Number.isFinite(sourceDuration)&&clipStart>=sourceDuration)
+      throw new MediaError('O início do trecho precisa ficar dentro do vídeo.')
+    const outputDuration = Number.isFinite(sourceDuration) && sourceDuration > 0
+      ? Math.max(0.2, Math.min(clipDuration, sourceDuration - clipStart))
+      : clipDuration
+    const renderedDuration=outputDuration/modifier.speed
+    const index = streams.findIndex(s => s.codec_type === 'video' && !s.disposition?.attached_pic)
+    const { width, height } = streams[index] || {}
+    if (!width || !height || width > maxSide || height > maxSide || width * height > maxPixels) {
+      throw new MediaError('O arquivo precisa ter uma imagem ou vídeo com dimensões válidas.')
+    }
+    let audioInput: string[] = []
+    if (externalAudio) {
+      if (!Buffer.isBuffer(externalAudio.bytes) || !externalAudio.bytes.length || externalAudio.bytes.length > maxInput ||
+        !externalAudio.mime.startsWith('audio/')) throw new MediaError('Escolha um arquivo de áudio compatível de até 16 MB.')
+      const audioExtension: Record<string,string> = {
+        'audio/aac':'aac','audio/flac':'flac','audio/mp4':'m4a','audio/m4a':'m4a','audio/x-m4a':'m4a',
+        'audio/mpeg':'mp3','audio/mp3':'mp3','audio/ogg':'ogg','audio/opus':'ogg','audio/wav':'wav',
+        'audio/x-wav':'wav','audio/webm':'webm','audio/3gpp':'3gp','audio/amr':'amr',
+      }
+      const audioSource = join(directory, 'chosen-audio.'+(audioExtension[externalAudio.mime]||'audio'))
+      await writeFile(audioSource, externalAudio.bytes)
+      audioInput = ['-protocol_whitelist', 'file', '-i', audioSource]
+    }
+    const hasAudio = Boolean(externalAudio) || streams.some(s => s.codec_type === 'audio')
+    const audioMap = externalAudio ? ['-map', '1:a:0'] : ['-map', '0:a:0']
+    const encode = (args: string[]) => run(process.env.FFMPEG_PATH || 'ffmpeg', [
+      '-nostdin', '-y', '-filter_threads', '1', '-xerror', ...inputOptions, ...audioInput,
+      '-t', String(renderedDuration), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', ...args,
+    ], deadline)
+    const frameFit = framing === 'cover' ? cover : contain
+    const timing=modifier.speed===1?'':`setpts=(PTS-STARTPTS)/${modifier.speed},`
+    const audioFilter=modifier.audio+',apad'
+
+    if(options.preview&&(!format.animated||stickerMode==='static'))throw new MediaError('Escolha um vídeo animado para reproduzir o trecho.')
+    if(options.preview&&audioMode!=='silent'&&!hasAudio)throw new MediaError('Não encontramos som no vídeo. Escolha uma faixa de áudio para continuar.')
+    if (format.animated && (options.preview || (hasAudio && audioMode === 'video' && stickerMode === 'source'))) {
+      const file = join(directory, 'video.mp4')
+      const includeAudio=hasAudio&&audioMode!=='silent'
+      await encode(['-map', '0:' + index, ...(includeAudio?audioMap:['-an']), '-vf', timing+'fps=25,' + frameFit, '-c:v', 'libx264',
+        '-threads', '2', '-preset', 'veryfast', '-profile:v', 'baseline', '-bf', '0',
+        '-pix_fmt', 'yuv420p', '-crf', '24', '-maxrate', '1800k',
+        '-bufsize', '3600k', ...(includeAudio?['-c:a','aac','-ac','1','-ar','48000','-b:a','64k','-af',audioFilter]:[]),
+        '-movflags', '+faststart', '-fs', String(maxVideo), file])
+      return [await artifact(file, 'video', 'video/mp4', maxVideo)]
+    }
+
+    const file = join(directory, 'sticker.webp')
+    const animatedSticker = format.animated && stickerMode === 'source'
+    const limit = animatedSticker ? 500_000 : 100_000
+    const settings = animatedSticker ? [[10, 65, 512], [8, 40, 384], [5, 30, 256], [3, 20, 128]]
+      : [[1, 80, 512], [1, 45, 512], [1, 20, 384], [1, 10, 256]]
+    let sticker: Buffer | undefined
+    for (const [fps, quality, detail] of settings) {
+      const filter = (animatedSticker ? timing+'fps=' + fps + ':round=up:eof_action=pass,' : '') + frameFit +
+        ',format=yuva420p,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0' +
+        (detail < 512 ? ',scale=' + detail + ':' + detail + ':flags=area,scale=512:512:flags=bilinear' : '')
+      await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
+        '-threads', '1', '-quality', String(quality), '-compression_level', '4',
+        ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file])
+      if ((await stat(file)).size > limit) continue
+      const encoded = await readFile(file)
+      const candidate = animatedSticker ? keepAnimation(encoded, renderedDuration) : encoded
+      if (candidate.length && candidate.length <= limit) {
+        sticker = candidate
+        break
+      }
+    }
+    if (!sticker) throw new MediaError('Não foi possível ajustar a mídia ao tamanho permitido.')
+    const outputs: MediaOutput[] = [{ type: 'sticker', mime: 'image/webp', bytes: sticker }]
+    if (animatedSticker && hasAudio && audioMode === 'separate') {
+      const audio = join(directory, 'audio.ogg')
+      await encode([...audioMap, '-vn', '-c:a', 'libopus', '-ac', '1', '-ar', '48000',
+        '-af',audioFilter,'-b:a', '40k', '-fs', String(maxAudio), audio])
+      outputs.push(await artifact(audio, 'audio', 'audio/ogg', maxAudio))
+    }
+    return outputs
+  } catch (error) {
+    if (error instanceof MediaError) throw error
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new MediaError('O conversor de mídia está indisponível.')
+    }
+    throw new MediaError('Não foi possível converter essa mídia. Confira o arquivo ou envie uma versão menor.')
+  } finally {
+    if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 2, retryDelay: 80 })
+  }
+}

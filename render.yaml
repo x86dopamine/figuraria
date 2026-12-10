@@ -11,17 +11,27 @@ services:
       - key: HOST
         value: "0.0.0.0"
       - key: LOCAL_WHATSAPP_ENABLED
-        value: "false"
+        value: "true"
+      - key: LOCAL_WHATSAPP_REMOTE_ADMIN
+        value: "true"
+      - key: LOCAL_WHATSAPP_ADMIN_SECRET
+        generateValue: true
+      - key: LOCAL_WHATSAPP_DATA_DIR
+        value: "/tmp/figuraria"
       - key: GROUPS_ENABLED
         value: "false"
       - key: WHATSAPP_TEST_MODE
         value: "false"
       - key: CAKTO_ENABLED
-        value: "false"
+        value: "true"
+      - key: CAKTO_WEBHOOK_SECRET
+        sync: false
+      - key: CAKTO_PACK_OFFER_ID
+        sync: false
+      - key: CAKTO_VIP_OFFER_ID
+        sync: false
       - key: TRUST_CLOUDFLARE_TUNNEL
         value: "false"
-      - key: WA_GRAPH_VERSION
-        value: "v27.0"
       - key: RETENTION_DAYS
         value: "30"
       - key: APP_BASE_URL

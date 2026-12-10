@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import type { IncomingMessage,ServerResponse } from 'node:http'
+import { test } from 'node:test'
+import { LocalWhatsApp, createRemoteOperatorRoute } from '../src/local-whatsapp.ts'
+
+const origin='https://figuraria.test'
+function request(method:string,path:string,body?:unknown,headers:Record<string,string>={}){
+  const input=body===undefined?[]:[Buffer.from(typeof body==='string'?body:JSON.stringify(body))]
+  const req=Readable.from(input) as unknown as IncomingMessage
+  Object.assign(req,{method,url:path,headers:{host:'figuraria.test',...headers},socket:{remoteAddress:'127.0.0.1'}})
+  return req
+}
+function response(){
+  const result={statusCode:200,headers:new Map<string,string>(),body:'',
+    setHeader(name:string,value:string){this.headers.set(name.toLowerCase(),value);return this},
+    writeHead(status:number,headers?:Record<string,string>){this.statusCode=status;for(const [key,value] of Object.entries(headers||{}))this.headers.set(key.toLowerCase(),value);return this},
+    end(value?:string|Buffer){this.body=value?.toString()||'';return this}}
+  return result as typeof result&ServerResponse
+}
+
+test('remote operator panel requires login and protects state-changing requests',async()=>{
+  const directory=mkdtempSync(join(tmpdir(),'figuraria-operator-'))
+  const bot=new LocalWhatsApp(directory)
+  const route=createRemoteOperatorRoute(()=>bot,()=>'z'.repeat(48))
+  try{
+    const page=response()
+    await route(request('GET','/operator'),page, new URL(origin+'/operator'))
+    assert.equal(page.statusCode,200)
+    assert.match(page.body,/Senha do painel/)
+    const privateStatus=response()
+    await route(request('GET','/operator/api/status'),privateStatus,new URL(origin+'/operator/api/status'))
+    assert.equal(privateStatus.statusCode,401)
+
+    const login=response()
+    await route(request('POST','/operator/api/login',{secret:'z'.repeat(48)},
+      {origin,'content-type':'application/json'}),login,new URL(origin+'/operator/api/login'))
+    assert.equal(login.statusCode,200)
+    const cookie=login.headers.get('set-cookie')?.split(';')[0]
+    assert.ok(cookie)
+
+    const status=response()
+    await route(request('GET','/operator/api/status',undefined,{cookie}),status,new URL(origin+'/operator/api/status'))
+    assert.equal(status.statusCode,200)
+    assert.equal(JSON.parse(status.body).state,'disconnected')
+
+    const csrf=response()
+    await route(request('POST','/operator/api/settings',{paused:true,archive:false},
+      {origin:'https://attacker.example',cookie,'content-type':'application/json'}),csrf,new URL(origin+'/operator/api/settings'))
+    assert.equal(csrf.statusCode,403)
+
+    const save=response()
+    await route(request('POST','/operator/api/settings',{paused:true,archive:false},
+      {origin,cookie,'content-type':'application/json'}),save,new URL(origin+'/operator/api/settings'))
+    assert.equal(save.statusCode,200)
+    assert.equal(bot.state.paused,true)
+
+    const logout=response()
+    await route(request('POST','/operator/api/logout',{},
+      {origin,cookie,'content-type':'application/json'}),logout,new URL(origin+'/operator/api/logout'))
+    assert.equal(logout.statusCode,200)
+    const loggedOut=response()
+    await route(request('GET','/operator/api/status',undefined,{cookie}),loggedOut,new URL(origin+'/operator/api/status'))
+    assert.equal(loggedOut.statusCode,401)
+  }finally{
+    bot.orders.close();rmSync(directory,{recursive:true,force:true})
+  }
+})
+
+test('remote operator login throttles repeated failures',async()=>{
+  const directory=mkdtempSync(join(tmpdir(),'figuraria-operator-'))
+  const bot=new LocalWhatsApp(directory)
+  const route=createRemoteOperatorRoute(()=>bot,()=>'r'.repeat(48))
+  try{
+    let last=response()
+    for(let i=0;i<6;i++){
+      last=response()
+      await route(request('POST','/operator/api/login',{secret:'wrong'},
+        {origin,'content-type':'application/json'}),last,new URL(origin+'/operator/api/login'))
+    }
+    assert.equal(last.statusCode,429)
+  }finally{
+    bot.orders.close();rmSync(directory,{recursive:true,force:true})
+  }
+})

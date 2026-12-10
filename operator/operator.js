@@ -1,13 +1,16 @@
 const el=id=>document.getElementById(id);
 let current={paused:false,archive:true};
 let dirty=false;
+const prefix=location.pathname.startsWith('/operator')?'/operator':'';
 const labels={pending:'Aguardando código',preparing:'Preparando',attempted:'Enviando',waiting:'Aguardando entrega',
   archived:'Entregue e arquivado',delivered:'Entregue',archive_failed:'Entregue; falha ao arquivar',kept:'Entregue; conversa preservada',
   failed:'Falha no envio',uncertain:'Entrega incerta; sem reenvio',expired:'Expirado',interrupted:'Interrompido; sem reenvio'};
 async function request(path,data){
+  if(prefix&&path.startsWith('/api/'))path=prefix+path;
   const response=await fetch(path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const body=await response.json();if(!response.ok)throw Error(body.error||'Não foi possível concluir.');return body;
 }
+if(prefix){el('logout').hidden=false;el('logout').addEventListener('click',async()=>{try{await request('/api/logout',{});location.replace('/operator');}catch(error){el('feedback').textContent=error.message;}});}
 async function refresh(){
   try{
     current=await request('/api/status');

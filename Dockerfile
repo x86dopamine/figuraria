@@ -6,6 +6,7 @@ RUN npx --yes pnpm@11.25.0 install --prod --frozen-lockfile --ignore-scripts
 COPY src/ src/
 COPY db/ db/
 COPY public/ public/
+COPY operator/ operator/
 USER node
 ENV HOST=0.0.0.0
 ENV NODE_ENV=production

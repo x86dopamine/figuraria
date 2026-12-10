@@ -1,14 +1,17 @@
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import makeWASocket,{Browsers,DisconnectReason,useMultiFileAuthState,prepareWAMessageMedia,proto,
   generateMessageIDV2,normalizeMessageContent,jidNormalizedUser} from 'baileys'
 import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type MessageRef } from './local-orders.ts'
+import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
+import { clientAddress } from './client-address.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 type Socket=ReturnType<typeof makeWASocket>
 type State={state:string,message:string,code:string,phone:string,paused:boolean}
+type AuthState=Awaited<ReturnType<typeof useMultiFileAuthState>>
 
 // The current library does not encode the experimental audio-sticker envelope on its own.
 // Feature-detect each extension to avoid encoding the same field twice on a future upgrade.
@@ -94,8 +97,8 @@ export class LocalWhatsApp {
     return {audioStickerMessage:{message:{stickerMessage:{...content.stickerMessage,audioMessage:audio.audioMessage}}}}
   }
   async restore(){
-    const {state}=await useMultiFileAuthState(join(this.directory,'auth'))
-    if(state.creds.registered){this.stopped=false;await this.open()}
+    const auth=await this.loadAuthState()
+    if(auth.state.creds.registered){this.stopped=false;await this.open(auth)}
   }
   async connect(phone:string){
     if(!/^[1-9]\d{7,14}$/.test(phone))throw Error('Informe DDI, DDD e número, somente dígitos.')
@@ -104,10 +107,15 @@ export class LocalWhatsApp {
     this.lastPairing=Date.now();this.number=phone;this.stopped=false;this.reconnects=0
     await this.open()
   }
-  private async open(){
+  private async loadAuthState():Promise<AuthState>{
+    if(process.env.LOCAL_WHATSAPP_REMOTE_ADMIN==='true')
+      return createPostgresAuthState(process.env.LOCAL_WHATSAPP_ADMIN_SECRET||'')
+    return useMultiFileAuthState(join(this.directory,'auth'))
+  }
+  private async open(initial?:AuthState){
     if(this.stopped)return
     this.state={...this.state,state:'connecting',message:'Conectando o número do serviço…',code:''}
-    const {state,saveCreds}=await useMultiFileAuthState(join(this.directory,'auth'))
+    const {state,saveCreds}=initial??await this.loadAuthState()
     if(this.stopped)return
     const sock=makeWASocket({auth:state,logger,browser:Browsers.ubuntu('Chrome'),markOnlineOnConnect:false,
       syncFullHistory:false,shouldSyncHistoryMessage:()=>false,generateHighQualityLinkPreview:false,
@@ -120,7 +128,7 @@ export class LocalWhatsApp {
         this.state={...this.state,state:'error',message:'A conexão expirou. Gere um novo código.',code:''}
       }
     },120_000)
-    sock.ev.on('creds.update',()=>{saveCreds().catch(()=>{this.state.message='Falha ao persistir a sessão. Pause os pedidos e verifique o disco.';this.state.paused=true})})
+    sock.ev.on('creds.update',()=>{saveCreds().catch(()=>{this.state.message='Falha ao persistir a sessão. Novos pedidos foram pausados.';this.state.paused=true})})
     sock.ev.on('connection.update',async update=>{
       if(sock!==this.socket||this.stopped)return
       if(update.qr&&this.number&&!state.creds.registered&&!this.requested){
@@ -175,8 +183,12 @@ export class LocalWhatsApp {
     const sock=this.socket;this.socket=null
     try{if(sock&&this.state.state==='connected')await sock.logout();else sock?.end(undefined)}catch{}
     const auth=join(this.directory,'auth')
-    // Auth helper creates flat JSON files; avoid recursive deletion or following directory entries.
-    for(const file of await readdir(auth).catch(()=>[]))if(/^[^\/\\]+\.json$/.test(file))await unlink(join(auth,file)).catch(()=>{})
+    if(process.env.LOCAL_WHATSAPP_REMOTE_ADMIN==='true'){
+      await clearPostgresAuthState()
+    }else{
+      // Auth helper creates flat JSON files; avoid recursive deletion or following directory entries.
+      for(const file of await readdir(auth).catch(()=>[]))if(/^[^\/\\]+\.json$/.test(file))await unlink(join(auth,file)).catch(()=>{})
+    }
     this.state={state:'disconnected',message:'Número desconectado; chaves locais apagadas. Confira os aparelhos conectados no WhatsApp.',phone:'',code:'',paused:false}
   }
 }
@@ -184,24 +196,34 @@ export class LocalWhatsApp {
 let service:LocalWhatsApp|undefined
 export const localWhatsApp=()=>service
 export const localWhatsAppEnabled=()=>process.env.LOCAL_WHATSAPP_ENABLED==='true'
+const remoteAdminEnabled=()=>process.env.LOCAL_WHATSAPP_REMOTE_ADMIN==='true'
 
 export async function startLocalWhatsApp(){
   if(!localWhatsAppEnabled()||service)return
-  const directory=resolve('.local-whatsapp')
+  if(remoteAdminEnabled()&&(!process.env.DATABASE_URL||!process.env.LOCAL_WHATSAPP_ADMIN_SECRET||process.env.LOCAL_WHATSAPP_ADMIN_SECRET.length<32)){
+    console.error('WhatsApp do serviço aguardando DATABASE_URL e segredo forte para o painel remoto.')
+    return
+  }
+  const directory=resolve(process.env.LOCAL_WHATSAPP_DATA_DIR||'.local-whatsapp')
   await mkdir(directory,{recursive:true,mode:0o700})
   service=new LocalWhatsApp(directory)
-  const adminPort=Number(process.env.LOCAL_WHATSAPP_ADMIN_PORT||3002)
-  if(!Number.isInteger(adminPort)||adminPort<1024||adminPort>65535)throw Error('Porta do painel local inválida.')
-  const session=randomBytes(32).toString('hex')
-  const admin=createServer({requestTimeout:15_000},async(req,res)=>{
-    try{await adminRoute(req,res,service!,session,adminPort)}catch{
-      if(!res.headersSent)json(res,503,{error:'Não foi possível atender a solicitação local.'});else res.end()
-    }
-  })
-  await new Promise<void>((resolve,reject)=>{admin.once('error',reject);admin.listen(adminPort,'127.0.0.1',resolve)})
-  console.log(`Painel privado da Figuraria: http://127.0.0.1:${adminPort}/`)
+  if(!remoteAdminEnabled()){
+    const adminPort=Number(process.env.LOCAL_WHATSAPP_ADMIN_PORT||3002)
+    if(!Number.isInteger(adminPort)||adminPort<1024||adminPort>65535)throw Error('Porta do painel local inválida.')
+    const session=randomBytes(32).toString('hex')
+    const admin=createServer({requestTimeout:15_000},async(req,res)=>{
+      try{await adminRoute(req,res,service!,session,adminPort)}catch{
+        if(!res.headersSent)json(res,503,{error:'Não foi possível atender a solicitação local.'});else res.end()
+      }
+    })
+    await new Promise<void>((resolve,reject)=>{admin.once('error',reject);admin.listen(adminPort,'127.0.0.1',resolve)})
+    console.log(`Painel privado da Figuraria: http://127.0.0.1:${adminPort}/`)
+  }
   const cleanup=setInterval(()=>service?.orders.purge(),60_000);cleanup.unref()
-  await service.restore()
+  try{await service.restore()}catch{
+    service.state={...service.state,state:'error',message:'Não foi possível restaurar a sessão salva. Confira o segredo do painel e o banco de dados.',code:''}
+    console.error('Falha ao restaurar a sessão WhatsApp persistida.')
+  }
 }
 
 function json(res:ServerResponse,status:number,value:unknown){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value))}
@@ -244,4 +266,115 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
     }else{json(res,404,{error:'Página não encontrada.'});return}
     json(res,200,{ok:true})
   }catch(error){json(res,400,{error:error instanceof Error?error.message:'Solicitação recusada.'})}
+}
+
+type OperatorBot=Pick<LocalWhatsApp,'state'|'orders'|'flow'|'connect'|'disconnect'|'configure'>
+type LoginAttempt={start:number,count:number}
+const operatorFile=(name:string)=>new URL('../operator/'+name,import.meta.url)
+
+export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSecret:()=>string){
+  const sessions=new Map<string,number>(),attempts=new Map<string,LoginAttempt>()
+  const maxAttempts=5,windowMs=15*60_000,sessionMs=12*60*60_000
+  return async function remoteOperatorRoute(req:IncomingMessage,res:ServerResponse,url:URL){
+    const path=url.pathname
+    const known=['/operator','/operator/','/operator/api/login','/operator/api/logout','/operator/api/status',
+      '/operator/api/connect','/operator/api/disconnect','/operator/api/settings','/operator-login.js','/operator.js','/operator.css']
+    if(!known.includes(path))return false
+    res.setHeader('Cache-Control','no-store')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('X-Frame-Options','DENY')
+    res.setHeader('Referrer-Policy','no-referrer')
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    const secret=getSecret()
+    if(secret.length<32){
+      if(path==='/operator'||path==='/operator/'){
+        res.writeHead(503,{'Content-Type':'text/plain; charset=utf-8'})
+        res.end('Configure LOCAL_WHATSAPP_ADMIN_SECRET no ambiente do serviço para abrir o painel.')
+      }else json(res,503,{error:'Painel aguardando configuração no servidor.'})
+      return true
+    }
+    if(req.method==='GET'&&path==='/operator-login.js'){
+      res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});res.end(await readFile(operatorFile('login.js')));return true
+    }
+    if(req.method==='GET'&&path==='/operator.js'){
+      res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});res.end(await readFile(operatorFile('operator.js')));return true
+    }
+    if(req.method==='GET'&&path==='/operator.css'){
+      res.writeHead(200,{'Content-Type':'text/css; charset=utf-8'});res.end(await readFile(operatorFile('operator.css')));return true
+    }
+    const cookie=/(?:^|;\s*)figuraria_operator=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1]||''
+    const now=Date.now()
+    for(const [token,expiry] of sessions)if(expiry<=now)sessions.delete(token)
+    const expiry=sessions.get(cookie)
+    const authenticated=Boolean(cookie&&expiry&&expiry>now)
+    if(req.method==='GET'&&(path==='/operator'||path==='/operator/')){
+      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
+      res.end(await readFile(operatorFile(authenticated?'index.html':'login.html')));return true
+    }
+    if(path==='/operator/api/login'&&req.method==='POST'){
+      if(!sameOrigin(req)){json(res,403,{error:'Origem inválida.'});return true}
+      const address=clientAddress(req),attempt=attempts.get(address)
+      if(attempt&&now-attempt.start<windowMs&&attempt.count>=maxAttempts){json(res,429,{error:'Aguarde antes de tentar novamente.'});return true}
+      const next=attempt&&now-attempt.start<windowMs?attempt:{start:now,count:0}
+      next.count++
+      if(attempts.size>=2000&&!attempts.has(address))attempts.delete(attempts.keys().next().value!)
+      attempts.set(address,next)
+      const data=await readAdminJson(req)
+      const supplied=typeof data?.secret==='string'?data.secret:''
+      const expectedHash=createHash('sha256').update(secret).digest()
+      const suppliedHash=createHash('sha256').update(supplied).digest()
+      if(!timingSafeEqual(suppliedHash,expectedHash)){json(res,401,{error:'Senha incorreta.'});return true}
+      if(sessions.size>=20)sessions.delete(sessions.keys().next().value!)
+      const token=randomBytes(32).toString('hex');sessions.set(token,now+sessionMs);attempts.delete(address)
+      const secure=process.env.NODE_ENV==='production'||req.headers['x-forwarded-proto']==='https'
+      res.setHeader('Set-Cookie',`figuraria_operator=${token}; HttpOnly; SameSite=Strict; Path=/operator; Max-Age=${sessionMs/1000}${secure?'; Secure':''}`)
+      json(res,200,{ok:true});return true
+    }
+    if(!authenticated){json(res,401,{error:'Entre no painel do operador.'});return true}
+    if(path==='/operator/api/status'&&req.method==='GET'){
+      const bot=getBot();if(!bot){json(res,503,{error:'WhatsApp ainda não iniciou neste servidor.'});return true}
+      json(res,200,{...bot.state,archive:bot.flow.policy.archive,today:bot.orders.today(),daily:bot.flow.policy.daily,
+        perFiveMinutes:bot.flow.policy.perFiveMinutes,orders:bot.orders.list()});return true
+    }
+    if(req.method==='POST'){
+      if(!sameOrigin(req)){json(res,403,{error:'Origem inválida.'});return true}
+      if(req.headers['content-type']?.split(';')[0].trim()!=='application/json'){json(res,415,{error:'Envie dados em JSON.'});return true}
+      const data=await readAdminJson(req)
+      if(path==='/operator/api/logout'){
+        sessions.delete(cookie)
+        res.setHeader('Set-Cookie','figuraria_operator=; HttpOnly; SameSite=Strict; Path=/operator; Max-Age=0; Secure')
+        json(res,200,{ok:true});return true
+      }
+      const bot=getBot();if(!bot){json(res,503,{error:'WhatsApp ainda não iniciou neste servidor.'});return true}
+      try{
+        if(path==='/operator/api/connect')await bot.connect(String(data?.phone||'').replace(/\D/g,''))
+        else if(path==='/operator/api/disconnect')await bot.disconnect()
+        else if(path==='/operator/api/settings'){
+          if(typeof data?.paused!=='boolean'||typeof data?.archive!=='boolean')throw Error('Confira as opções do painel.')
+          bot.configure(data.paused,data.archive)
+        }else{json(res,404,{error:'Página não encontrada.'});return true}
+        json(res,200,{ok:true})
+      }catch(error){json(res,400,{error:error instanceof Error?error.message:'Solicitação recusada.'})}
+      return true
+    }
+    json(res,405,{error:'Método inválido.'});return true
+  }
+}
+
+function sameOrigin(req:IncomingMessage){
+  try{return Boolean(req.headers.origin&&new URL(req.headers.origin).host===req.headers.host)}catch{return false}
+}
+
+async function readAdminJson(req:IncomingMessage){
+  try{
+    const chunks:Buffer[]=[];let size=0
+    for await(const part of req){size+=part.length;if(size>4096)throw Error('body too large');chunks.push(Buffer.from(part))}
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  }catch{return null}
+}
+
+const remoteOperatorRoute=createRemoteOperatorRoute(()=>service,()=>process.env.LOCAL_WHATSAPP_ADMIN_SECRET||'')
+export async function operatorRoute(req:IncomingMessage,res:ServerResponse,url:URL){
+  if(process.env.LOCAL_WHATSAPP_REMOTE_ADMIN!=='true')return false
+  return remoteOperatorRoute(req,res,url)
 }

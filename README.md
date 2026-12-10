@@ -12,25 +12,23 @@ Requisitos do editor local: Node.js 24 ou superior, FFmpeg e FFprobe. O editor d
 
 O editor cria WebP estático e animado. Na opção **Com som**, escolha um vídeo, corte um trecho de até 10 segundos e opcionalmente selecione uma faixa de áudio. A conversão gera WebP, OGG/Opus e MP4. O envio pelo aparelho conectado vincula áudio e animação experimentalmente; a reprodução depende do cliente WhatsApp. O MP4 também fica disponível para baixar.
 
-### Fluxo ativo provisório: número do operador e códigos de entrega
+### WhatsApp do serviço sem Cloud API
 
-A página pública usa `receive.js`. O cliente cria no site e toca em **Receber no WhatsApp**; o site prepara um código de uso único de 10 minutos e abre a conversa com o número do serviço. Somente o operador conecta uma conta, no painel **local** [http://127.0.0.1:3002/](http://127.0.0.1:3002/). A porta do painel escuta apenas em `127.0.0.1` e não deve ser publicada pelo túnel. O cliente não faz pareamento nem fornece acesso à própria conta.
+A página pública usa `receive.js`. O cliente cria no site e toca em **Receber no WhatsApp**; o site prepara um código de uso único de 10 minutos e abre a conversa com o número do serviço. Somente o operador conecta o WhatsApp Business do serviço. O cliente não faz pareamento nem fornece acesso à própria conta.
 
-Para iniciar:
+Em desenvolvimento local, ative `LOCAL_WHATSAPP_ENABLED=true` e rode `pnpm start`. Abra o painel loopback em [http://127.0.0.1:3002/](http://127.0.0.1:3002/) e conecte o aparelho do serviço. Essa porta não deve ser publicada pelo túnel. A sessão e a fila local ficam em `.local-whatsapp/`.
 
-1. No `.env`, ative `LOCAL_WHATSAPP_ENABLED=true`. O modo local não exige PostgreSQL nem tokens da Meta.
-2. Rode `pnpm start`. Abra o painel local em `http://127.0.0.1:3002/`.
-3. Informe o número do WhatsApp Business do operador com DDI/DDD e confirme o código no próprio WhatsApp, em Aparelhos conectados.
-4. Mantenha o servidor ligado. Compartilhe somente o endereço HTTPS da porta `3001` com os clientes.
-5. Para permanecer fora da lista principal após novas mensagens, ative **Manter conversas arquivadas** no WhatsApp.
+No Render, `render.yaml` ativa o modo Baileys e expõe o painel protegido em `/operator`. O Render gera `LOCAL_WHATSAPP_ADMIN_SECRET`; abra Environment no serviço, revele esse valor e use-o como senha do painel. Depois informe o número com DDI/DDD e confirme o código em **Aparelhos conectados → Conectar com número de telefone**. Não publique essa senha nem a sessão. A sessão Baileys fica cifrada no PostgreSQL por essa senha; mantenha-a estável após o pareamento. Se precisar apagá-la, use **Desconectar o serviço** no painel antes de trocar a senha.
+
+Render Free pode suspender o serviço após 15 minutos sem tráfego, reiniciá-lo e apagar arquivos locais. A autenticação Baileys fica no PostgreSQL para sobreviver a isso; pedidos em andamento ficam em `/tmp` e podem precisar ser criados novamente após uma reinicialização. O PostgreSQL Free do Render expira após 30 dias. Planeje a atualização ou migração antes do vencimento. O plano Free não garante disponibilidade contínua.
 
 Somente mensagens novas contendo exatamente um código existente e não usado são processadas. Grupos, canais, mensagens pessoais e histórico antigo não disparam respostas. Um código vincula-se ao primeiro remetente que o usa e gera uma única mensagem de figurinha (com som experimental, quando escolhido). O envio é registrado em SQLite antes da tentativa de publicação. Um resultado incerto não é reenviado automaticamente. O arquivamento acontece **após confirmação de entrega**, não após simples aceitação pelo servidor. Falha no arquivamento não provoca reenvio da figurinha.
 
 Arquivar afeta a conversa inteira, inclusive o histórico pessoal com o mesmo contato. Uma mensagem pessoal que chega enquanto o pedido aguarda entrega preserva a conversa. Configure exceções em `LOCAL_WHATSAPP_EXCLUDED_PHONES` (números com DDI/DDD separados por vírgula); o painel permite desligar o arquivamento e pausar novos pedidos. O painel exibe apenas metadados de pedidos e contatos parcialmente ocultos, nunca conteúdos de conversas pessoais.
 
-Proteções ativas: fila única, intervalo mínimo de 1,2 segundo entre envios, até 10 pedidos por cliente em 5 minutos, até 200 tentativas em 24 horas, 50 pedidos pendentes/64 MiB, expiração das mídias em 10 minutos, limpeza de metadados em 24 horas, parada após logout/recusa da sessão e reconexões limitadas. Os limites por cliente e por dia são configuráveis no `.env`. Essas medidas não garantem ausência de restrições: Baileys é uma conexão independente e pode deixar de funcionar. Nunca usar para disparos, prospecção, mensagens não solicitadas ou recuperação automática de histórico.
+Proteções ativas: fila única, intervalo mínimo de 1,2 segundo entre envios, até 10 pedidos por cliente em 5 minutos, até 200 tentativas em 24 horas, 50 pedidos pendentes/64 MiB, expiração das mídias em 10 minutos, limpeza de metadados em 24 horas, parada após logout/recusa da sessão e reconexões limitadas. Os limites por cliente e por dia são configuráveis no `.env`. Baileys é uma integração não oficial e pode desconectar ou levar a restrições na conta; nunca usar para disparos, prospecção, mensagens não solicitadas ou recuperação automática de histórico.
 
-Sessão e fila ficam em `.local-whatsapp/` (fora dos arquivos públicos e ignoradas pelo Git). A pasta contém chaves sensíveis e não deve ser compartilhada. Apagar chaves locais não comprova revogação remota: confira também os aparelhos conectados no WhatsApp. O modo local é um piloto gratuito e **não aplica assinaturas Stripe ou cotas comerciais**; a integração oficial e os controles de assinatura continuam disponíveis separadamente para implantação futura.
+No modo local, sessão e fila ficam em `.local-whatsapp/` (fora dos arquivos públicos e ignoradas pelo Git). Essa pasta contém chaves sensíveis e não deve ser compartilhada. No Render, o painel é remoto e protegido por senha; o estado Baileys é cifrado no PostgreSQL, enquanto a fila local é temporária. Apagar chaves locais não comprova revogação remota: confira também os aparelhos conectados no WhatsApp. O modo Baileys não aplica cotas comerciais; a compra Cakto e os créditos são configurados separadamente.
 
 Ao usar Cloudflare Tunnel local, ative `TRUST_CLOUDFLARE_TUNNEL=true` para aplicar os limites HTTP por endereço real do cliente. O cabeçalho é aceito somente quando o proxy se conecta por loopback; não habilite atrás de um proxy arbitrário. O painel local usa cookie HttpOnly/SameSite, exige origem local nas alterações, rejeita cabeçalhos Host externos e não é servido pela porta pública.
 
@@ -40,11 +38,11 @@ Verificação automatizada: `node --env-file-if-exists=.env --test test/local-or
 
 O código `wa-ui.js` e `browser/` preserva o piloto de conexão do cliente, mas não é carregado na página pública atual. As chaves desse piloto ficam no IndexedDB do navegador; o servidor de conversão não armazena o histórico de conversas nem recebe essas chaves. A autorização de aparelho conectado permite receber e enviar mensagens e não é restrita a figurinhas.
 
-### Entrega para clientes sem pareamento
+### Transporte alternativo legado: Cloud API
 
-Alternativa disponível no backend, ativada quando `LOCAL_WHATSAPP_ENABLED=false`. O cliente cria no site, prepara uma entrega de uso único e abre a conversa com o número do serviço. A resposta automática é uma figurinha da Cloud API, sujeita a assinatura e cota.
+O backend mantém um transporte alternativo via Cloud API, ativado quando `LOCAL_WHATSAPP_ENABLED=false`. Essa opção não é usada pelo Blueprint Render atual.
 
-Para ativar: configure PostgreSQL e migrações (`pnpm migrate`), `DATABASE_URL`, `WA_PHONE_NUMBER_ID`, `WA_ACCESS_TOKEN`, `WA_APP_SECRET`, `WA_VERIFY_TOKEN` e `WHATSAPP_BOT_NUMBER`; configure o webhook público `/webhooks/whatsapp` na Meta e rode `pnpm worker`. Cadastre o cliente e ative sua assinatura; para teste de um único destinatário sem pagamentos, configure `WHATSAPP_TEST_MODE` e `WHATSAPP_TEST_PHONE` conforme `.env.example`. `/api/delivery-status` informa apenas a presença da configuração, sem revelar credenciais; não comprova que Meta, banco e worker estão saudáveis. Sem configuração, a criação e os downloads continuam funcionando e a entrega informa indisponibilidade.
+Esse transporte requer credenciais Meta, webhook, banco de dados e worker dedicado; não faz parte da configuração gratuita ativa.
 
 A Cloud API confirma figurinhas estáticas e animadas. A entrega com som nativo por protocolo experimental não foi migrada para esse fluxo: no modo com som, figurinha, áudio e vídeo são mensagens separadas. Não anunciar como figurinha com áudio embutido. Referência: [mensagens de figurinha da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/sticker-messages/).
 
@@ -119,7 +117,7 @@ Defina `TEST_DATABASE_URL` apontando para um PostgreSQL de teste com permissão 
 
 ### Cakto e planos
 
-O catálogo em `src/catalog.ts` contém o **Pacote 15 por R$ 8,99** e o **VIP vitalício por R$ 19,99**. O checkout Cakto é habilitado com `CAKTO_ENABLED`, o segredo do webhook e os IDs das duas ofertas. Em produção, o estado de carteiras, tentativas de checkout, compras, créditos e comprovantes fica no PostgreSQL configurado por `DATABASE_URL`; a migração `005-cakto-store.sql` é aplicada na inicialização do servidor. SQLite permanece disponível apenas para desenvolvimento e testes locais.
+O catálogo em `src/catalog.ts` contém o **Pacote 15 por R$ 8,99** e o **VIP vitalício por R$ 19,99**. O Blueprint Render ativa a integração Cakto, mas compras só ficam disponíveis após cadastrar no painel Render `CAKTO_WEBHOOK_SECRET`, `CAKTO_PACK_OFFER_ID` e `CAKTO_VIP_OFFER_ID` com os valores das ofertas e do webhook da conta. A Cakto não cobra mensalidade, mas desconta tarifas quando uma venda é aprovada. Em produção, o estado de carteiras, tentativas de checkout, compras, créditos e comprovantes fica no PostgreSQL configurado por `DATABASE_URL`; a migração `005-cakto-store.sql` é aplicada na inicialização do servidor. SQLite permanece disponível apenas para desenvolvimento e testes locais.
 
 A página inicial usa `public/criador.html`, `public/app.css` e `public/app.js`. Os três exemplos sem marca d’água são trechos de Big Buck Bunny, da Blender Foundation (CC BY 3.0). Ficam em `public/examples`, com atribuição na galeria e origem no README da pasta. Toque em **Usar no editor** para carregar o exemplo com som; nenhum pedido é enviado automaticamente ao WhatsApp.
 

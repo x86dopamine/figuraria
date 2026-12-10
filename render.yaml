@@ -5,7 +5,6 @@ services:
     region: virginia
     plan: free
     healthCheckPath: /health
-    maxShutdownDelaySeconds: 120
     envVars:
       - key: NODE_ENV
         value: "production"

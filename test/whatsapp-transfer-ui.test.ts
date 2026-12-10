@@ -14,7 +14,7 @@ async function creator(send:(items:unknown[])=>Promise<unknown>,state=()=> 'pend
       return elements.get(id)
     },querySelectorAll(){return []},
   }
-  const context=vm.createContext({document,window:{figurariaWhatsApp:{send}},
+  const context=vm.createContext({document,window:{figurariaWhatsApp:{send},addEventListener(){}},
     fetch:async()=>({ok:true,json:async()=>({state:state()})}),
     navigator:{share(){throw Error('A figurinha não deve ser compartilhada como imagem.')}},
     Error,URL,URLSearchParams,Uint8Array,setTimeout:()=>1,clearTimeout(){}})

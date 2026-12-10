@@ -22,6 +22,11 @@ export function caktoOffers(){return catalog.plans.map(plan=>{
 const storageDriver=()=>process.env.CAKTO_STORAGE_DRIVER||(process.env.CAKTO_DATABASE_PATH?'sqlite':process.env.NODE_ENV==='production'||process.env.DATABASE_URL?'postgres':'sqlite')
 const storageReady=()=>storageDriver()==='postgres'?Boolean(process.env.DATABASE_URL):storageDriver()==='sqlite'&&process.env.NODE_ENV!=='production'
 export const caktoReady=()=>Boolean(storageReady()&&process.env.CAKTO_ENABLED==='true'&&process.env.CAKTO_WEBHOOK_SECRET&&caktoOffers().every(x=>x.url)&&caktoOffers()[0].offerId!==caktoOffers()[1].offerId)
+const moneyMatches=(value:unknown,cents:number)=>typeof value==='number'&&Number.isFinite(value)&&Math.round(value*100)===cents
+const matchesPlanPrice=(plan:ReturnType<typeof caktoOffers>[number],data:any)=>
+  moneyMatches(data.baseAmount,plan.offerPriceCents)&&
+  moneyMatches(data.offer?.price,plan.offerPriceCents)&&
+  (moneyMatches(data.amount,plan.offerPriceCents)||moneyMatches(data.amount,plan.priceCents))
 
 export function validCaktoSignature(raw:Buffer,timestamp:string,signature:string,secret:string,now=Date.now()){
   if(!secret||!/^\d{10}$/.test(timestamp)||Math.abs(now/1000-Number(timestamp))>300)return false
@@ -61,7 +66,7 @@ export class CaktoStore{
       return 'revoked'
     }
     const plan=caktoOffers().find(x=>x.offerId&&x.offerId===data.offer?.id)
-    if(!plan||data.status!=='paid'||data.currency!=='BRL'||typeof data.amount!=='number'||Math.round(data.amount*100)!==plan.priceCents||data.offer_type!=='main'||data.product?.type!=='unique')return 'ignored'
+    if(!plan||data.status!=='paid'||data.currency!=='BRL'||!matchesPlanPrice(plan,data)||data.offer_type!=='main'||data.product?.type!=='unique')return 'ignored'
     if(typeof data.callback!=='string')return 'unmatched'
     const intent=this.db.prepare('SELECT wallet,plan FROM checkout_intents WHERE callback=?').get(data.callback)
     if(!intent||intent.plan!==plan.id)return 'unmatched'
@@ -157,7 +162,7 @@ export class PostgresCaktoStore{
         return 'revoked'
       }
       const plan=caktoOffers().find(x=>x.offerId&&x.offerId===data.offer?.id)
-      if(!plan||data.status!=='paid'||data.currency!=='BRL'||typeof data.amount!=='number'||Math.round(data.amount*100)!==plan.priceCents||data.offer_type!=='main'||data.product?.type!=='unique')return 'ignored'
+      if(!plan||data.status!=='paid'||data.currency!=='BRL'||!matchesPlanPrice(plan,data)||data.offer_type!=='main'||data.product?.type!=='unique')return 'ignored'
       if(typeof data.callback!=='string')return 'unmatched'
       const intent=await pool.query<{wallet:string,plan:string}>('SELECT wallet,plan FROM cakto_checkout_intents WHERE callback=$1',[data.callback])
       const matched=intent.rows[0]

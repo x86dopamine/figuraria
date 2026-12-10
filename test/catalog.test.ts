@@ -1,24 +1,32 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createApp } from '../src/server.ts'
+import {catalog,renderPlanCatalog} from '../src/catalog.ts'
+import {caktoReady} from '../src/cakto.ts'
 
-test('catálogo público apresenta preços de pagamento único e não habilita compras nesta etapa',async()=>{
-  const server=createApp()
-  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
+test('catálogo mostra o total com taxa e habilita checkout configurado',()=>{
+  const keys=['NODE_ENV','CAKTO_STORAGE_DRIVER','CAKTO_ENABLED','CAKTO_WEBHOOK_SECRET','CAKTO_PACK_OFFER_ID','CAKTO_VIP_OFFER_ID']
+  const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]))
   try{
-    const {port}=server.address() as {port:number}
-    const response=await fetch(`http://127.0.0.1:${port}/api/catalog`)
-    assert.equal(response.status,200)
-    const data=await response.json()
-    assert.equal(data.checkout.enabled,false)
-    assert.equal(data.checkout.provider,'cakto')
-    assert.equal(data.benefitsStatus,'planned')
-    assert.deepEqual(data.plans.map((plan:any)=>({id:plan.id,price:plan.priceCents,credits:plan.credits,billing:plan.billing})),[
-      {id:'pack_15',price:899,credits:15,billing:'one_time'},
-      {id:'vip_lifetime',price:1999,credits:null,billing:'one_time'},
+    process.env.NODE_ENV='test'
+    process.env.CAKTO_STORAGE_DRIVER='sqlite'
+    process.env.CAKTO_ENABLED='true'
+    process.env.CAKTO_WEBHOOK_SECRET='test-only-secret'
+    process.env.CAKTO_PACK_OFFER_ID='pack-offer'
+    process.env.CAKTO_VIP_OFFER_ID='vip-offer'
+    assert.deepEqual(catalog.plans.map(plan=>({id:plan.id,price:plan.priceCents,offerPrice:plan.offerPriceCents})),[
+      {id:'pack_15',price:899,offerPrice:800},
+      {id:'vip_lifetime',price:2000,offerPrice:1901},
     ])
-    assert.equal(data.plans[0].creditsExpire,false)
-    assert.equal(data.plans[1].lifetime,true)
-    assert.ok(data.plans.every((plan:any)=>plan.directWhatsApp===false))
-  }finally{await new Promise<void>(resolve=>server.close(()=>resolve()))}
+    assert.equal(caktoReady(),true)
+    const html=renderPlanCatalog()
+    assert.match(html,/class="plan-price">R\$\s*8,99/)
+    assert.match(html,/class="plan-price">R\$\s*20,00/)
+    assert.match(html,/taxa de serviço de R\$\s*0,99 incluída/)
+    assert.match(html,/data-plan="pack_15"[^>]*>Escolher Pacote 15/)
+  }finally{
+    for(const key of keys){
+      if(previous[key]===undefined)delete process.env[key]
+      else process.env[key]=previous[key]
+    }
+  }
 })

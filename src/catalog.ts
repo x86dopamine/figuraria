@@ -6,7 +6,7 @@ export const catalog = {
   checkout:{provider:'cakto',enabled:false},
   plans:[
     {
-      id:'pack_15',name:'Pacote 15',priceCents:899,billing:'one_time',
+      id:'pack_15',name:'Pacote 15',priceCents:899,offerPriceCents:800,billing:'one_time',
       credits:15,creditsExpire:false,lifetime:false,
       formats:['static','animated','sound'],maxAudioSeconds:15,
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,
@@ -22,7 +22,7 @@ export const catalog = {
       ],
     },
     {
-      id:'vip_lifetime',name:'VIP vitalício',priceCents:1999,billing:'one_time',
+      id:'vip_lifetime',name:'VIP vitalício',priceCents:2000,offerPriceCents:1901,billing:'one_time',
       credits:null,creditsExpire:false,lifetime:true,
       formats:['static','animated','sound'],maxAudioSeconds:20,
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,
@@ -48,7 +48,7 @@ export function renderPlanCatalog(){
     <div class="plan-topline"><h3 id="${plan.id}-title">${escape(plan.name)}</h3><span class="plan-kind">${plan.lifetime?'Ilimitado':'15 créditos'}</span></div>
     <p class="plan-description">${escape(plan.description)}</p>
     <p class="plan-price">${new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(plan.priceCents/100)}</p>
-    <p class="plan-payment">Pagamento único no PIX <span>Sem mensalidade</span></p>
+    <p class="plan-payment">Pagamento único no PIX <span>taxa de serviço de R$ 0,99 incluída</span></p>
     <ul class="plan-features">${plan.features.map(feature=>`<li>${escape(feature)}</li>`).join('')}</ul>
     <button type="button" class="plan-buy" data-plan="${plan.id}" ${enabled?'':'disabled'} aria-describedby="plans-status">${enabled?'Escolher '+escape(plan.name):'Compras em breve'}</button>
   </article>`).join('')

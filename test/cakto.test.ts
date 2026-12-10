@@ -21,11 +21,12 @@ test('Cakto: aprovação real, duplicação, cotas concorrentes, estorno e carte
   try{
     const wallet=store.createWallet(),other=store.createWallet()
     const callback=store.intent(wallet,'pack_15')
-    const order={id:'order-1',status:'paid',currency:'BRL',amount:8.99,offer_type:'main',product:{type:'unique'},offer:{id:'pack-offer'},callback}
+    const order={id:'order-1',status:'paid',currency:'BRL',amount:8.99,baseAmount:8,offer_type:'main',product:{type:'unique'},offer:{id:'pack-offer',price:8},callback}
     assert.throws(()=>store.reserve(wallet),/créditos/)
     assert.equal(store.apply('pix_gerado',order),'ignored')
     assert.equal(store.apply('purchase_approved',{...order,status:'waiting_payment'}),'ignored')
     assert.equal(store.apply('purchase_approved',{...order,amount:5.99}),'ignored')
+    assert.equal(store.apply('purchase_approved',{...order,id:'wrong-base-price',baseAmount:7.99,offer:{id:'pack-offer',price:7.99}}),'ignored')
     assert.equal(store.apply('purchase_approved',{...order,currency:'USD'}),'ignored')
     assert.equal(store.apply('purchase_approved',{...order,callback:'unknown'}),'unmatched')
     assert.equal(store.apply('purchase_approved',order),'approved')
@@ -43,7 +44,7 @@ test('Cakto: aprovação real, duplicação, cotas concorrentes, estorno e carte
     assert.ok(store.validReceipt(wallet,receipt,outputs))
     assert.equal(store.validReceipt(other,receipt,outputs),false)
     assert.equal(store.validReceipt(wallet,receipt,[{type:'sticker',bytes:Buffer.from('changed')}]),false)
-    const vip={...order,id:'vip-1',amount:19.99,offer:{id:'vip-offer'},callback:store.intent(wallet,'vip_lifetime')}
+    const vip={...order,id:'vip-1',amount:20,baseAmount:19.01,offer:{id:'vip-offer',price:19.01},callback:store.intent(wallet,'vip_lifetime')}
     assert.equal(store.apply('purchase_approved',vip),'approved')
     assert.equal(store.status(wallet).lifetime,true)
     store.apply('refund',vip)

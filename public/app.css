@@ -22,3 +22,63 @@
 @media(max-width:680px){.preview-panel.is-video .preview-stage{width:min(100%,220px);margin-block:8px}.preview-panel.is-video .preview-caption{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.preview-panel .clip-options{gap:7px}.preview-panel .clip-options label{font-size:12px}.preview-panel .clip-heading h3{font-size:14px}.preview-panel .filmstrip{height:39px}.preview-panel .clip-length-controls{gap:5px}.preview-panel .clip-options input[type=range]{height:24px}.preview-panel .clip-play{min-height:41px}.preview-panel .clip-help{line-height:1.4}}
 
 .billing-access{margin:20px 0;padding:18px;border:1px solid var(--line);border-radius:10px}.billing-access p{margin:8px 0}.billing-access code{overflow-wrap:anywhere;color:var(--green)}.billing-access input{max-width:100%;padding:10px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:6px}.billing-access form{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px}.billing-access button{padding:10px 16px;border:0;border-radius:6px;background:var(--green);color:#101413;font-weight:700}
+
+/* Pricing: keep the forest palette, and give purchase actions a clear visual lead. */
+.pricing{padding-block:54px 58px}
+.pricing-heading h2{font-size:clamp(30px,3.2vw,36px);letter-spacing:-1.2px}
+.pricing-heading p{max-width:560px;line-height:1.65}
+.pricing-preview{margin-block:20px 25px}
+.pricing-grid{gap:20px}
+.plan-card{position:relative;overflow:hidden;padding:30px;border-color:#35473b;border-radius:16px;background:#161e19;box-shadow:inset 0 1px 0 #ffffff08}
+.plan-card:before{position:absolute;inset:0 0 auto;height:2px;background:#405749;content:""}
+.plan-vip{border-color:#407b52;background:#19251d}
+.plan-vip:before{height:3px;background:var(--green)}
+.plan-topline h3{font-size:23px}
+.plan-kind{border:1px solid #395643;border-radius:999px;padding:5px 10px;background:#213429;color:#c0f0cf;font-weight:650}
+.plan-vip .plan-kind{border-color:#4b9e67;background:#23452f;color:#d5f7df}
+.plan-description{max-width:390px;line-height:1.7}
+.plan-price{margin-top:25px;margin-bottom:7px;font-size:clamp(42px,4vw,50px);letter-spacing:-2px;font-variant-numeric:tabular-nums}
+.plan-payment{font-size:13px;color:#d7e2da}
+.plan-payment span{margin-top:5px;font-size:12px}
+.plan-features{gap:14px;padding-block:24px 26px;margin-top:25px}
+.plan-features li{font-size:14px}
+.plan-buy{position:relative;width:100%;min-height:54px;padding:14px 18px;border:1px solid #63ec9d;border-radius:10px;background:var(--green);box-shadow:0 4px 0 #1e7d49;color:#092314;font-size:15px;font-weight:800;letter-spacing:.05px;transition:transform .16s ease,background-color .16s ease,box-shadow .16s ease}
+.plan-buy:not(:disabled):hover{transform:translateY(-2px);background:#63ec9d;box-shadow:0 6px 0 #1e7d49,0 10px 22px #39df8324}
+.plan-buy:not(:disabled):active{transform:translateY(1px);box-shadow:0 2px 0 #1e7d49}
+.plan-buy:focus-visible{outline:2px solid #a2f6bd;outline-offset:5px}
+.plan-buy:disabled{border-color:#405247;background:#29372e;box-shadow:none;color:#9cab9f;opacity:1}
+.billing-access{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px 20px;margin:22px 0 28px;padding:15px 17px;border-color:#31473a;border-radius:12px;background:#141c17}
+.billing-access>p{margin:0;color:#c6d6cc;font-size:13px;line-height:1.55}
+.billing-access #billing-recovery{grid-column:1/-1;padding-top:10px;border-top:1px solid var(--line)}
+.billing-access code{color:#9aefb6;font-weight:700}
+.billing-access details{grid-column:2;grid-row:1}
+.billing-access details>summary{display:flex;align-items:center;gap:10px;min-height:42px;padding:9px 13px;border:1px solid #405748;border-radius:9px;background:#1d2a21;color:#d8e5dc;font-size:13px;font-weight:650;cursor:pointer;list-style:none;transition:border-color .16s ease,background-color .16s ease}
+.billing-access details>summary::-webkit-details-marker{display:none}
+.billing-access details>summary:before{width:8px;height:8px;border-right:2px solid var(--green);border-bottom:2px solid var(--green);content:"";transform:rotate(-45deg);transition:transform .16s ease}
+.billing-access details[open]>summary:before{transform:rotate(45deg)}
+.billing-access details>summary:hover{border-color:#5c8c6c;background:#223329}
+.billing-access details>summary:focus-visible{outline:2px solid #78eaa0;outline-offset:3px}
+.billing-access form{align-items:end;margin-top:16px;padding:15px;border:1px solid #2e4034;border-radius:10px;background:#18221b}
+.billing-access form label{display:grid;gap:7px;color:#d8e5dc;font-size:13px;font-weight:650}
+.billing-access input{width:min(100%,360px);min-height:42px;border-color:#42574a;border-radius:8px}
+.billing-access form button{min-height:42px;padding:10px 15px;border-radius:8px;background:var(--green);color:#092314}
+.billing-access form button:hover{background:#63ec9d}
+.pricing-note{margin-top:22px}
+@media(max-width:680px){
+  .pricing{padding:34px 0 40px}
+  .pricing-heading h2{font-size:28px;letter-spacing:-.8px}
+  .pricing-heading p{max-width:300px}
+  .pricing-grid{gap:15px}
+  .plan-card{padding:22px}
+  .plan-topline h3{font-size:21px}
+  .plan-price{margin-top:20px;font-size:44px}
+  .plan-features li{font-size:13px}
+  .plan-buy{min-height:52px;font-size:14px}
+  .billing-access{grid-template-columns:minmax(0,1fr);gap:12px;margin:18px 0 22px;padding:14px}
+  .billing-access details{grid-column:1;grid-row:auto}
+  .billing-access details>summary{width:100%;min-height:46px}
+  .billing-access #billing-recovery{grid-column:1}
+  .billing-access form{align-items:stretch;padding:12px}
+  .billing-access input{width:100%}
+  .billing-access form button{width:100%}
+}

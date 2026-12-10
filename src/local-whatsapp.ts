@@ -7,6 +7,7 @@ import makeWASocket,{Browsers,DisconnectReason,useMultiFileAuthState,prepareWAMe
 import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type MessageRef } from './local-orders.ts'
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
+import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 type Socket=ReturnType<typeof makeWASocket>
@@ -83,6 +84,12 @@ export class LocalWhatsApp {
     const code=this.orders.create(outputs,duration)
     const link=new URL('https://wa.me/'+this.state.phone);link.searchParams.set('text',code)
     return {code,url:link.href,statusAvailable:true}
+  }
+  async sendText(phone:string,text:string){
+    const normalized=phone.replace(/\D/g,'')
+    if(!/^[1-9]\d{7,14}$/.test(normalized))throw Error('Número de WhatsApp inválido.')
+    if(!this.socket||this.state.state!=='connected')throw Error('WhatsApp do serviço está desconectado.')
+    await this.socket.sendMessage(`${normalized}@s.whatsapp.net`,{text})
   }
   private async prepare(order:Order){
     const sock=this.requireSocket()
@@ -268,17 +275,25 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
   }catch(error){json(res,400,{error:error instanceof Error?error.message:'Solicitação recusada.'})}
 }
 
-type OperatorBot=Pick<LocalWhatsApp,'state'|'orders'|'flow'|'connect'|'disconnect'|'configure'>
+type OperatorBot=Pick<LocalWhatsApp,'state'|'orders'|'flow'|'connect'|'disconnect'|'configure'|'sendText'>
+type OperatorCaktoStore={
+  createLifetimeCode():string|Promise<string>
+  simulatePurchase(plan:'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}):{code:string,expiresAt:number}|Promise<{code:string,expiresAt:number}>
+  simulateUpgrade(code:string,contacts:{phone?:string,email?:string}):{code:string,expiresAt:number}|Promise<{code:string,expiresAt:number}>
+  deliverySummary():any[]|Promise<any[]>
+  retryFailedDeliveries():number|Promise<number>
+}
 type LoginAttempt={start:number,count:number}
 const operatorFile=(name:string)=>new URL('../operator/'+name,import.meta.url)
 
-export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSecret:()=>string){
+export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSecret:()=>string,getStore:()=>OperatorCaktoStore=()=>caktoStore() as any){
   const sessions=new Map<string,number>(),attempts=new Map<string,LoginAttempt>()
   const maxAttempts=5,windowMs=15*60_000,sessionMs=12*60*60_000
   return async function remoteOperatorRoute(req:IncomingMessage,res:ServerResponse,url:URL){
     const path=url.pathname
     const known=['/operator','/operator/','/operator/api/login','/operator/api/logout','/operator/api/status',
-      '/operator/api/connect','/operator/api/disconnect','/operator/api/settings','/operator-login.js','/operator.js','/operator.css']
+      '/operator/api/connect','/operator/api/disconnect','/operator/api/settings','/operator/api/cakto/simulate','/operator/api/cakto/vip-code','/operator/api/cakto/retry-delivery',
+      '/operator-login.js','/operator.js','/operator.css']
     if(!known.includes(path))return false
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
@@ -332,9 +347,14 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
     }
     if(!authenticated){json(res,401,{error:'Entre no painel do operador.'});return true}
     if(path==='/operator/api/status'&&req.method==='GET'){
-      const bot=getBot();if(!bot){json(res,503,{error:'WhatsApp ainda não iniciou neste servidor.'});return true}
-      json(res,200,{...bot.state,archive:bot.flow.policy.archive,today:bot.orders.today(),daily:bot.flow.policy.daily,
-        perFiveMinutes:bot.flow.policy.perFiveMinutes,orders:bot.orders.list()});return true
+      const bot=getBot()
+      let delivery:any[]=[]
+      try{delivery=await getStore().deliverySummary()}catch{}
+      json(res,200,{...(bot?.state||{state:'disconnected',message:'WhatsApp ainda não iniciou neste servidor.',code:'',phone:'',paused:false}),
+        archive:bot?.flow.policy.archive??true,today:bot?.orders.today()??0,daily:bot?.flow.policy.daily??0,
+        perFiveMinutes:bot?.flow.policy.perFiveMinutes??0,orders:bot?.orders.list()??[],
+        caktoConfigured:caktoReady(),upgradeConfigured:caktoUpgradeReady(),
+        whatsappDeliveryReady:bot?.state.state==='connected',emailDeliveryReady:Boolean(process.env.BREVO_API_KEY&&process.env.BREVO_SENDER_EMAIL),delivery});return true
     }
     if(req.method==='POST'){
       if(!sameOrigin(req)){json(res,403,{error:'Origem inválida.'});return true}
@@ -345,8 +365,29 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
         res.setHeader('Set-Cookie','figuraria_operator=; HttpOnly; SameSite=Strict; Path=/operator; Max-Age=0; Secure')
         json(res,200,{ok:true});return true
       }
-      const bot=getBot();if(!bot){json(res,503,{error:'WhatsApp ainda não iniciou neste servidor.'});return true}
       try{
+        if(path==='/operator/api/cakto/vip-code'){
+          const code=await getStore().createLifetimeCode()
+          setWalletCookie(req,res,code)
+          json(res,200,{ok:true,code});return true
+        }
+        if(path==='/operator/api/cakto/retry-delivery'){
+          const retried=await getStore().retryFailedDeliveries()
+          json(res,200,{ok:true,retried});return true
+        }
+        if(path==='/operator/api/cakto/simulate'){
+          const contacts={phone:typeof data?.phone==='string'?data.phone:'',email:typeof data?.email==='string'?data.email:''}
+          if(!contacts.phone&&!contacts.email)throw Error('Informe o telefone, o e-mail ou os dois para receber o código.')
+          let result:{code:string,expiresAt:number}
+          if(data?.plan==='vip_upgrade'){
+            if(typeof data?.code!=='string')throw Error('Informe o código de um Pacote 15 simulado ativo para testar o upgrade.')
+            result=await getStore().simulateUpgrade(data.code,contacts)
+          }else if(data?.plan==='pack_15'||data?.plan==='vip_lifetime')result=await getStore().simulatePurchase(data.plan,contacts)
+          else throw Error('Escolha Pacote 15, VIP vitalício ou upgrade simulado.')
+          setWalletCookie(req,res,result.code)
+          json(res,200,{ok:true,simulated:true,...result});return true
+        }
+        const bot=getBot();if(!bot){json(res,503,{error:'WhatsApp ainda não iniciou neste servidor.'});return true}
         if(path==='/operator/api/connect')await bot.connect(String(data?.phone||'').replace(/\D/g,''))
         else if(path==='/operator/api/disconnect')await bot.disconnect()
         else if(path==='/operator/api/settings'){

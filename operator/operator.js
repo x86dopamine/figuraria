@@ -26,7 +26,22 @@ async function refresh(){
         const td=document.createElement('td');td.textContent=text;tr.append(td);
       }return tr;
     });el('orders').replaceChildren(...rows);
+    const pending=(current.delivery||[]).filter(item=>item.status==='pending'||item.status==='processing').reduce((sum,item)=>sum+Number(item.count),0);
+    const failed=(current.delivery||[]).filter(item=>item.status==='failed').reduce((sum,item)=>sum+Number(item.count),0);
+    const channels=`WhatsApp ${current.whatsappDeliveryReady?'conectado':'desconectado'} · E-mail ${current.emailDeliveryReady?'Brevo configurado':'aguardando configuração Brevo'}`;
+    const billing=`Cakto ${current.caktoConfigured?'configurada':'aguardando configuração'} · upgrade ${current.upgradeConfigured?'ativo':'sem oferta cadastrada'}`;
+    el('delivery-config').textContent=`${channels} · ${billing}`;
+    el('delivery-queue').textContent=`Fila: ${pending} aguardando/em processamento, ${failed} com falha final. O número e o e-mail não aparecem neste painel.`;
   }catch(error){el('status').textContent=error.message;}
+}
+function showPrivateCode(container,message,code,expiresAt){
+  container.replaceChildren();container.hidden=false;
+  const heading=document.createElement('span');heading.textContent=message;container.append(heading);
+  const value=document.createElement('code');value.textContent=code;container.append(value);
+  if(expiresAt){const expiry=document.createElement('span');expiry.textContent=`Expira em ${new Date(expiresAt).toLocaleTimeString('pt-BR')}.`;container.append(expiry);}
+  const copy=document.createElement('button');copy.type='button';copy.className='copy-code';copy.textContent='Copiar código';
+  copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(code);copy.textContent='Código copiado';}catch{copy.textContent='Selecione e copie o código';}});
+  container.append(copy);
 }
 el('connect').addEventListener('submit',async event=>{
   event.preventDefault();el('connect-button').disabled=true;
@@ -38,5 +53,32 @@ for(const id of ['archive','paused'])el(id).addEventListener('change',()=>{dirty
 el('save').addEventListener('click',async()=>{
   try{await request('/api/settings',{archive:el('archive').checked,paused:el('paused').checked});dirty=false;el('feedback').textContent='Opções atualizadas.';await refresh();}
   catch(error){el('feedback').textContent=error.message;}
+});
+el('vip-code-button').addEventListener('click',async()=>{
+  const button=el('vip-code-button');button.disabled=true;
+  try{const result=await request('/api/cakto/vip-code',{});showPrivateCode(el('vip-code-result'),'Código VIP permanente do proprietário:',result.code);}
+  catch(error){el('vip-code-result').hidden=false;el('vip-code-result').textContent=error.message;}
+  finally{button.disabled=false;}
+});
+const planSelect=el('simulation-plan'),upgradeCode=el('simulation-code'),upgradeLabel=el('upgrade-code-label');
+const updateSimulationFields=()=>{const upgrade=planSelect.value==='vip_upgrade';upgradeLabel.hidden=!upgrade;upgradeCode.required=upgrade;};
+planSelect.addEventListener('change',updateSimulationFields);updateSimulationFields();
+el('purchase-simulation').addEventListener('submit',async event=>{
+  event.preventDefault();const button=el('simulation-button');button.disabled=true;
+  const contacts={phone:el('simulation-phone').value,email:el('simulation-email').value};
+  const data={...contacts,plan:planSelect.value,code:upgradeCode.value.trim()};
+  try{
+    const result=await request('/api/cakto/simulate',data);
+    const plan=planSelect.options[planSelect.selectedIndex].text;
+    showPrivateCode(el('simulation-result'),`${plan}: simulação gratuita, sem cobrança. Código:`,result.code,result.expiresAt);
+    await refresh();
+  }catch(error){el('simulation-result').hidden=false;el('simulation-result').textContent=error.message;}
+  finally{button.disabled=false;}
+});
+el('retry-deliveries').addEventListener('click',async event=>{
+  const button=event.currentTarget;button.disabled=true;
+  try{const result=await request('/api/cakto/retry-delivery',{});el('delivery-queue').textContent=`${result.retried} envio(s) colocado(s) novamente na fila.`;await refresh();}
+  catch(error){el('delivery-queue').textContent=error.message;}
+  finally{button.disabled=false;}
 });
 refresh();setInterval(refresh,2500);

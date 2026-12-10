@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHmac} from 'node:crypto'
-import {CaktoStore,validCaktoSignature,caktoReady} from '../src/cakto.ts'
+import {CaktoStore,validCaktoSignature,caktoReady,setWalletCookie} from '../src/cakto.ts'
 
 test('Cakto: HMAC cobre corpo bruto, rejeita timestamp antigo e assinatura adulterada',()=>{
   const raw=Buffer.from('{"event":"purchase_approved"}')
@@ -12,6 +12,12 @@ test('Cakto: HMAC cobre corpo bruto, rejeita timestamp antigo e assinatura adult
   assert.equal(validCaktoSignature(raw,timestamp,signature,secret,Date.now()+360000),false)
   assert.equal(validCaktoSignature(raw,'NaN',signature,secret),false)
   assert.equal(validCaktoSignature(raw,timestamp,'ç'.repeat(67),secret),false)
+})
+
+test('Cakto: cookie de acesso persiste por um ano e é seguro atrás do proxy HTTPS',()=>{
+  const headers:any={}
+  setWalletCookie({headers:{'x-forwarded-proto':'https'},socket:{}} as any,{setHeader:(name:string,value:string)=>headers[name]=value} as any,'a'.repeat(64))
+  assert.equal(headers['Set-Cookie'],`figuraria_wallet=${'a'.repeat(64)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000; Secure`)
 })
 
 test('Cakto: aprovação real, duplicação, cotas concorrentes, estorno e carteira isolada',()=>{
@@ -62,4 +68,73 @@ test('Cakto: aprovação real, duplicação, cotas concorrentes, estorno e carte
     assert.equal(store.status(wallet).active,false)
     assert.equal(caktoReady(),false)
   }finally{store.db.close();delete process.env.CAKTO_PACK_OFFER_ID;delete process.env.CAKTO_VIP_OFFER_ID}
+})
+
+test('Cakto: VIP vitalício do operador não cria venda paga',()=>{
+  const store=new CaktoStore(':memory:')
+  try{
+    const code=store.createLifetimeCode()
+    assert.match(code,/^[a-f0-9]{64}$/)
+    assert.equal(store.status(code).lifetime,true)
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM purchases').get()!.n,0)
+    const first=store.reserve(code);store.finish(first,true)
+    assert.equal(store.status(code).lifetime,true)
+  }finally{store.db.close()}
+})
+
+test('Cakto: pacote de teste libera créditos por 30 minutos, depois expira e não vira venda',()=>{
+  let now=1_800_000_000_000
+  const store=new CaktoStore(':memory:',()=>now)
+  try{
+    const simulation=store.simulatePurchase('pack_15',{phone:'5585999999999',email:'buyer@example.test'})
+    assert.equal(store.status(simulation.code).credits,15)
+    assert.equal(store.status(simulation.code).simulated,true)
+    assert.equal(simulation.expiresAt,now+30*60_000)
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM purchases').get()!.n,0)
+    const reservation=store.reserve(simulation.code);store.finish(reservation,true)
+    assert.equal(store.status(simulation.code).credits,14)
+    now+=30*60_000+1
+    assert.equal(store.status(simulation.code).active,false)
+    assert.throws(()=>store.reserve(simulation.code),/créditos/)
+  }finally{store.db.close()}
+})
+
+test('Cakto: upgrade simulado transforma apenas o pacote temporário em VIP temporário',()=>{
+  const store=new CaktoStore(':memory:')
+  try{
+    const pack=store.simulatePurchase('pack_15',{})
+    const upgrade=store.simulateUpgrade(pack.code,{phone:'5585999999999'})
+    assert.equal(upgrade.code,pack.code)
+    assert.equal(upgrade.expiresAt,pack.expiresAt)
+    assert.equal(store.status(pack.code).lifetime,true)
+    assert.equal(store.status(pack.code).simulated,true)
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM purchases').get()!.n,0)
+    assert.throws(()=>store.simulateUpgrade(store.createWallet(),{}),/pacote simulado ativo/)
+  }finally{store.db.close()}
+})
+
+test('Cakto: elegibilidade e webhook do upgrade preservam compra e créditos do pacote',()=>{
+  process.env.CAKTO_PACK_OFFER_ID='pack-offer'
+  process.env.CAKTO_VIP_OFFER_ID='vip-offer'
+  process.env.CAKTO_UPGRADE_OFFER_ID='upgrade-offer'
+  const store=new CaktoStore(':memory:')
+  try{
+    const wallet=store.createWallet(),packCallback=store.intent(wallet,'pack_15')
+    const order={id:'pack-order',status:'paid',currency:'BRL',amount:8.99,baseAmount:8,offer_type:'main',product:{type:'unique'},offer:{id:'pack-offer',price:8},callback:packCallback}
+    assert.equal(store.upgradeEligible(wallet),false)
+    assert.equal(store.apply('purchase_approved',order),'approved')
+    assert.equal(store.upgradeEligible(wallet),true)
+    const callback=store.intent(wallet,'vip_upgrade')
+    const upgrade={...order,id:'upgrade-order',amount:11.01,baseAmount:10.02,offer:{id:'upgrade-offer',price:10.02},callback}
+    assert.equal(store.apply('purchase_approved',upgrade),'approved')
+    assert.equal(store.status(wallet).lifetime,true)
+    assert.equal(store.status(wallet).credits,null)
+    store.apply('refund',upgrade)
+    assert.equal(store.status(wallet).lifetime,false)
+    assert.equal(store.status(wallet).credits,15)
+    assert.equal(store.upgradeEligible(wallet),true)
+  }finally{
+    store.db.close()
+    delete process.env.CAKTO_PACK_OFFER_ID;delete process.env.CAKTO_VIP_OFFER_ID;delete process.env.CAKTO_UPGRADE_OFFER_ID
+  }
 })

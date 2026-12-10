@@ -30,6 +30,14 @@ services:
         sync: false
       - key: CAKTO_VIP_OFFER_ID
         sync: false
+      - key: CAKTO_UPGRADE_OFFER_ID
+        sync: false
+      - key: CAKTO_DELIVERY_ENCRYPTION_KEY
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_SENDER_EMAIL
+        sync: false
       - key: TRUST_CLOUDFLARE_TUNNEL
         value: "false"
       - key: RETENTION_DAYS

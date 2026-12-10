@@ -1,1 +1,12 @@
 :root{font-family:system-ui,sans-serif;color:#211c3b;background:#f3f1ff}*{box-sizing:border-box}body{margin:0}main{max-width:920px;margin:auto;padding:32px 18px}h1{font-size:34px;margin:8px 0}h2{font-size:20px;margin-top:0}p,li{line-height:1.6}p{color:#5b566d}.eyebrow{font-size:12px;font-weight:750;color:#5e4be6;letter-spacing:1px}section{padding:24px;margin:20px 0;background:white;border:1px solid #e3e0f0;border-radius:18px}.row{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}input[type=tel]{flex:1;min-width:180px;padding:12px;border:1px solid #c8c2de;border-radius:9px;font-size:16px}button{border:0;border-radius:9px;padding:13px 16px;background:#5e4be6;color:white;font-size:14px;font-weight:700;cursor:pointer}button:disabled{opacity:.6;cursor:wait}.toggle{display:block;margin:16px 0}.toggle input{width:18px;height:18px;vertical-align:middle;margin-right:9px}output{display:block;font:700 32px monospace;letter-spacing:3px;padding:18px;border-radius:12px;background:#eeeaff}table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}td,th{padding:10px;border-bottom:1px solid #e3e0f0;vertical-align:top}.table-wrap{overflow:auto}#feedback{color:#884322}[hidden]{display:none!important}@media(max-width:550px){section{padding:18px}.row>*{width:100%}}
+
+form#purchase-simulation{display:grid;gap:9px;margin-top:16px}
+form#purchase-simulation label{display:grid;gap:7px;margin-top:8px;color:#37314a;font-size:13px;font-weight:650}
+form#purchase-simulation input,form#purchase-simulation select{width:100%;min-height:44px;padding:10px 12px;border:1px solid #c8c2de;border-radius:9px;background:#fff;color:#211c3b;font:inherit}
+form#purchase-simulation input:focus-visible,form#purchase-simulation select:focus-visible{outline:2px solid #5e4be6;outline-offset:2px}
+.delivery-status{margin-top:18px;padding:14px;border:1px solid #e3e0f0;border-radius:12px;background:#faf9ff}
+.delivery-status p{margin:6px 0 0;font-size:13px}
+#simulation-result,#vip-code-result{overflow-wrap:anywhere;padding:12px 14px;border:1px solid #b8e5c6;border-radius:10px;background:#effaf2;color:#17482a;font-weight:650}
+#simulation-result code,#vip-code-result code{display:block;margin:8px 0;font-size:14px}
+.copy-code{margin-top:8px;background:#293a30;color:#f5fff8}
+@media(max-width:550px){.delivery-status{padding:12px}}

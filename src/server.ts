@@ -6,8 +6,9 @@ import { accountRoute } from './account.ts'
 import { creatorRoute } from './creator.ts'
 import { ingest } from './flow.ts'
 import { validSignature } from './whatsapp.ts'
-import { operatorRoute, startLocalWhatsApp } from './local-whatsapp.ts'
-import {caktoRoute} from './cakto.ts'
+import { operatorRoute, startLocalWhatsApp,localWhatsApp } from './local-whatsapp.ts'
+import {caktoRoute,caktoStore} from './cakto.ts'
+import {startCaktoDeliveryWorker} from './cakto-delivery.ts'
 import {migrate} from './migrate.ts'
 
 async function handleRequest(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse) {
@@ -69,6 +70,7 @@ export function createApp() {
 if(import.meta.main) {
   if(process.env.DATABASE_URL)await migrate()
   await startLocalWhatsApp()
+  startCaktoDeliveryWorker({getStore:()=>caktoStore(),getWhatsApp:localWhatsApp})
   const host=process.env.HOST || '127.0.0.1'
   const port=Number(process.env.PORT || 3000)
   const certFile=process.env.HTTPS_CERT_FILE

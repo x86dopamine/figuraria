@@ -1,0 +1,93 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {CaktoStore} from '../src/cakto.ts'
+import {sendAccessEmail} from '../src/cakto-delivery.ts'
+
+test('entrega: cada canal recebe payload descriptografado sem persistir código ou contato em texto puro',()=>{
+  process.env.LOCAL_WHATSAPP_ADMIN_SECRET='delivery-test-secret-'.padEnd(48,'x')
+  process.env.CAKTO_PACK_OFFER_ID='delivery-pack'
+  const store=new CaktoStore(':memory:')
+  try{
+    const code=store.createWallet()
+    const callback=store.intent(code,'pack_15')
+    const order={id:'delivery-order',status:'paid',currency:'BRL',amount:8.99,baseAmount:8,
+      offer_type:'main',product:{type:'unique'},offer:{id:'delivery-pack',price:8},callback,
+      customer:{phone:'+55 (85) 99999-9999',email:'buyer@example.test'}}
+    assert.equal(store.apply('purchase_approved',order),'approved')
+    const records=store.db.prepare('SELECT id,channel,encrypted_payload,status FROM delivery_outbox ORDER BY channel').all()
+    assert.deepEqual(records.map(x=>x.channel),['email','whatsapp'])
+    for(const record of records){
+      assert.equal(record.status,'pending')
+      assert.equal(String(record.encrypted_payload).includes(code),false)
+      assert.equal(String(record.encrypted_payload).includes('buyer@example.test'),false)
+    }
+    const job=store.claimDelivery()!
+    assert.ok(job)
+    assert.ok(['email','whatsapp'].includes(job.channel))
+    assert.equal(job.payload.code,code)
+    if(job.channel==='email')assert.equal(job.payload.email,'buyer@example.test')
+    else assert.equal(job.payload.phone,'5585999999999')
+    assert.equal(store.apply('purchase_approved',order),'duplicate')
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM delivery_outbox').get()!.n,2)
+    store.finishDelivery(job.id,true)
+    const sent=store.db.prepare('SELECT encrypted_payload,status FROM delivery_outbox WHERE id=?').get(job.id)
+    assert.equal(sent!.status,'sent')
+    assert.equal(sent!.encrypted_payload,null)
+  }finally{
+    store.db.close()
+    delete process.env.LOCAL_WHATSAPP_ADMIN_SECRET;delete process.env.CAKTO_PACK_OFFER_ID
+  }
+})
+
+test('Brevo: envio transacional usa API key do ambiente e texto simples',async()=>{
+  process.env.BREVO_API_KEY='brevo-test-key'
+  process.env.BREVO_SENDER_EMAIL='no-reply@example.test'
+  let request:any
+  const send=async(url:string,options:any)=>{request={url,options};return new Response(null,{status:201})}
+  try{
+    await sendAccessEmail({email:'buyer@example.test',code:'a'.repeat(64),plan:'vip_lifetime',test:false},send as any)
+    assert.equal(request.url,'https://api.brevo.com/v3/smtp/email')
+    assert.equal(request.options.headers['api-key'],'brevo-test-key')
+    const body=JSON.parse(request.options.body)
+    assert.equal(body.sender.email,'no-reply@example.test')
+    assert.equal(body.to[0].email,'buyer@example.test')
+    assert.match(body.textContent,/a{64}/)
+    assert.match(body.textContent,/VIP vitalício/)
+    assert.equal(body.htmlContent,undefined)
+  }finally{delete process.env.BREVO_API_KEY;delete process.env.BREVO_SENDER_EMAIL}
+})
+
+test('entrega: WhatsApp e e-mail têm fila independente para repetição',()=>{
+  process.env.LOCAL_WHATSAPP_ADMIN_SECRET='delivery-test-secret-'.padEnd(48,'x')
+  const store=new CaktoStore(':memory:')
+  try{
+    const result=store.simulatePurchase('vip_lifetime',{phone:'5585999999999',email:'buyer@example.test'})
+    const jobs=[store.claimDelivery()!,store.claimDelivery()!]
+    assert.equal(jobs.length,2)
+    store.finishDelivery(jobs[0].id,false,'temporarily unavailable')
+    store.finishDelivery(jobs[1].id,true)
+    const states=store.db.prepare('SELECT status,encrypted_payload FROM delivery_outbox ORDER BY channel').all()
+    assert.ok(states.some(x=>x.status==='pending'&&x.encrypted_payload))
+    assert.ok(states.some(x=>x.status==='sent'&&x.encrypted_payload===null))
+    assert.equal(store.status(result.code).lifetime,true)
+  }finally{store.db.close();delete process.env.LOCAL_WHATSAPP_ADMIN_SECRET}
+})
+
+test('entrega: envios esgotados podem ser reenfileirados sem perder payload cifrado',()=>{
+  process.env.LOCAL_WHATSAPP_ADMIN_SECRET='delivery-test-secret-'.padEnd(48,'x')
+  let now=1_800_000_000_000
+  const store=new CaktoStore(':memory:',()=>now)
+  try{
+    store.simulatePurchase('vip_lifetime',{email:'buyer@example.test'})
+    for(let attempt=0;attempt<10;attempt++){
+      const job=store.claimDelivery()!
+      assert.ok(job)
+      store.finishDelivery(job.id,false,'temporarily unavailable')
+      now+=8*60*60_000
+    }
+    assert.equal(store.db.prepare("SELECT status FROM delivery_outbox").get()!.status,'failed')
+    assert.equal(store.retryFailedDeliveries(),1)
+    const row=store.db.prepare('SELECT status,attempts,encrypted_payload FROM delivery_outbox').get()!
+    assert.equal(row.status,'pending');assert.equal(row.attempts,0);assert.ok(row.encrypted_payload)
+  }finally{store.db.close();delete process.env.LOCAL_WHATSAPP_ADMIN_SECRET}
+})

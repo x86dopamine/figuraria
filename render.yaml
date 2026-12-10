@@ -37,7 +37,7 @@ services:
 
 databases:
   - name: figuraria-db
-    databaseName: figuraria
+    databaseName: figuraria_db
     postgresMajorVersion: "17"
     region: virginia
     plan: free

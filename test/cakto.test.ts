@@ -44,9 +44,16 @@ test('Cakto: aprovação real, duplicação, cotas concorrentes, estorno e carte
     assert.ok(store.validReceipt(wallet,receipt,outputs))
     assert.equal(store.validReceipt(other,receipt,outputs),false)
     assert.equal(store.validReceipt(wallet,receipt,[{type:'sticker',bytes:Buffer.from('changed')}]),false)
-    const vip={...order,id:'vip-1',amount:20,baseAmount:19.01,offer:{id:'vip-offer',price:19.01},callback:store.intent(wallet,'vip_lifetime')}
+    const installment={plan_id:'vip-plan-1',mode:'checkout_option',status:'active',installment:1,installments:3,installment_amount:6.67,plan_amount:20,paid_amount:6.67,remaining_amount:13.33}
+    const vip={...order,id:'vip-1',amount:6.67,baseAmount:19.01,offer:{id:'vip-offer',price:19.01},smart_installment:installment,callback:store.intent(wallet,'vip_lifetime')}
     assert.equal(store.apply('purchase_approved',vip),'approved')
     assert.equal(store.status(wallet).lifetime,true)
+    assert.equal(store.apply('smart_installment_late',{...vip,id:'vip-late',smart_installment:{...installment,status:'overdue'}}),'suspended')
+    assert.equal(store.status(wallet).lifetime,false)
+    assert.equal(store.apply('smart_installment_late_recovered',{...vip,id:'vip-recovered',smart_installment:{...installment,status:'active'}}),'restored')
+    assert.equal(store.status(wallet).lifetime,true)
+    assert.equal(store.apply('smart_installment_canceled',{...vip,id:'vip-chargeback',smart_installment:{...installment,status:'canceled',canceled_reason:'chargeback'}}),'revoked')
+    assert.equal(store.status(wallet).lifetime,false)
     store.apply('refund',vip)
     store.apply('purchase_approved',vip)
     assert.equal(store.status(wallet).active,false)

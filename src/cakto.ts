@@ -23,10 +23,23 @@ const storageDriver=()=>process.env.CAKTO_STORAGE_DRIVER||(process.env.CAKTO_DAT
 const storageReady=()=>storageDriver()==='postgres'?Boolean(process.env.DATABASE_URL):storageDriver()==='sqlite'&&process.env.NODE_ENV!=='production'
 export const caktoReady=()=>Boolean(storageReady()&&process.env.CAKTO_ENABLED==='true'&&process.env.CAKTO_WEBHOOK_SECRET&&caktoOffers().every(x=>x.url)&&caktoOffers()[0].offerId!==caktoOffers()[1].offerId)
 const moneyMatches=(value:unknown,cents:number)=>typeof value==='number'&&Number.isFinite(value)&&Math.round(value*100)===cents
-const matchesPlanPrice=(plan:ReturnType<typeof caktoOffers>[number],data:any)=>
-  moneyMatches(data.baseAmount,plan.offerPriceCents)&&
-  moneyMatches(data.offer?.price,plan.offerPriceCents)&&
-  (moneyMatches(data.amount,plan.offerPriceCents)||moneyMatches(data.amount,plan.priceCents))
+const matchesPlanPrice=(plan:ReturnType<typeof caktoOffers>[number],data:any)=>{
+  if(!moneyMatches(data.baseAmount,plan.offerPriceCents)||!moneyMatches(data.offer?.price,plan.offerPriceCents))return false
+  const installment=data.smart_installment
+  if(installment&&typeof installment==='object')return typeof data.amount==='number'&&Number.isFinite(data.amount)&&data.amount>0&&
+    typeof installment.plan_id==='string'&&installment.plan_id.length>0&&installment.plan_id.length<=200&&
+    (installment.mode==='checkout_option'||installment.mode==='recovery')&&
+    typeof installment.installment_amount==='number'&&Number.isFinite(installment.installment_amount)&&installment.installment_amount>0&&
+    typeof installment.plan_amount==='number'&&Number.isFinite(installment.plan_amount)&&installment.plan_amount>=plan.offerPriceCents/100
+  return moneyMatches(data.amount,plan.offerPriceCents)||moneyMatches(data.amount,plan.priceCents)
+}
+const installmentEvents=new Set(['smart_installment_late','smart_installment_late_recovered','smart_installment_completed','smart_installment_canceled'])
+const installmentAction=(event:string,data:any)=>{
+  if(event==='smart_installment_late')return 'suspend'
+  if(event==='smart_installment_late_recovered'||event==='smart_installment_completed'||data?.smart_installment?.canceled_reason==='producer_canceled_future')return 'restore'
+  if(event==='smart_installment_canceled'&&['refund','chargeback'].includes(data?.smart_installment?.canceled_reason))return 'revoke'
+  return ''
+}
 
 export function validCaktoSignature(raw:Buffer,timestamp:string,signature:string,secret:string,now=Date.now()){
   if(!secret||!/^\d{10}$/.test(timestamp)||Math.abs(now/1000-Number(timestamp))>300)return false
@@ -42,6 +55,7 @@ export class CaktoStore{
       CREATE TABLE IF NOT EXISTS wallets(id TEXT PRIMARY KEY,created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS checkout_intents(callback TEXT PRIMARY KEY,wallet TEXT NOT NULL,plan TEXT NOT NULL,created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS purchases(id TEXT PRIMARY KEY,wallet TEXT,plan TEXT,state TEXT NOT NULL,used INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS cakto_installment_plans(plan_id TEXT PRIMARY KEY,purchase_id TEXT NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS conversions(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,purchase_id TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS purchases_wallet ON purchases(wallet,state);
       CREATE INDEX IF NOT EXISTS conversions_purchase ON conversions(purchase_id,state);`)
@@ -58,8 +72,21 @@ export class CaktoStore{
     return callback
   }
   apply(event:string,data:any){
-    if(!['purchase_approved','refund','chargeback'].includes(event))return 'ignored'
     if(!data||typeof data.id!=='string'||!data.id||data.id.length>200)return 'ignored'
+    if(installmentEvents.has(event)){
+      const planId=data.smart_installment?.plan_id,action=installmentAction(event,data)
+      if(typeof planId!=='string'||!action)return 'ignored'
+      const row=this.db.prepare('SELECT purchase_id FROM cakto_installment_plans WHERE plan_id=?').get(planId)
+      if(!row)return 'unmatched'
+      const purchaseId=String(row.purchase_id)
+      const update=action==='suspend'
+        ?this.db.prepare("UPDATE purchases SET state='suspended' WHERE id=? AND state='paid'").run(purchaseId)
+        :action==='restore'
+          ?this.db.prepare("UPDATE purchases SET state='paid' WHERE id=? AND state='suspended'").run(purchaseId)
+          :this.db.prepare("UPDATE purchases SET state='revoked' WHERE id=? AND state!='revoked'").run(purchaseId)
+      return update.changes?(action==='suspend'?'suspended':action==='restore'?'restored':'revoked'):'ignored'
+    }
+    if(!['purchase_approved','refund','chargeback'].includes(event))return 'ignored'
     // Refund tombstones prevent a late approval from restoring revoked access.
     if(event!=='purchase_approved'){
       this.db.prepare("INSERT INTO purchases(id,state) VALUES(?,'revoked') ON CONFLICT(id) DO UPDATE SET state='revoked'").run(data.id)
@@ -71,6 +98,8 @@ export class CaktoStore{
     const intent=this.db.prepare('SELECT wallet,plan FROM checkout_intents WHERE callback=?').get(data.callback)
     if(!intent||intent.plan!==plan.id)return 'unmatched'
     const result=this.db.prepare("INSERT INTO purchases(id,wallet,plan,state) VALUES(?,?,?,'paid') ON CONFLICT DO NOTHING").run(data.id,String(intent.wallet),plan.id)
+    const planId=data.smart_installment?.plan_id
+    if(typeof planId==='string'&&planId.length>0&&planId.length<=200)this.db.prepare('INSERT OR IGNORE INTO cakto_installment_plans(plan_id,purchase_id) VALUES(?,?)').run(planId,data.id)
     return result.changes?'approved':'duplicate'
   }
   status(raw:string){
@@ -153,8 +182,22 @@ export class PostgresCaktoStore{
     })
   }
   async apply(event:string,data:any){
-    if(!['purchase_approved','refund','chargeback'].includes(event))return 'ignored'
     if(!data||typeof data.id!=='string'||!data.id||data.id.length>200)return 'ignored'
+    if(installmentEvents.has(event))return this.persist(async()=>{
+      await this.ready
+      const planId=data.smart_installment?.plan_id,action=installmentAction(event,data)
+      if(typeof planId!=='string'||!action)return 'ignored'
+      const match=await pool.query<{purchase_id:string}>('SELECT purchase_id FROM cakto_installment_plans WHERE plan_id=$1',[planId])
+      if(!match.rowCount)return 'unmatched'
+      const purchaseId=match.rows[0].purchase_id
+      const result=action==='suspend'
+        ?await pool.query("UPDATE cakto_purchases SET state='suspended' WHERE id=$1 AND state='paid'",[purchaseId])
+        :action==='restore'
+          ?await pool.query("UPDATE cakto_purchases SET state='paid' WHERE id=$1 AND state='suspended'",[purchaseId])
+          :await pool.query("UPDATE cakto_purchases SET state='revoked' WHERE id=$1 AND state!='revoked'",[purchaseId])
+      return result.rowCount?(action==='suspend'?'suspended':action==='restore'?'restored':'revoked'):'ignored'
+    })
+    if(!['purchase_approved','refund','chargeback'].includes(event))return 'ignored'
     return this.persist(async()=>{
       await this.ready
       if(event!=='purchase_approved'){
@@ -168,6 +211,8 @@ export class PostgresCaktoStore{
       const matched=intent.rows[0]
       if(!matched||matched.plan!==plan.id)return 'unmatched'
       const result=await pool.query('INSERT INTO cakto_purchases(id,wallet,plan,state) VALUES($1,$2,$3,\'paid\') ON CONFLICT DO NOTHING RETURNING id',[data.id,matched.wallet,plan.id])
+      const planId=data.smart_installment?.plan_id
+      if(typeof planId==='string'&&planId.length>0&&planId.length<=200)await pool.query('INSERT INTO cakto_installment_plans(plan_id,purchase_id) VALUES($1,$2) ON CONFLICT(plan_id) DO NOTHING',[planId,data.id])
       return result.rowCount?'approved':'duplicate'
     })
   }

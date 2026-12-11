@@ -1,0 +1,20 @@
+name: Keep Figuraria awake
+
+on:
+  schedule:
+    - cron: "3,13,23,33,43,53 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: figuraria-keep-awake
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping the Render health endpoint
+        run: curl --fail --silent --show-error --max-time 90 https://figuraria.onrender.com/health

@@ -23,7 +23,7 @@ type Target={jid:string,role:string,name?:string}
 type Sender={
   channelStatus():Promise<{canPublish:boolean,canAttempt?:boolean,target?:Target,role:string,state:string}>
   channelMessageId():string
-  publishStickerToChannel(sticker:Buffer,jid:string,messageId:string):Promise<void>
+  publishStickerToChannel(sticker:Buffer,jid:string,messageId:string,audio?:Buffer,audioDuration?:number):Promise<void>
   publishTextToChannel(text:string,jid:string,messageId:string):Promise<void>
 }
 
@@ -33,7 +33,7 @@ export async function processChannelPost(store:Store,sender:Sender){
   const job=await store.claimChannelPost(sender.channelMessageId())
   if(!job)return false
   try{
-    if(job.sticker)await sender.publishStickerToChannel(job.sticker,status.target.jid,job.messageId)
+    if(job.sticker)await sender.publishStickerToChannel(job.sticker,status.target.jid,job.messageId,job.audio||undefined,job.audioDuration)
     else if(job.text)await sender.publishTextToChannel(job.text,status.target.jid,job.messageId)
     else throw Error('Publicação sem conteúdo.')
     await store.finishChannelPost(job.id,true)

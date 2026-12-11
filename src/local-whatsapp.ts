@@ -85,18 +85,20 @@ export class LocalWhatsApp {
       publishRedeemedSticker:order=>this.queueTargetRedemption(order),
       authorizeFree:async(order,jid,ref)=>{
         const sender=await this.senderPhone(jid,ref.key.remoteJidAlt||'')
-        if(!order.trial_reservation||!sender)return 'denied'
-        try{return await freeTrialStore().authorizeDelivery(order.trial_reservation,order.hash,sender)?'authorized':'denied'}
+        const senderJids=[jid,ref.key.remoteJidAlt||'']
+        if(!order.trial_reservation)return 'denied'
+        try{return await freeTrialStore().authorizeDelivery(order.trial_reservation,order.hash,sender,senderJids)?'authorized':'denied'}
         catch{return 'unavailable'}
       },
       recoverFree:async(code,jid,ref)=>{
         const sender=await this.senderPhone(jid,ref.key.remoteJidAlt||'')
-        if(!sender)return 'unavailable'
+        const senderJids=[jid,ref.key.remoteJidAlt||'']
+        if(!sender&&!senderJids.some(Boolean))return 'unavailable'
         const codeHash=freeTrialCodeHash(code)
-        const delivery=await freeTrialStore().pendingDelivery(codeHash,sender)
+        const delivery=await freeTrialStore().pendingDelivery(codeHash,sender,senderJids)
         if(!delivery)return 'unavailable'
         if(!delivery.sticker){
-          await freeTrialStore().restoreCreditForMissingMedia(codeHash,sender)
+          await freeTrialStore().restoreCreditForMissingMedia(codeHash,sender,senderJids)
           return 'missing-media'
         }
         const outputs:OrderFile[]=[{type:'sticker',mime:'image/webp',bytes:delivery.sticker}]
@@ -107,12 +109,12 @@ export class LocalWhatsApp {
       completeFree:async order=>{
         const sender=await this.orderSenderPhone(order)
         if(!order.trial_reservation||!sender)return false
-        return freeTrialStore().completeRedemption(order.trial_reservation,order.hash,sender)
+        return freeTrialStore().completeRedemption(order.trial_reservation,order.hash,sender,await this.orderSenderJids(order))
       },
       releaseFree:async order=>{
         const sender=await this.orderSenderPhone(order)
         if(!order.trial_reservation||!sender)return false
-        return freeTrialStore().releaseDelivery(order.trial_reservation,order.hash,sender)
+        return freeTrialStore().releaseDelivery(order.trial_reservation,order.hash,sender,await this.orderSenderJids(order))
       },
     },policy)
     soundProtocol()
@@ -140,6 +142,11 @@ export class LocalWhatsApp {
     try{key=JSON.parse(order.inbound||'{}')}catch{}
     return this.senderPhone(order.requester||key.remoteJid||'',typeof key.remoteJidAlt==='string'?key.remoteJidAlt:'')
   }
+  private async orderSenderJids(order:Order){
+    let key:any={}
+    try{key=JSON.parse(order.inbound||'{}')}catch{}
+    return [order.requester||key.remoteJid||'',typeof key.remoteJidAlt==='string'?key.remoteJidAlt:'']
+  }
   private requireSocket(){if(!this.socket||this.state.state!=='connected'||this.state.paused)throw Error('Entrega pausada ou desconectada.');return this.socket}
   ready(){return this.state.state==='connected'&&!this.state.paused&&this.orders.today()<this.flow.policy.daily}
   configure(paused:boolean,archive:boolean){
@@ -153,7 +160,7 @@ export class LocalWhatsApp {
   }
   recoverFreeDeliveryCode(reservationId:string,code:string){return this.orders.recoverFreeDeliveryCode(reservationId,code)}
   hasFreeDeliveryOrder(reservationId:string){return this.orders.hasFreeDeliveryOrder(reservationId)}
-  async sendText(phone:string,text:string){
+  async sendText(phone:string,text:string):Promise<string[]>{
     const normalized=phone.replace(/\D/g,'')
     if(!/^[1-9]\d{7,14}$/.test(normalized))throw Error('Número de WhatsApp inválido.')
     if(!this.socket||this.state.state!=='connected')throw Error('WhatsApp do serviço está desconectado.')
@@ -173,6 +180,7 @@ export class LocalWhatsApp {
       console.warn('[whatsapp] O WhatsApp recusou ou não aceitou o envio para um destinatário.')
       throw Error('O WhatsApp não aceitou o envio para esse número. Confira se ele pode receber mensagens.')
     }
+    return [...new Set([pnJid,recipient.jid||'',jid].filter((value):value is string=>Boolean(value)))]
   }
   async channelStatus():Promise<ChannelPublishingStatus>{
     const invite=channelInviteCode()

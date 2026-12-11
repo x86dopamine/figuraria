@@ -26,10 +26,13 @@ function channelAutomationContent(request:ChannelAutomationRequest){
   const text=request.source==='channel-promo'&&typeof request.text==='string'?request.text.trim():null
   if(request.source!=='channel-promo'&&(!sticker||sticker.length<1||sticker.length>500*1024))
     throw new CaktoCreditsError('A figurinha ultrapassa o limite do Canal.')
-  if(audio&&(!audio.length||audio.length>2*1024*1024))
-    throw new CaktoCreditsError('O áudio da figurinha ultrapassa o limite do Canal.')
+  if(audio&&(!audio.length||audio.length>1024*1024))
+    throw new CaktoCreditsError('O áudio da figurinha ultrapassa o limite de 1 MB do WhatsApp.')
   if(request.source==='channel-mirror'&&!audio)
     throw new CaktoCreditsError('A figurinha do Canal precisa manter o áudio original.')
+  if(request.source==='channel-mirror'&&
+    (!Number.isFinite(request.duration)||Number(request.duration)<1||Number(request.duration)>10))
+    throw new CaktoCreditsError('O áudio da figurinha precisa ter entre 1 e 10 segundos para tocar no WhatsApp.')
   if(request.source==='channel-promo'&&(!text||text.length>4000))
     throw new CaktoCreditsError('Texto de divulgação inválido para o Canal.')
   return {generationReceipt,sticker,audio,audioDuration,text}

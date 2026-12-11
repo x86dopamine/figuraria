@@ -133,6 +133,58 @@ function keepAnimation(bytes: Buffer, seconds: number): Buffer {
     chunk('ANIM', Buffer.alloc(6)), first, second]))
 }
 
+export async function optimizeChannelSticker(input:Buffer,limit=500_000):Promise<Buffer>{
+  if(!Buffer.isBuffer(input)||!input.length||input.length>maxInput)
+    throw new MediaError('A figurinha do canal precisa ter até 16 MiB.')
+  if(input.length<=limit)return input
+  if(input.toString('ascii',0,4)!=='RIFF'||input.toString('ascii',8,12)!=='WEBP')
+    throw new MediaError('Não foi possível reduzir a imagem da figurinha do canal.')
+  const animated=input.includes(Buffer.from('ANMF'))
+  const directory=await mkdtemp(join(tmpdir(),'wa-channel-sticker-'))
+  try{
+    const source=join(directory,'source.webp')
+    const target=join(directory,'sticker.webp')
+    await writeFile(source,input)
+    const deadline=Date.now()+30_000
+    let duration=1
+    if(animated){
+      const json=await run(process.env.FFPROBE_PATH||'ffprobe',[
+        '-v','error','-max_alloc','134217728','-protocol_whitelist','file','-threads','1',
+        '-max_pixels',String(maxPixels),'-f','webp_pipe','-i',source,
+        '-show_entries','format=duration','-of','json'
+      ],deadline)
+      const metadata=JSON.parse(json) as {format?:{duration?:string}}
+      const parsed=Number(metadata.format?.duration)
+      duration=Number.isFinite(parsed)&&parsed>0?Math.min(10,parsed):10
+    }
+    const settings=animated?[[8,50,384],[5,32,256],[3,20,128]]:[[1,80,512],[1,45,512],[1,20,384]]
+    for(const [fps,quality,detail] of settings){
+      const filter=(animated?'fps='+fps+':round=up:eof_action=pass,':'')+
+        'scale='+detail+':'+detail+':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=area,'+
+        'format=yuva420p,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0'
+      await run(process.env.FFMPEG_PATH||'ffmpeg',[
+        '-nostdin','-y','-v','error','-filter_threads','1','-xerror','-max_alloc','134217728',
+        '-protocol_whitelist','file','-threads','1','-max_pixels',String(maxPixels),'-f','webp_pipe','-i',source,
+        '-t',String(duration),'-an','-vf',filter,'-c:v',animated?'libwebp_anim':'libwebp',
+        '-threads','1','-quality',String(quality),'-compression_level','2',
+        ...(animated?['-loop','0']:['-frames:v','1']),target
+      ],deadline)
+      if((await stat(target)).size>limit)continue
+      let output=await readFile(target)
+      if(animated)output=keepAnimation(output,duration)
+      if(output.length>0&&output.length<=limit)return output
+    }
+    throw new MediaError('Não foi possível reduzir a figurinha ao limite do WhatsApp.')
+  }catch(error){
+    if(error instanceof MediaError)throw error
+    if((error as NodeJS.ErrnoException).code==='ENOENT')
+      throw new MediaError('O conversor de mídia está indisponível para ajustar a figurinha.')
+    throw new MediaError('Não foi possível reduzir a figurinha do canal.')
+  }finally{
+    await rm(directory,{recursive:true,force:true,maxRetries:2,retryDelay:80})
+  }
+}
+
 export async function convertMedia(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',

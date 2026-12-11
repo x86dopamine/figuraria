@@ -25,29 +25,113 @@ export class WhatsAppRecipientNotFoundError extends Error{
 type ChannelPublishingStatus={canPublish:boolean,canAttempt:boolean,role:string,state:string,target?:{jid:string,role:string,name?:string}}
 type AuthState=Awaited<ReturnType<typeof useMultiFileAuthState>>
 
-// The current library does not encode the experimental audio-sticker envelope on its own.
-// Feature-detect each extension to avoid encoding the same field twice on a future upgrade.
+function wireVarint(bytes:Uint8Array,start:number):{value:number,next:number}|undefined{
+  let value=0,multiplier=1,position=start
+  for(let count=0;count<10&&position<bytes.length;count++){
+    const byte=bytes[position++]
+    value+=(byte&0x7f)*multiplier
+    if((byte&0x80)===0)return {value,next:position}
+    multiplier*=128
+  }
+  return undefined
+}
+function wireBytesField(input:Uint8Array|Buffer,fieldNumber:number):Buffer|undefined{
+  const bytes=Buffer.from(input)
+  let position=0
+  while(position<bytes.length){
+    const tag=wireVarint(bytes,position)
+    if(!tag||tag.value===0)return undefined
+    position=tag.next
+    const field=Math.floor(tag.value/8),wire=tag.value%8
+    if(wire===0){
+      const value=wireVarint(bytes,position)
+      if(!value)return undefined
+      position=value.next
+    }else if(wire===1)position+=8
+    else if(wire===2){
+      const length=wireVarint(bytes,position)
+      if(!length)return undefined
+      position=length.next
+      const end=position+length.value
+      if(end>bytes.length)return undefined
+      if(field===fieldNumber)return bytes.subarray(position,end)
+      position=end
+    }else if(wire===5)position+=4
+    else return undefined
+    if(position>bytes.length)return undefined
+  }
+  return undefined
+}
+function decodeAudioStickerWire(input:Uint8Array|Buffer):any{
+  try{
+    const futureProof=wireBytesField(input,134)
+    if(!futureProof)return undefined
+    const innerMessage=wireBytesField(futureProof,1)
+    if(!innerMessage)return undefined
+    const stickerBytes=wireBytesField(innerMessage,26)
+    if(!stickerBytes)return undefined
+    const audioBytes=wireBytesField(stickerBytes,26)
+    if(!audioBytes)return undefined
+    const codecs=proto as any
+    const stickerMessage=channelProtoJSON(codecs.Message.StickerMessage.decode(stickerBytes))
+    stickerMessage.audioMessage=channelProtoJSON(codecs.Message.AudioMessage.decode(audioBytes))
+    return {message:{stickerMessage}}
+  }catch{return undefined}
+}
+// The current library may drop sound stickers before the app sees a channel event.
+// Recover WA's experimental Message field 134 and its embedded audio at decode time.
 let soundProtocolInstalled=false
 function soundProtocol(){
   if(soundProtocolInstalled)return
   soundProtocolInstalled=true
   const codecs=proto as any
   if(!Object.hasOwn(codecs.Message.StickerMessage.prototype,'audioMessage')){
-    const encode=codecs.Message.StickerMessage.encode
+    const encodeSticker=codecs.Message.StickerMessage.encode
     codecs.Message.StickerMessage.encode=function(value:any,writer:any){
-      const result=encode.call(this,value,writer)
+      const result=encodeSticker.call(this,value,writer)
       if(value.audioMessage)codecs.Message.AudioMessage.encode(value.audioMessage,result.uint32(210).fork()).ldelim()
       return result
     }
   }
   if(!Object.hasOwn(codecs.Message.prototype,'audioStickerMessage')){
-    const encode=codecs.Message.encode
+    const encodeMessage=codecs.Message.encode
     codecs.Message.encode=function(value:any,writer:any){
-      const result=encode.call(this,value,writer)
+      const result=encodeMessage.call(this,value,writer)
       if(value.audioStickerMessage)codecs.Message.FutureProofMessage.encode(value.audioStickerMessage,result.uint32(1074).fork()).ldelim()
       return result
     }
   }
+  if(!codecs.Message.decode.__figurariaSoundSticker){
+    const decodeMessage=codecs.Message.decode
+    const decode=function(input:any,length?:number){
+      const reader=input&&typeof input.pos==='number'&&input.buf instanceof Uint8Array?input:undefined
+      const start=reader?.pos||0
+      const source=reader?.buf||input
+      const result=decodeMessage.call(this,input,length)
+      try{
+        const end=reader?.pos??(Number.isSafeInteger(length)?start+Number(length):source?.byteLength??0)
+        const raw=Buffer.from(source).subarray(start,end)
+        const soundSticker=decodeAudioStickerWire(raw)
+        if(soundSticker)result.audioStickerMessage=soundSticker
+      }catch{}
+      return result
+    }
+    Object.defineProperty(decode,'__figurariaSoundSticker',{value:true})
+    codecs.Message.decode=decode
+  }
+  const preserveJSON=(type:any,field:string,marker:string)=>{
+    const original=type?.prototype?.toJSON
+    if(typeof original!=='function'||type.prototype[marker])return
+    const patched=function(this:any){
+      const plain=original.call(this)
+      if(this[field]!=null)plain[field]=channelProtoJSON(this[field])
+      return plain
+    }
+    Object.defineProperty(type.prototype,marker,{value:true})
+    type.prototype.toJSON=patched
+  }
+  preserveJSON(codecs.Message,'audioStickerMessage','__figurariaAudioStickerJSON')
+  preserveJSON(codecs.Message.StickerMessage,'audioMessage','__figurariaAudioJSON')
 }
 
 function stickerContentOf(message:any){
@@ -449,7 +533,7 @@ export class LocalWhatsApp {
           totalRows+=rows.length
           rows.forEach((row,index)=>{
             const message=row?.message||row
-            if(!stickerContentOf(message))return
+            if(!stickerContentOf(message)?.audioMessage)return
             const messageId=String(message?.key?.id||row?.server_id||'')
             if(!messageId)return
             const eventId=`${jid}:${messageId}`
@@ -525,6 +609,7 @@ export class LocalWhatsApp {
     }
     let audio:Buffer|undefined
     const audioMessage=stickerMessage.audioMessage
+    if(!audioMessage)return false
     if(audioMessage){
       audio=await downloadChannelMedia(sock,message,audioMessage,'audio',2*1024*1024)
       if(!Buffer.isBuffer(audio)||!audio.length||audio.length>2*1024*1024){
@@ -700,10 +785,10 @@ export class LocalWhatsApp {
           const sticker=stickerContentOf(message)
           const sentAt=Number(message.messageTimestamp)*1000
           const recent=Number.isFinite(sentAt)&&sentAt>Date.now()-30*60_000&&sentAt<=Date.now()+5*60_000
-          if(sticker&&recent&&this.mirrorSourceChannels.has(jid)){
+          if(sticker?.audioMessage&&recent&&this.mirrorSourceChannels.has(jid)){
             void this.enqueueMirrorSticker(sock,jid,`${jid}:${message.key.id}`,message)
               .catch(error=>console.warn(`[espelhamento] Falha ao enfileirar uma nova figurinha de ${jid}: ${describeChannelError(error)}`))
-          }else if(recent&&sticker){
+          }else if(recent&&sticker?.audioMessage){
             void caktoStore().isChannelMirrorPost(message.key.id).then(mirrored=>{
               if(mirrored)return
               console.info('[canal] Figurinha recebida em uma atualização do canal.')

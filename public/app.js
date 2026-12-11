@@ -851,6 +851,8 @@ createButton.addEventListener('click',async()=>{
 });
 
 document.getElementById('reset').addEventListener('click',()=>{
+  invalidateTikTokImport();
+  setTikTokStatus('');
   mediaInput.value='';
   selectedFile=null;
   clearPreview();

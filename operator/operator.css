@@ -4,6 +4,11 @@ form#purchase-simulation{display:grid;gap:9px;margin-top:16px}
 form#purchase-simulation label{display:grid;gap:7px;margin-top:8px;color:#37314a;font-size:13px;font-weight:650}
 form#purchase-simulation input,form#purchase-simulation select{width:100%;min-height:44px;padding:10px 12px;border:1px solid #c8c2de;border-radius:9px;background:#fff;color:#211c3b;font:inherit}
 form#purchase-simulation input:focus-visible,form#purchase-simulation select:focus-visible{outline:2px solid #5e4be6;outline-offset:2px}
+#free-trial-renewal{display:grid;gap:9px;margin-top:16px}
+#free-trial-renewal label{display:grid;gap:7px;color:#37314a;font-size:13px;font-weight:650}
+#free-trial-renewal input{width:100%;min-height:44px;padding:10px 12px;border:1px solid #c8c2de;border-radius:9px;background:#fff;color:#211c3b;font:inherit}
+#free-trial-renewal input:focus-visible{outline:2px solid #5e4be6;outline-offset:2px}
+#free-trial-renew-result{padding:12px 14px;border:1px solid #b8e5c6;border-radius:10px;background:#effaf2;color:#17482a;font-weight:650}
 .delivery-status{margin-top:18px;padding:14px;border:1px solid #e3e0f0;border-radius:12px;background:#faf9ff}
 .delivery-status p{margin:6px 0 0;font-size:13px}
 #simulation-result,#vip-code-result{overflow-wrap:anywhere;padding:12px 14px;border:1px solid #b8e5c6;border-radius:10px;background:#effaf2;color:#17482a;font-weight:650}

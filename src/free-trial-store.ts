@@ -42,10 +42,13 @@ export class FreeTrialStore{
       this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS free_trial_limits(key_hash TEXT PRIMARY KEY,window_start INTEGER NOT NULL,attempts INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS free_trial_challenges(phone_hash TEXT PRIMARY KEY,code_hash TEXT NOT NULL,ip_hash TEXT NOT NULL,created INTEGER NOT NULL,expires_at INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS free_trials(phone_hash TEXT PRIMARY KEY,session_hash TEXT NOT NULL UNIQUE,state TEXT NOT NULL CHECK(state IN ('available','reserved','pending','spent')),reservation_id TEXT UNIQUE,reservation_expires INTEGER,delivery_code_hash TEXT UNIQUE,delivery_code TEXT,delivery_expires INTEGER,created INTEGER NOT NULL,used_at INTEGER);
+        CREATE TABLE IF NOT EXISTS free_trials(phone_hash TEXT PRIMARY KEY,session_hash TEXT NOT NULL UNIQUE,state TEXT NOT NULL CHECK(state IN ('available','reserved','pending','spent')),reservation_id TEXT UNIQUE,reservation_expires INTEGER,delivery_code_hash TEXT UNIQUE,delivery_code TEXT,delivery_expires INTEGER,delivery_sticker BLOB,delivery_audio BLOB,delivery_duration REAL,created INTEGER NOT NULL,used_at INTEGER);
         CREATE TABLE IF NOT EXISTS free_trial_receipts(id TEXT PRIMARY KEY,phone_hash TEXT NOT NULL,reservation_id TEXT NOT NULL UNIQUE,digest TEXT NOT NULL,created INTEGER NOT NULL,expires_at INTEGER NOT NULL,used_at INTEGER);`)
       const trialColumns=new Set(this.db.prepare('PRAGMA table_info(free_trials)').all().map((x:any)=>x.name))
       if(!trialColumns.has('delivery_code'))this.db.exec('ALTER TABLE free_trials ADD COLUMN delivery_code TEXT')
+      if(!trialColumns.has('delivery_sticker'))this.db.exec('ALTER TABLE free_trials ADD COLUMN delivery_sticker BLOB')
+      if(!trialColumns.has('delivery_audio'))this.db.exec('ALTER TABLE free_trials ADD COLUMN delivery_audio BLOB')
+      if(!trialColumns.has('delivery_duration'))this.db.exec('ALTER TABLE free_trials ADD COLUMN delivery_duration REAL')
     }
   }
   private async pgReady(){if(!this.postgres||!pool)throw Error('O armazenamento do crédito grátis não está disponível.')}
@@ -129,11 +132,11 @@ export class FreeTrialStore{
   private async expire(sessionHash:string){
     const now=this.now()
     if(this.postgres){
-      await pool.query(`UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL
+      await pool.query(`UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL
         WHERE session_hash=$1 AND ((state='reserved' AND reservation_expires<=$2) OR (state='pending' AND delivery_expires<=$2))`,[sessionHash,now])
       return
     }
-    this.db!.prepare(`UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL
+    this.db!.prepare(`UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL
       WHERE session_hash=? AND ((state='reserved' AND reservation_expires<=?) OR (state='pending' AND delivery_expires<=?))`).run(sessionHash,now,now)
   }
   async status(session:string):Promise<{state:FreeTrialState,credits:number,deliveryCode?:string}>{
@@ -148,7 +151,7 @@ export class FreeTrialStore{
     const state=(row?.state||'none') as FreeTrialState
     return {state,credits:['available','reserved','pending'].includes(state)?1:0,...(state==='pending'&&row?.delivery_code?{deliveryCode:String(row.delivery_code)}:{})}
   }
-  async recoverPendingDelivery(session:string):Promise<{reservationId:string,code:string}|null>{
+  async recoverPendingDelivery(session:string):Promise<{reservationId:string,code:string,mediaAvailable:boolean}|null>{
     if(!/^[a-f0-9]{64}$/.test(session))return null
     const sessionHash=sha(session),now=this.now()
     for(let attempt=0;attempt<5;attempt++){
@@ -156,25 +159,25 @@ export class FreeTrialStore{
       try{
         if(this.postgres){
           return await transaction(async client=>{
-            const result=await client.query<{reservation_id:string,delivery_code:string|null}>(`SELECT reservation_id,delivery_code FROM figuraria_free_trials
+            const result=await client.query<{reservation_id:string,delivery_code:string|null,media_available:boolean}>(`SELECT reservation_id,delivery_code,delivery_sticker IS NOT NULL AS media_available FROM figuraria_free_trials
               WHERE session_hash=$1 AND state='pending' AND delivery_expires>$2 FOR UPDATE`,[sessionHash,now])
             const row=result.rows[0];if(!row)return null
-            if(row.delivery_code)return {reservationId:row.reservation_id,code:row.delivery_code}
+            if(row.delivery_code)return {reservationId:row.reservation_id,code:row.delivery_code,mediaAvailable:row.media_available}
             const updated=await client.query(`UPDATE figuraria_free_trials SET delivery_code=$1,delivery_code_hash=$2
               WHERE session_hash=$3 AND reservation_id=$4 AND state='pending' AND delivery_expires>$5 RETURNING reservation_id`,
               [code,codeHash,sessionHash,row.reservation_id,now])
-            return updated.rowCount?{reservationId:row.reservation_id,code}:null
+            return updated.rowCount?{reservationId:row.reservation_id,code,mediaAvailable:row.media_available}:null
           })
         }
         const db=this.db!;db.exec('BEGIN IMMEDIATE')
         try{
-          const row=db.prepare(`SELECT reservation_id,delivery_code FROM free_trials
+          const row=db.prepare(`SELECT reservation_id,delivery_code,delivery_sticker IS NOT NULL AS media_available FROM free_trials
             WHERE session_hash=? AND state='pending' AND delivery_expires>?`).get(sessionHash,now) as any
           if(!row){db.exec('COMMIT');return null}
-          if(row.delivery_code){db.exec('COMMIT');return {reservationId:String(row.reservation_id),code:String(row.delivery_code)}}
+          if(row.delivery_code){db.exec('COMMIT');return {reservationId:String(row.reservation_id),code:String(row.delivery_code),mediaAvailable:Boolean(row.media_available)}}
           const updated=db.prepare(`UPDATE free_trials SET delivery_code=?,delivery_code_hash=?
             WHERE session_hash=? AND reservation_id=? AND state='pending' AND delivery_expires>?`).run(code,codeHash,sessionHash,row.reservation_id,now)
-          db.exec('COMMIT');return updated.changes?{reservationId:String(row.reservation_id),code}:null
+          db.exec('COMMIT');return updated.changes?{reservationId:String(row.reservation_id),code,mediaAvailable:Boolean(row.media_available)}:null
         }catch(error){db.exec('ROLLBACK');throw error}
       }catch(error){if(/unique|duplicate/i.test(error instanceof Error?error.message:''))continue;throw error}
     }
@@ -233,8 +236,12 @@ export class FreeTrialStore{
     if(!result.changes)throw Error('A criação grátis expirou. Confirme o número novamente.')
     return id
   }
-  async beginDelivery(session:string,receiptId:unknown,outputs:{type:string,bytes:Buffer}[]):Promise<{code:string,reservationId:string}|null>{
+  async beginDelivery(session:string,receiptId:unknown,outputs:{type:string,bytes:Buffer}[],duration=5):Promise<{code:string,reservationId:string}|null>{
     if(typeof receiptId!=='string'||!/^[a-f0-9]{64}$/.test(session))return null
+    const sticker=outputs.find(x=>x.type==='sticker')?.bytes
+    if(!sticker)return null
+    const audio=outputs.find(x=>x.type==='audio')?.bytes??null
+    const safeDuration=Math.max(1,Math.min(20,Number(duration)||5))
     const sessionHash=sha(session),digest=outputDigest(outputs),now=this.now()
     for(let attempt=0;attempt<5;attempt++){
       const code=makeShortCode(),codeHash=freeTrialCodeHash(code)
@@ -243,7 +250,7 @@ export class FreeTrialStore{
           const result=await transaction(async client=>{
             const receipt=await client.query<{reservation_id:string,phone_hash:string}>('SELECT r.reservation_id,r.phone_hash FROM figuraria_free_trial_receipts r JOIN figuraria_free_trials t USING(phone_hash) WHERE r.id=$1 AND r.digest=$2 AND r.expires_at>$3 AND r.used_at IS NULL AND r.phone_hash=t.phone_hash AND t.session_hash=$4 AND t.state=\'reserved\' AND t.reservation_id=r.reservation_id AND t.reservation_expires>$3 FOR UPDATE OF r,t',[receiptId,digest,now,sessionHash])
             const row=receipt.rows[0];if(!row)return null
-            const updated=await client.query("UPDATE figuraria_free_trials SET state='pending',delivery_code_hash=$1,delivery_code=$2,delivery_expires=$3 WHERE reservation_id=$4 AND state='reserved' RETURNING reservation_id",[codeHash,code,now+600_000,row.reservation_id])
+            const updated=await client.query("UPDATE figuraria_free_trials SET state='pending',delivery_code_hash=$1,delivery_code=$2,delivery_expires=$3,delivery_sticker=$4,delivery_audio=$5,delivery_duration=$6 WHERE reservation_id=$7 AND state='reserved' RETURNING reservation_id",[codeHash,code,now+600_000,sticker,audio,safeDuration,row.reservation_id])
             if(!updated.rowCount)return null
             const marked=await client.query('UPDATE figuraria_free_trial_receipts SET used_at=$1 WHERE id=$2 AND used_at IS NULL',[now,receiptId])
             if(!marked.rowCount)throw Error('A criação grátis já foi preparada para entrega.')
@@ -257,7 +264,7 @@ export class FreeTrialStore{
           const receipt=db.prepare(`SELECT r.reservation_id,r.phone_hash FROM free_trial_receipts r JOIN free_trials t USING(phone_hash)
             WHERE r.id=? AND r.digest=? AND r.expires_at>? AND r.used_at IS NULL AND t.session_hash=? AND t.state='reserved' AND t.reservation_id=r.reservation_id AND t.reservation_expires>?`).get(receiptId,digest,now,sessionHash,now) as any
           if(!receipt){db.exec('COMMIT');return null}
-          const updated=db.prepare("UPDATE free_trials SET state='pending',delivery_code_hash=?,delivery_code=?,delivery_expires=? WHERE reservation_id=? AND state='reserved'").run(codeHash,code,now+600_000,receipt.reservation_id)
+          const updated=db.prepare("UPDATE free_trials SET state='pending',delivery_code_hash=?,delivery_code=?,delivery_expires=?,delivery_sticker=?,delivery_audio=?,delivery_duration=? WHERE reservation_id=? AND state='reserved'").run(codeHash,code,now+600_000,sticker,audio,safeDuration,receipt.reservation_id)
           if(!updated.changes){db.exec('COMMIT');return null}
           const marked=db.prepare('UPDATE free_trial_receipts SET used_at=? WHERE id=? AND used_at IS NULL').run(now,receiptId)
           if(!marked.changes)throw Error('A criação grátis já foi preparada para entrega.')
@@ -274,12 +281,12 @@ export class FreeTrialStore{
     const now=this.now(),codeHash=freeTrialCodeHash(code)
     if(this.postgres){
       await transaction(async client=>{
-        await client.query("UPDATE figuraria_free_trials SET state='reserved',delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,reservation_expires=$1 WHERE reservation_id=$2 AND delivery_code_hash=$3 AND state='pending'",[now+3_600_000,reservationId,codeHash])
+        await client.query("UPDATE figuraria_free_trials SET state='reserved',delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL,reservation_expires=$1 WHERE reservation_id=$2 AND delivery_code_hash=$3 AND state='pending'",[now+3_600_000,reservationId,codeHash])
         await client.query('UPDATE figuraria_free_trial_receipts SET used_at=NULL WHERE id=$1 AND reservation_id=$2',[receiptId,reservationId])
       });return
     }
     const db=this.db!;db.exec('BEGIN IMMEDIATE')
-    try{db.prepare("UPDATE free_trials SET state='reserved',delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,reservation_expires=? WHERE reservation_id=? AND delivery_code_hash=? AND state='pending'").run(now+3_600_000,reservationId,codeHash)
+    try{db.prepare("UPDATE free_trials SET state='reserved',delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL,reservation_expires=? WHERE reservation_id=? AND delivery_code_hash=? AND state='pending'").run(now+3_600_000,reservationId,codeHash)
       db.prepare('UPDATE free_trial_receipts SET used_at=NULL WHERE id=? AND reservation_id=?').run(receiptId,reservationId);db.exec('COMMIT')}
     catch(error){db.exec('ROLLBACK');throw error}
   }
@@ -293,26 +300,58 @@ export class FreeTrialStore{
       .get(now+3_600_000,reservationId,codeHash,senderPhoneHash,now)
     return Boolean(result)
   }
+  async pendingDelivery(codeHash:string,senderPhoneHash:string):Promise<{reservationId:string,sticker:Buffer|null,audio:Buffer|null,duration:number}|null>{
+    const now=this.now()
+    if(this.postgres){
+      const result=await pool.query<{reservation_id:string,delivery_sticker:Buffer|null,delivery_audio:Buffer|null,delivery_duration:number|null}>(
+        "SELECT reservation_id,delivery_sticker,delivery_audio,delivery_duration FROM figuraria_free_trials WHERE delivery_code_hash=$1 AND phone_hash=$2 AND state='pending' AND delivery_expires>$3",
+        [codeHash,senderPhoneHash,now])
+      const row=result.rows[0]
+      return row?{reservationId:row.reservation_id,sticker:row.delivery_sticker?Buffer.from(row.delivery_sticker):null,
+        audio:row.delivery_audio?Buffer.from(row.delivery_audio):null,duration:Number(row.delivery_duration)||5}:null
+    }
+    const row=this.db!.prepare("SELECT reservation_id,delivery_sticker,delivery_audio,delivery_duration FROM free_trials WHERE delivery_code_hash=? AND phone_hash=? AND state='pending' AND delivery_expires>?").get(codeHash,senderPhoneHash,now) as any
+    return row?{reservationId:String(row.reservation_id),sticker:row.delivery_sticker?Buffer.from(row.delivery_sticker):null,
+      audio:row.delivery_audio?Buffer.from(row.delivery_audio):null,duration:Number(row.delivery_duration)||5}:null
+  }
+  async restoreCreditIfMediaMissing(session:string,reservationId:string,codeHash:string):Promise<boolean>{
+    if(!/^[a-f0-9]{64}$/.test(session))return false
+    const sessionHash=sha(session)
+    if(this.postgres){
+      const result=await pool.query("UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE session_hash=$1 AND reservation_id=$2 AND delivery_code_hash=$3 AND state='pending' AND delivery_sticker IS NULL RETURNING phone_hash",[sessionHash,reservationId,codeHash])
+      return Boolean(result.rowCount)
+    }
+    const result=this.db!.prepare("UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE session_hash=? AND reservation_id=? AND delivery_code_hash=? AND state='pending' AND delivery_sticker IS NULL RETURNING phone_hash").get(sessionHash,reservationId,codeHash)
+    return Boolean(result)
+  }
+  async restoreCreditForMissingMedia(codeHash:string,senderPhoneHash:string):Promise<boolean>{
+    if(this.postgres){
+      const result=await pool.query("UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE delivery_code_hash=$1 AND phone_hash=$2 AND state='pending' AND delivery_sticker IS NULL RETURNING phone_hash",[codeHash,senderPhoneHash])
+      return Boolean(result.rowCount)
+    }
+    const result=this.db!.prepare("UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE delivery_code_hash=? AND phone_hash=? AND state='pending' AND delivery_sticker IS NULL RETURNING phone_hash").get(codeHash,senderPhoneHash)
+    return Boolean(result)
+  }
   async completeRedemption(reservationId:string,codeHash:string,senderPhoneHash:string):Promise<boolean>{
     const now=this.now()
     if(this.postgres){
-      const result=await pool.query("UPDATE figuraria_free_trials SET state='spent',used_at=$1,delivery_code=NULL WHERE reservation_id=$2 AND delivery_code_hash=$3 AND phone_hash=$4 AND state='pending' RETURNING phone_hash",[now,reservationId,codeHash,senderPhoneHash])
+      const result=await pool.query("UPDATE figuraria_free_trials SET state='spent',used_at=$1,delivery_code=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=$2 AND delivery_code_hash=$3 AND phone_hash=$4 AND state='pending' RETURNING phone_hash",[now,reservationId,codeHash,senderPhoneHash])
       if(result.rowCount)return true
       const existing=await pool.query("SELECT 1 FROM figuraria_free_trials WHERE reservation_id=$1 AND delivery_code_hash=$2 AND phone_hash=$3 AND state='spent'",[reservationId,codeHash,senderPhoneHash])
       return Boolean(existing.rowCount)
     }
     const db=this.db!
-    const result=db.prepare("UPDATE free_trials SET state='spent',used_at=?,delivery_code=NULL WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='pending' RETURNING phone_hash")
+    const result=db.prepare("UPDATE free_trials SET state='spent',used_at=?,delivery_code=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='pending' RETURNING phone_hash")
       .get(now,reservationId,codeHash,senderPhoneHash)
     if(result)return true
     return Boolean(db.prepare("SELECT 1 FROM free_trials WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='spent'").get(reservationId,codeHash,senderPhoneHash))
   }
   async releaseDelivery(reservationId:string,codeHash:string,senderPhoneHash:string):Promise<boolean>{
     if(this.postgres){
-      const result=await pool.query("UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL WHERE reservation_id=$1 AND delivery_code_hash=$2 AND phone_hash=$3 AND state='pending' RETURNING phone_hash",[reservationId,codeHash,senderPhoneHash])
+      const result=await pool.query("UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=$1 AND delivery_code_hash=$2 AND phone_hash=$3 AND state='pending' RETURNING phone_hash",[reservationId,codeHash,senderPhoneHash])
       return Boolean(result.rowCount)
     }
-    const result=this.db!.prepare("UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='pending' RETURNING phone_hash")
+    const result=this.db!.prepare("UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='pending' RETURNING phone_hash")
       .get(reservationId,codeHash,senderPhoneHash)
     return Boolean(result)
   }
@@ -328,3 +367,4 @@ export function freeTrialStore(){
   }
   return instance
 }
+

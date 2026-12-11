@@ -5,6 +5,8 @@ const dropzone=document.getElementById('dropzone');
 const editor=document.getElementById('editor');
 const createButton=document.getElementById('create');
 const feedback=document.getElementById('feedback');
+const creationProgress=document.getElementById('creation-progress');
+const creationProgressTrack=document.getElementById('creation-progress-track');
 const uploadFeedback=document.getElementById('upload-feedback');
 const results=document.getElementById('results');
 const photoPreview=document.getElementById('photo-preview');
@@ -45,6 +47,16 @@ function message(text,state='') {
   feedback.textContent=text;
   feedback.className='feedback '+state;
   feedback.hidden=!text;
+}
+
+function setCreationProgress(text) {
+  creationProgress.hidden=false;
+  creationProgressTrack.setAttribute('aria-valuetext',text);
+  message(text,'loading');
+}
+
+function clearCreationProgress() {
+  creationProgress.hidden=true;
 }
 
 function uploadMessage(text) {
@@ -829,9 +841,14 @@ createButton.addEventListener('click',async()=>{
   createButton.disabled=true;
   createButton.textContent='Criando sua figurinha…';
   results.hidden=true;
-  message('Preparando a imagem e ajustando o tamanho.','loading');
+  clearCreationProgress();
+  message('Confirmando o acesso para criar sua figurinha.','loading');
   try {
-    if(window.figurariaEnsureCreationAccess&&!(await window.figurariaEnsureCreationAccess()))return;
+    if(window.figurariaEnsureCreationAccess&&!(await window.figurariaEnsureCreationAccess())) {
+      message('');
+      return;
+    }
+    setCreationProgress('Preparando sua mídia para a conversão.');
     const upload=isPhoto(selectedFile)?await editedPhoto(selectedFile):selectedFile;
     const params=new URLSearchParams({mode:selectedMode,fit:fitMode,
       start:selectedFile.type.startsWith('video/')?document.getElementById('clip-start').value:'0',
@@ -846,10 +863,12 @@ createButton.addEventListener('click',async()=>{
       body=form;
       delete headers['Content-Type'];
     }
+    setCreationProgress('Enviando sua mídia para conversão. Isso pode levar alguns instantes.');
     const response=await fetch('/api/create?'+params.toString(),{method:'POST',headers,body});
     const data=await readJsonResponse(response,'Não foi possível criar a figurinha.');
     if(!response.ok) throw Error(data.error||'Não foi possível criar a figurinha.');
     if(!Array.isArray(data.outputs)||!data.outputs.length) throw Error('Não foi possível criar os arquivos.');
+    setCreationProgress('Conversão concluída. Preparando a prévia.');
     window.figurariaGenerationReceipt=data.generationReceipt;
     window.dispatchEvent(new Event('figuraria:created'));
     displayFiles(data.outputs);
@@ -860,6 +879,7 @@ createButton.addEventListener('click',async()=>{
   } catch(error) {
     message(error instanceof Error?error.message:'Não foi possível criar a figurinha.','error');
   } finally {
+    clearCreationProgress();
     createButton.disabled=!selectedFile;
     createButton.innerHTML='Criar figurinha <span aria-hidden="true">↗</span>';
   }

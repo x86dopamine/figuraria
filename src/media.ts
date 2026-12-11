@@ -179,7 +179,9 @@ export async function optimizeChannelSticker(input:Buffer,limit=500_000):Promise
     if(error instanceof MediaError)throw error
     if((error as NodeJS.ErrnoException).code==='ENOENT')
       throw new MediaError('O conversor de mídia está indisponível para ajustar a figurinha.')
-    throw new MediaError('Não foi possível reduzir a figurinha do canal.')
+    const detail=String((error as NodeJS.ErrnoException&{stderr?:unknown}).stderr||
+      (error instanceof Error?error.message:'')).replace(/[\r\n\t]+/g,' ').slice(0,140)
+    throw new MediaError(detail?'Não foi possível reduzir a figurinha: '+detail:'Não foi possível reduzir a figurinha do canal.')
   }finally{
     await rm(directory,{recursive:true,force:true,maxRetries:2,retryDelay:80})
   }

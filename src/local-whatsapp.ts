@@ -8,10 +8,12 @@ import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
+import {channelCanPublish,channelInviteCode} from './channel-publishing.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 type Socket=ReturnType<typeof makeWASocket>
 type State={state:string,message:string,code:string,phone:string,paused:boolean}
+type ChannelPublishingStatus={canPublish:boolean,role:string,state:string,target?:{jid:string,role:string,name?:string}}
 type AuthState=Awaited<ReturnType<typeof useMultiFileAuthState>>
 
 // The current library does not encode the experimental audio-sticker envelope on its own.
@@ -52,6 +54,7 @@ export class LocalWhatsApp {
   private retry?:ReturnType<typeof setTimeout>
   private deadline?:ReturnType<typeof setTimeout>
   private lastPairing=0
+  private channelCache?:{until:number,status:ChannelPublishingStatus}
   constructor(directory:string){
     this.directory=directory
     this.orders=new LocalOrders(join(directory,'orders.sqlite'))
@@ -90,6 +93,28 @@ export class LocalWhatsApp {
     if(!/^[1-9]\d{7,14}$/.test(normalized))throw Error('Número de WhatsApp inválido.')
     if(!this.socket||this.state.state!=='connected')throw Error('WhatsApp do serviço está desconectado.')
     await this.socket.sendMessage(`${normalized}@s.whatsapp.net`,{text})
+  }
+  async channelStatus():Promise<ChannelPublishingStatus>{
+    const invite=channelInviteCode()
+    if(!invite)return {canPublish:false,role:'UNKNOWN',state:'misconfigured'}
+    if(!this.socket||this.state.state!=='connected'||this.state.paused)return {canPublish:false,role:'UNKNOWN',state:'disconnected'}
+    if(this.channelCache&&this.channelCache.until>Date.now())return this.channelCache.status
+    let status:ChannelPublishingStatus
+    try{
+      const metadata=await this.socket.newsletterMetadata('invite',invite) as any
+      const role=typeof metadata?.viewer_metadata?.role==='string'?metadata.viewer_metadata.role:'UNKNOWN'
+      const jid=typeof metadata?.id==='string'?metadata.id:''
+      const canPublish=channelCanPublish(role)&&jid.endsWith('@newsletter')
+      status={canPublish,role,state:canPublish?'ready':role==='SUBSCRIBER'||role==='GUEST'?'admin-required':'unavailable',
+        ...(canPublish?{target:{jid,role,name:typeof metadata?.name==='string'?metadata.name:undefined}}:{})}
+    }catch{status={canPublish:false,role:'UNKNOWN',state:'unavailable'}}
+    this.channelCache={until:Date.now()+15_000,status}
+    return status
+  }
+  channelMessageId(){return generateMessageIDV2(this.requireSocket().user?.id)}
+  async publishStickerToChannel(sticker:Buffer,jid:string,messageId:string){
+    if(!jid.endsWith('@newsletter')||!sticker.length||sticker.length>500*1024||!messageId)throw Error('Destino do Canal inválido.')
+    await this.requireSocket().sendMessage(jid,{sticker,mimetype:'image/webp',isAnimated:sticker.includes(Buffer.from('ANMF'))},{messageId})
   }
   private async prepare(order:Order){
     const sock=this.requireSocket()
@@ -275,13 +300,14 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
   }catch(error){json(res,400,{error:error instanceof Error?error.message:'Solicitação recusada.'})}
 }
 
-type OperatorBot=Pick<LocalWhatsApp,'state'|'orders'|'flow'|'connect'|'disconnect'|'configure'|'sendText'>
+type OperatorBot=Pick<LocalWhatsApp,'state'|'orders'|'flow'|'connect'|'disconnect'|'configure'|'sendText'|'channelStatus'>
 type OperatorCaktoStore={
   createLifetimeCode():string|Promise<string>
   simulatePurchase(plan:'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}):{code:string,expiresAt:number|null}|Promise<{code:string,expiresAt:number|null}>
   simulateUpgrade(code:string,contacts:{phone?:string,email?:string}):{code:string,expiresAt:number|null}|Promise<{code:string,expiresAt:number|null}>
   deliverySummary():any[]|Promise<any[]>
   retryFailedDeliveries():number|Promise<number>
+  channelPostSummary():Promise<{queued:number,attempted:number,published:number,uncertain:number,interrupted:number}>|{queued:number,attempted:number,published:number,uncertain:number,interrupted:number}
 }
 type LoginAttempt={start:number,count:number}
 const operatorFile=(name:string)=>new URL('../operator/'+name,import.meta.url)
@@ -348,13 +374,17 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
     if(!authenticated){json(res,401,{error:'Entre no painel do operador.'});return true}
     if(path==='/operator/api/status'&&req.method==='GET'){
       const bot=getBot()
-      let delivery:any[]=[]
+      let delivery:any[]=[],channelPosts={queued:0,attempted:0,published:0,uncertain:0,interrupted:0}
+      let channelPublishing:ChannelPublishingStatus={canPublish:false,role:'UNKNOWN',state:'disconnected'}
       try{delivery=await getStore().deliverySummary()}catch{}
+      try{channelPosts=await getStore().channelPostSummary()}catch{}
+      try{if(bot)channelPublishing=await bot.channelStatus()}catch{channelPublishing={canPublish:false,role:'UNKNOWN',state:'unavailable'}}
       json(res,200,{...(bot?.state||{state:'disconnected',message:'WhatsApp ainda não iniciou neste servidor.',code:'',phone:'',paused:false}),
         archive:bot?.flow.policy.archive??true,today:bot?.orders.today()??0,daily:bot?.flow.policy.daily??0,
         perFiveMinutes:bot?.flow.policy.perFiveMinutes??0,orders:bot?.orders.list()??[],
         caktoConfigured:caktoReady(),upgradeConfigured:caktoUpgradeReady(),
-        whatsappDeliveryReady:bot?.state.state==='connected',emailDeliveryReady:Boolean(process.env.BREVO_API_KEY&&process.env.BREVO_SENDER_EMAIL),delivery});return true
+        whatsappDeliveryReady:bot?.state.state==='connected',emailDeliveryReady:Boolean(process.env.BREVO_API_KEY&&process.env.BREVO_SENDER_EMAIL),
+        channelOwnerConfigured:/^[a-f0-9]{64}$/.test(process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH||''),channelPublishing,channelPosts,delivery});return true
     }
     if(req.method==='POST'){
       if(!sameOrigin(req)){json(res,403,{error:'Origem inválida.'});return true}

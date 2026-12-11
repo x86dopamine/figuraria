@@ -32,6 +32,15 @@ async function refresh(){
     const billing=`Cakto ${current.caktoConfigured?'configurada':'aguardando configuração'} · upgrade ${current.upgradeConfigured?'ativo':'sem oferta cadastrada'}`;
     el('delivery-config').textContent=`${channels} · ${billing}`;
     el('delivery-queue').textContent=`Fila: ${pending} aguardando/em processamento, ${failed} com falha final. O número e o e-mail não aparecem neste painel.`;
+    const channel=current.channelPublishing||{};
+    const channelState=channel.state==='ready'?'Número conectado com permissão para publicar.'
+      :channel.state==='admin-required'?'Adicione o número conectado como administrador do Canal.'
+        :channel.state==='disconnected'?'Conecte o número do serviço para publicar.'
+          :channel.state==='misconfigured'?'O link do Canal está inválido no ambiente do serviço.'
+            :'Não foi possível confirmar as permissões do Canal.';
+    el('channel-status').textContent=`Conta proprietária ${current.channelOwnerConfigured?'configurada':'não configurada'} · ${channelState}`;
+    const posts=current.channelPosts||{};
+    el('channel-queue').textContent=`Publicações: ${posts.queued||0} na fila · ${posts.attempted||0} em envio · ${posts.published||0} concluídas · ${posts.uncertain||0} incertas · ${posts.interrupted||0} interrompidas.`;
   }catch(error){el('status').textContent=error.message;}
 }
 function showPrivateCode(container,message,code,expiresAt){

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createHmac} from 'node:crypto'
-import {CaktoStore,validCaktoSignature,caktoReady,setWalletCookie} from '../src/cakto.ts'
+import {createHash,createHmac} from 'node:crypto'
+import {CaktoStore,validCaktoSignature,caktoReady,setWalletCookie,isChannelOwnerWallet} from '../src/cakto.ts'
 
 test('Cakto: HMAC cobre corpo bruto, rejeita timestamp antigo e assinatura adulterada',()=>{
   const raw=Buffer.from('{"event":"purchase_approved"}')
@@ -80,6 +80,41 @@ test('Cakto: VIP vitalício do operador não cria venda paga',()=>{
     const first=store.reserve(code);store.finish(first,true)
     assert.equal(store.status(code).lifetime,true)
   }finally{store.db.close()}
+})
+
+test('canal: somente a carteira proprietária enfileira a figurinha da geração sem duplicar o recibo',()=>{
+  const previous=process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH
+  const store=new CaktoStore(':memory:')
+  try{
+    const owner=store.createLifetimeCode(),customer=store.createLifetimeCode()
+    process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH=createHash('sha256').update(owner).digest('hex')
+    assert.equal(isChannelOwnerWallet(owner),true)
+    assert.equal(isChannelOwnerWallet(customer),false)
+    const outputs=[{type:'sticker',bytes:Buffer.from('RIFF0000WEBPsticker')}]
+    const receipt=store.receipt(owner,outputs)
+    const first=store.reserve(owner)
+    store.finish(first,true,{wallet:owner,receiptId:receipt,outputs})
+    assert.deepEqual(store.channelPostSummary(),{queued:1,attempted:0,published:0,uncertain:0,interrupted:0})
+    const duplicate=store.reserve(owner)
+    store.finish(duplicate,true,{wallet:owner,receiptId:receipt,outputs})
+    assert.equal(store.channelPostSummary().queued,1)
+    const job=store.claimChannelPost('MSG-ID-1')
+    assert.ok(job)
+    assert.equal(job!.sticker.toString(),outputs[0].bytes.toString())
+    assert.equal(job!.messageId,'MSG-ID-1')
+    store.finishChannelPost(job!.id,false,'Envio incerto')
+    assert.equal(store.channelPostSummary().uncertain,1)
+    assert.equal(store.claimChannelPost('MSG-ID-2'),undefined)
+
+    const customerReceipt=store.receipt(customer,outputs)
+    store.finish(store.reserve(customer),true,{wallet:customer,receiptId:customerReceipt,outputs})
+    assert.equal(store.channelPostSummary().queued,0)
+    assert.equal(store.channelPostSummary().uncertain,1)
+  }finally{
+    store.db.close()
+    if(previous===undefined)delete process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH
+    else process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH=previous
+  }
 })
 
 test('Cakto: compra de avaliação mantém o Pacote 15, permite upgrade e não vira venda',()=>{

@@ -12,6 +12,11 @@ const permanentTestExpiry=Number.MAX_SAFE_INTEGER
 const same=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y)}
 type DeliveryPayload={code:string,plan:string,test:boolean,phone?:string,email?:string}
 type DeliveryChannel='whatsapp'|'email'
+export type ChannelPostRequest={wallet:string,receiptId:string,outputs:{type:string,bytes:Buffer}[]}
+export type ChannelPostJob={id:string,sticker:Buffer,messageId:string}
+export type ChannelPostSummary={queued:number,attempted:number,published:number,uncertain:number,interrupted:number}
+export const isChannelOwnerWallet=(raw:string)=>/^[a-f0-9]{64}$/.test(raw)&&
+  Boolean(process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH)&&hash(raw)===process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH
 const deliveryKey=()=>{
   const secret=process.env.CAKTO_DELIVERY_ENCRYPTION_KEY||process.env.LOCAL_WHATSAPP_ADMIN_SECRET||
     (process.env.NODE_ENV==='production'?'':'figuraria-local-development-delivery-key')
@@ -105,13 +110,17 @@ export class CaktoStore{
       CREATE TABLE IF NOT EXISTS cakto_test_entitlements(wallet TEXT PRIMARY KEY,plan TEXT NOT NULL,expires_at INTEGER NOT NULL,used INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS cakto_test_conversions(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS delivery_outbox(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,channel TEXT NOT NULL,encrypted_payload TEXT,status TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,available_at INTEGER NOT NULL,locked_until INTEGER,last_error TEXT,created INTEGER NOT NULL,UNIQUE(order_id,channel));
+      CREATE TABLE IF NOT EXISTS cakto_channel_posts(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,generation_receipt TEXT NOT NULL UNIQUE,sticker BLOB,status TEXT NOT NULL CHECK(status IN ('queued','attempted','published','uncertain','interrupted')),message_id TEXT,created INTEGER NOT NULL,updated INTEGER NOT NULL,error TEXT);
       CREATE INDEX IF NOT EXISTS purchases_wallet ON purchases(wallet,state);
       CREATE INDEX IF NOT EXISTS conversions_purchase ON conversions(purchase_id,state);
-      CREATE INDEX IF NOT EXISTS delivery_outbox_ready ON delivery_outbox(status,available_at,locked_until);`)
+      CREATE INDEX IF NOT EXISTS delivery_outbox_ready ON delivery_outbox(status,available_at,locked_until);
+      CREATE INDEX IF NOT EXISTS channel_posts_ready ON cakto_channel_posts(status,created);`)
     const intentColumns=new Set(this.db.prepare('PRAGMA table_info(checkout_intents)').all().map((x:any)=>x.name))
     if(!intentColumns.has('wallet_code_enc'))this.db.exec('ALTER TABLE checkout_intents ADD COLUMN wallet_code_enc TEXT')
     this.db.exec('CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,digest TEXT NOT NULL,created INTEGER NOT NULL)')
     this.db.prepare("UPDATE conversions SET state='released' WHERE state='reserved' AND created<?").run(this.now()-600000)
+    this.db.prepare("UPDATE cakto_channel_posts SET status='interrupted',sticker=NULL,error='O processo foi interrompido durante a publicação; confirme no Canal.' WHERE status='attempted'").run()
+    this.db.prepare("DELETE FROM cakto_channel_posts WHERE status IN ('published','uncertain','interrupted') AND created<?").run(this.now()-30*86400000)
     this.db.prepare('DELETE FROM checkout_intents WHERE created<?').run(this.now()-30*86400000)
   }
   createWallet(){const raw=token();this.db.prepare('INSERT INTO wallets VALUES(?,?)').run(hash(raw),this.now());return raw}
@@ -275,26 +284,62 @@ export class CaktoStore{
       this.db.exec('COMMIT');return id
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
-  finish(id:string,success:boolean){
+  finish(id:string,success:boolean,channelPost?:ChannelPostRequest){
     this.db.exec('BEGIN IMMEDIATE')
     try{
       if(id.startsWith('test:')){
         const key=id.slice(5),row=this.db.prepare("SELECT wallet FROM cakto_test_conversions WHERE id=? AND state='reserved'").get(key) as any
         if(row){this.db.prepare('UPDATE cakto_test_conversions SET state=? WHERE id=?').run(success?'completed':'released',key)
-          if(success)this.db.prepare("UPDATE cakto_test_entitlements SET used=used+1 WHERE wallet=? AND plan='pack_15' AND expires_at>?").run(row.wallet,this.now())}
+          if(success){this.db.prepare("UPDATE cakto_test_entitlements SET used=used+1 WHERE wallet=? AND plan='pack_15' AND expires_at>?").run(row.wallet,this.now())
+            if(channelPost)this.queueChannelPost(channelPost)} }
         this.db.exec('COMMIT');return
       }
       if(id.startsWith('grant:')){
-        const key=id.slice(6);this.db.prepare("UPDATE cakto_grant_conversions SET state=? WHERE id=? AND state='reserved'").run(success?'completed':'released',key)
+        const key=id.slice(6),result=this.db.prepare("UPDATE cakto_grant_conversions SET state=? WHERE id=? AND state='reserved'").run(success?'completed':'released',key)
+        if(success&&result.changes&&channelPost)this.queueChannelPost(channelPost)
         this.db.exec('COMMIT');return
       }
       const row=this.db.prepare("SELECT purchase_id FROM conversions WHERE id=? AND state='reserved'").get(id)
       if(row){
         this.db.prepare('UPDATE conversions SET state=? WHERE id=?').run(success?'completed':'released',id)
-        if(success)this.db.prepare('UPDATE purchases SET used=used+1 WHERE id=?').run(String(row.purchase_id))
+        if(success){this.db.prepare('UPDATE purchases SET used=used+1 WHERE id=?').run(String(row.purchase_id))
+          if(channelPost)this.queueChannelPost(channelPost)}
       }
       this.db.exec('COMMIT')
     }catch(error){this.db.exec('ROLLBACK');throw error}
+  }
+  private queueChannelPost(request:ChannelPostRequest){
+    if(!isChannelOwnerWallet(request.wallet))return
+    const wallet=hash(request.wallet),now=this.now()
+    const receipt=this.db.prepare('SELECT digest FROM receipts WHERE id=? AND wallet=? AND created>?').get(request.receiptId,wallet,now-3600000) as any
+    if(!receipt||receipt.digest!==outputDigest(request.outputs))throw new CaktoCreditsError('A criação não pôde ser vinculada à conta proprietária.')
+    const sticker=request.outputs.find(item=>item.type==='sticker')?.bytes
+    if(!sticker||sticker.length<1||sticker.length>500*1024)throw new CaktoCreditsError('A figurinha ultrapassa o limite do Canal.')
+    if(this.db.prepare('SELECT 1 FROM cakto_channel_posts WHERE generation_receipt=?').get(request.receiptId))return
+    const queued=Number(this.db.prepare("SELECT count(*) AS n FROM cakto_channel_posts WHERE status='queued'").get()!.n)
+    if(queued>=50)throw new CaktoCreditsError('A fila de publicação no Canal está cheia. Tente novamente em instantes.')
+    this.db.prepare("INSERT INTO cakto_channel_posts(id,wallet,generation_receipt,sticker,status,message_id,created,updated,error) VALUES(?,?,?,?,'queued',NULL,?,?,NULL)")
+      .run(token(),wallet,request.receiptId,sticker,now,now)
+  }
+  claimChannelPost(messageId:string){
+    const now=this.now();this.db.exec('BEGIN IMMEDIATE')
+    try{
+      const row=this.db.prepare("SELECT id,sticker FROM cakto_channel_posts WHERE status='queued' ORDER BY created LIMIT 1").get() as any
+      if(!row){this.db.exec('COMMIT');return undefined}
+      this.db.prepare("UPDATE cakto_channel_posts SET status='attempted',message_id=?,updated=? WHERE id=? AND status='queued'").run(messageId,now,row.id)
+      this.db.exec('COMMIT');return {id:String(row.id),sticker:Buffer.from(row.sticker),messageId}
+    }catch(error){this.db.exec('ROLLBACK');throw error}
+  }
+  finishChannelPost(id:string,success:boolean,error='Não foi possível confirmar a publicação no Canal.'){
+    const state=success?'published':'uncertain'
+    this.db.prepare('UPDATE cakto_channel_posts SET status=?,sticker=NULL,updated=?,error=? WHERE id=? AND status=\'attempted\'')
+      .run(state,this.now(),success?null:error.slice(0,180),id)
+  }
+  channelPostSummary():ChannelPostSummary{
+    const rows=this.db.prepare('SELECT status,count(*) AS count FROM cakto_channel_posts GROUP BY status').all() as Array<{status:string,count:number}>
+    const summary:ChannelPostSummary={queued:0,attempted:0,published:0,uncertain:0,interrupted:0}
+    for(const row of rows)if(row.status in summary)summary[row.status as keyof ChannelPostSummary]=Number(row.count)
+    return summary
   }
   receipt(raw:string,outputs:{type:string,bytes:Buffer}[]){
     const id=token();this.db.prepare('DELETE FROM receipts WHERE created<?').run(Date.now()-3600000)
@@ -313,6 +358,8 @@ export class PostgresCaktoStore{
     this.ready=this.persist(async()=>{
       await pool.query("UPDATE cakto_conversions SET state='released' WHERE state='reserved' AND created<$1",[Date.now()-600000])
       await pool.query('DELETE FROM cakto_checkout_intents WHERE created<$1',[Date.now()-30*86400000])
+      await pool.query("UPDATE cakto_channel_posts SET status='interrupted',sticker=NULL,error='O processo foi interrompido durante a publicação; confirme no Canal.',updated=$1 WHERE status='attempted'",[Date.now()])
+      await pool.query("DELETE FROM cakto_channel_posts WHERE status IN ('published','uncertain','interrupted') AND created<$1",[Date.now()-30*86400000])
     })
   }
   private async persist<T>(operation:()=>Promise<T>):Promise<T>{
@@ -393,6 +440,19 @@ export class PostgresCaktoStore{
       const encrypted=encryptDelivery(channelPayload(payload,channel),`${orderId}:${channel}`)
       await client.query("INSERT INTO cakto_delivery_outbox(id,order_id,channel,encrypted_payload,status,attempts,available_at,created) VALUES($1,$2,$3,$4,'pending',0,$5,$5) ON CONFLICT(order_id,channel) DO NOTHING",[token(),orderId,channel,encrypted,now])
     }
+  }
+  private async enqueueChannelPost(client:any,request:ChannelPostRequest,now=Date.now()){
+    if(!isChannelOwnerWallet(request.wallet))return
+    const wallet=hash(request.wallet)
+    const receipt=await client.query('SELECT digest FROM cakto_receipts WHERE id=$1 AND wallet=$2 AND created>$3',[request.receiptId,wallet,now-3600000])
+    if(receipt.rows[0]?.digest!==outputDigest(request.outputs))throw new CaktoCreditsError('A criação não pôde ser vinculada à conta proprietária.')
+    const sticker=request.outputs.find(item=>item.type==='sticker')?.bytes
+    if(!sticker||sticker.length<1||sticker.length>500*1024)throw new CaktoCreditsError('A figurinha ultrapassa o limite do Canal.')
+    const existing=await client.query('SELECT 1 FROM cakto_channel_posts WHERE generation_receipt=$1',[request.receiptId])
+    if(existing.rowCount)return
+    const queued=await client.query("SELECT count(*)::integer AS n FROM cakto_channel_posts WHERE status='queued'")
+    if(Number(queued.rows[0]?.n)>=50)throw new CaktoCreditsError('A fila de publicação no Canal está cheia. Tente novamente em instantes.')
+    await client.query("INSERT INTO cakto_channel_posts(id,wallet,generation_receipt,sticker,status,message_id,created,updated,error) VALUES($1,$2,$3,$4,'queued',NULL,$5,$5,NULL) ON CONFLICT(generation_receipt) DO NOTHING",[token(),wallet,request.receiptId,sticker,now])
   }
   async upgradeEligible(raw:string){
     if(!/^[a-f0-9]{64}$/.test(raw))return false
@@ -540,23 +600,57 @@ export class PostgresCaktoStore{
         throw new CaktoCreditsError('Seus créditos acabaram. Escolha um plano para continuar.')
       }))
   }
-  async finish(id:string,success:boolean){
+  async finish(id:string,success:boolean,channelPost?:ChannelPostRequest){
     await this.persist(async()=>{
       await this.ready
       await transaction(async client=>{
         if(id.startsWith('test:')){
           const key=id.slice(5),result=await client.query<{wallet:string}>("SELECT wallet FROM cakto_test_conversions WHERE id=$1 AND state='reserved' FOR UPDATE",[key]),row=result.rows[0]
           if(row){await client.query('UPDATE cakto_test_conversions SET state=$1 WHERE id=$2',[success?'completed':'released',key])
-            if(success)await client.query("UPDATE cakto_test_entitlements SET used=used+1 WHERE wallet=$1 AND plan='pack_15' AND expires_at>$2",[row.wallet,Date.now()])}
+            if(success){await client.query("UPDATE cakto_test_entitlements SET used=used+1 WHERE wallet=$1 AND plan='pack_15' AND expires_at>$2",[row.wallet,Date.now()])
+              if(channelPost)await this.enqueueChannelPost(client,channelPost)} }
           return
         }
-        if(id.startsWith('grant:')){await client.query("UPDATE cakto_grant_conversions SET state=$1 WHERE id=$2 AND state='reserved'",[success?'completed':'released',id.slice(6)]);return}
+        if(id.startsWith('grant:')){
+          const result=await client.query("UPDATE cakto_grant_conversions SET state=$1 WHERE id=$2 AND state='reserved' RETURNING id",[success?'completed':'released',id.slice(6)])
+          if(success&&result.rowCount&&channelPost)await this.enqueueChannelPost(client,channelPost)
+          return
+        }
         const result=await client.query<{purchase_id:string}>("SELECT purchase_id FROM cakto_conversions WHERE id=$1 AND state='reserved' FOR UPDATE",[id])
         const row=result.rows[0]
         if(!row)return
         await client.query('UPDATE cakto_conversions SET state=$1 WHERE id=$2',[success?'completed':'released',id])
-        if(success)await client.query('UPDATE cakto_purchases SET used=used+1 WHERE id=$1',[row.purchase_id])
+        if(success){await client.query('UPDATE cakto_purchases SET used=used+1 WHERE id=$1',[row.purchase_id])
+          if(channelPost)await this.enqueueChannelPost(client,channelPost)}
       })
+    })
+  }
+  async claimChannelPost(messageId:string):Promise<ChannelPostJob|undefined>{
+    return this.persist(async()=>{
+      await this.ready
+      return transaction(async client=>{
+        const result=await client.query<{id:string,sticker:Buffer}>("SELECT id,sticker FROM cakto_channel_posts WHERE status='queued' ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1")
+        const row=result.rows[0]
+        if(!row)return undefined
+        await client.query("UPDATE cakto_channel_posts SET status='attempted',message_id=$1,updated=$2 WHERE id=$3 AND status='queued'",[messageId,Date.now(),row.id])
+        return {id:row.id,sticker:Buffer.from(row.sticker),messageId}
+      })
+    })
+  }
+  async finishChannelPost(id:string,success:boolean,error='Não foi possível confirmar a publicação no Canal.'){
+    return this.persist(async()=>{
+      await this.ready
+      await pool.query('UPDATE cakto_channel_posts SET status=$1,sticker=NULL,updated=$2,error=$3 WHERE id=$4 AND status=\'attempted\'',
+        [success?'published':'uncertain',Date.now(),success?null:error.slice(0,180),id])
+    })
+  }
+  async channelPostSummary():Promise<ChannelPostSummary>{
+    return this.persist(async()=>{
+      await this.ready
+      const rows=await pool.query<{status:string,count:number}>('SELECT status,count(*)::integer AS count FROM cakto_channel_posts GROUP BY status')
+      const summary:ChannelPostSummary={queued:0,attempted:0,published:0,uncertain:0,interrupted:0}
+      for(const row of rows.rows)if(row.status in summary)summary[row.status as keyof ChannelPostSummary]=Number(row.count)
+      return summary
     })
   }
   async receipt(raw:string,outputs:{type:string,bytes:Buffer}[]){

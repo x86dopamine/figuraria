@@ -4,7 +4,7 @@ import type { AudioMode } from './media.ts'
 import { transferRoute } from './transfers.ts'
 import { clientAddress } from './client-address.ts'
 import {isMediaEffect} from './effects.ts'
-import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,walletFromRequest} from './cakto.ts'
+import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,isChannelOwnerWallet,walletFromRequest} from './cakto.ts'
 
 const types = new Set([
   'image/png','image/jpeg','image/webp','image/gif','video/mp4','video/quicktime',
@@ -151,8 +151,12 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
       outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,maxDurationSeconds:maxClip})
     }
     const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs):undefined
-    if(reservation){await caktoStore().finish(reservation,true);reservation=undefined}
-    reply(res,200,{generationReceipt,outputs:outputs.map(item=>({
+    const channelOwner=Boolean(!preview&&reservation&&generationReceipt&&isChannelOwnerWallet(wallet))
+    if(reservation){
+      await caktoStore().finish(reservation,true,channelOwner?{wallet,receiptId:generationReceipt!,outputs}:undefined)
+      reservation=undefined
+    }
+    reply(res,200,{generationReceipt,...(channelOwner?{channelPublication:{state:'queued',url:process.env.FIGURARIA_WHATSAPP_CHANNEL_URL||'https://whatsapp.com/channel/0029VbDx0HH7NoZsxiZuib3B'}}:{}),outputs:outputs.map(item=>({
       type:item.type,mime:item.mime,filename:preview?'previa.mp4':item.type==='sticker'?'figuraria.webp':
         item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4',
       bytes:item.bytes.toString('base64'),
@@ -169,3 +173,4 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
   }
   return true
 }
+

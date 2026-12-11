@@ -737,7 +737,9 @@ createButton.addEventListener('click',async()=>{
     window.figurariaGenerationReceipt=data.generationReceipt;
     window.dispatchEvent(new Event('figuraria:created'));
     displayFiles(data.outputs);
-    message('Pronto. Confira a prévia e toque em enviar para seu WhatsApp.');
+    message(data.channelPublication?.state==='queued'
+      ?'Pronto. Confira a prévia; sua figurinha entrou na fila de publicação do Canal Figuraria.'
+      :'Pronto. Confira a prévia e toque em enviar para seu WhatsApp.');
     if(window.figurariaWhatsApp?.transport==='service')await openShare(artifacts);
   } catch(error) {
     message(error instanceof Error?error.message:'Não foi possível criar a figurinha.','error');
@@ -776,3 +778,4 @@ document.getElementById('share').addEventListener('click',async event=>{
 });
 
 window.addEventListener("figuraria:billing",event=>{window.figurariaClipLimit=event.detail.active?(event.detail.lifetime?20:15):10;updateClipControls();});
+

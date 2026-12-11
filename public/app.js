@@ -872,6 +872,7 @@ createButton.addEventListener('click',async()=>{
     window.figurariaGenerationReceipt=data.generationReceipt;
     window.dispatchEvent(new Event('figuraria:created'));
     displayFiles(data.outputs);
+    clearCreationProgress();
     message(data.channelPublication?.state==='queued'
       ?'Pronto. Confira a prévia; sua figurinha entrou na fila de publicação do Canal Figuraria.'
       :'Pronto. Confira a prévia e toque em enviar para seu WhatsApp.');

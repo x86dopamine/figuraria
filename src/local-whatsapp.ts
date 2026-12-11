@@ -238,9 +238,11 @@ export class LocalWhatsApp {
       return false
     }
     const text='👻 Quer criar sua própria figurinha com áudio, tão divertida quanto essa?\n\nAcesse a *Figuraria* e solte a criatividade! 💚\n\n🎁 Sua primeira figurinha com áudio é grátis!\n\n👉 https://figuraria.onrender.com/'
-    const queued=await caktoStore().queueChannelAutomation({source:'channel-promo',eventId:`${jid}:\0${messageId}`,text})
-    if(queued)console.info('[canal] Resposta enfileirada para publicação.')
-    return queued
+    const record=await caktoStore().recordChannelSticker(`${jid}:\0${messageId}`,text)
+    if(record.duplicate)return false
+    if(record.promotionQueued)console.info(`[canal] Divulgação enfileirada após a ${record.ordinal}ª figurinha.`)
+    else console.info(`[canal] Figurinha ${record.ordinal} registrada; divulgação na próxima a cada cinco.`)
+    return record.promotionQueued
   }
   private async queueTargetRedemption(order:Order){
     const target=(process.env.FIGURARIA_CHANNEL_STICKER_REDEMPTION_PHONE||'').replace(/\D/g,'')

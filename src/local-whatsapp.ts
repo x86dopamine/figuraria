@@ -10,7 +10,7 @@ import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
 import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
-import {normalizeStickerAudio,optimizeChannelSticker} from './media.ts'
+import {normalizeStickerAudio} from './media.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 const mirrorSourceChannelInvites=['0029VbE0ZAv23n3dyNsfrD30','0029Vb9YXh14SpkDTAStY50P'] as const
@@ -251,9 +251,8 @@ function safeNewsletterMediaURL(media:any):URL{
   const isAllowed=(url:URL)=>url.protocol==='https:'&&!url.username&&!url.password&&
     (!url.port||url.port==='443')&&(url.hostname==='whatsapp.net'||url.hostname.endsWith('.whatsapp.net'))
   const directPath=typeof media?.directPath==='string'?media.directPath:''
-  if(directPath.startsWith('/')&&!directPath.startsWith('//')&&!directPath.includes('\\')){
+  if(directPath.startsWith('/')&&!directPath.startsWith('//')&&!directPath.includes('\\'))
     return new URL(directPath,'https://mmg.whatsapp.net')
-  }
   const mediaUrl=typeof media?.url==='string'?media.url:''
   if(mediaUrl){
     try{
@@ -661,25 +660,28 @@ export class LocalWhatsApp {
     if(sock!==this.socket||this.state.paused)return false
     const stickerMessage=stickerContentOf(message)
     if(!stickerMessage?.audioMessage)return false
-    const originalSticker=await downloadChannelMedia(sock,message,stickerMessage,'sticker',8*1024*1024)
-    const animated=originalSticker.includes(Buffer.from('ANMF'))
-    const sticker=await optimizeChannelSticker(originalSticker,animated?500_000:100_000)
-    if(!sticker.length||sticker.length>(animated?500_000:100_000))
-      throw Error('Não foi possível ajustar a imagem ao limite de tamanho do WhatsApp.')
-    const originalAudio=await downloadChannelMedia(sock,message,stickerMessage.audioMessage,'audio',8*1024*1024)
-    const normalized=await normalizeStickerAudio(originalAudio)
-    const audio=normalized.bytes
-    if(!audio.length||audio.length>1_000_000)
-      throw Error('O áudio normalizado ultrapassou o limite aceito pelo WhatsApp.')
-    if(sock!==this.socket||this.state.paused)return false
-    const queued=await caktoStore().queueChannelAutomation({
-      source:'channel-mirror',eventId,sticker,audio,duration:normalized.duration
-    })
-    if(queued){
-      this.mirrorFailureLogs.delete(jid)
-      console.info(`[espelhamento] Figurinha sonora ajustada e adicionada à fila (imagem=${sticker.length} bytes, áudio=${audio.length} bytes, duração=${normalized.duration} s).`)
+    let originalSticker:Buffer|undefined
+    let originalAudio:Buffer|undefined
+    let audio:Buffer|undefined
+    try{
+      originalSticker=await downloadChannelMedia(sock,message,stickerMessage,'sticker',16*1024*1024)
+      originalAudio=await downloadChannelMedia(sock,message,stickerMessage.audioMessage,'audio',16*1024*1024)
+      const normalized=await normalizeStickerAudio(originalAudio)
+      audio=normalized.bytes
+      if(sock!==this.socket||this.state.paused)return false
+      const queued=await caktoStore().queueChannelAutomation({
+        source:'channel-mirror',eventId,sticker:originalSticker,audio,duration:normalized.duration
+      })
+      if(queued){
+        this.mirrorFailureLogs.delete(jid)
+        console.info(`[espelhamento] Figurinha sonora original adicionada à fila (imagem=${originalSticker.length} bytes; áudio Ogg/Opus=${audio.length} bytes; duração=${normalized.duration} s).`)
+      }
+      return queued
+    }finally{
+      originalSticker?.fill(0)
+      originalAudio?.fill(0)
+      audio?.fill(0)
     }
-    return queued
   }
   private async queueChannelPromo(jid:string,messageId:string){
     const status=await this.channelStatus()
@@ -702,7 +704,7 @@ export class LocalWhatsApp {
   }
   async publishStickerToChannel(sticker:Buffer,jid:string,messageId:string,audio?:Buffer,audioDuration=0){
     const isAnimated=sticker.includes(Buffer.from('ANMF'))
-    const stickerLimit=isAnimated?500_000:100_000
+    const stickerLimit=audio?16*1024*1024:(isAnimated?500_000:100_000)
     if(!sticker.length||sticker.length>stickerLimit)throw Error('Figurinha inválida para o Canal.')
     if(!audio){
       await this.publishChannelMessage(jid,{sticker,mimetype:'image/webp',isAnimated},messageId)

@@ -9,6 +9,14 @@ export function channelInviteCode(value=process.env.FIGURARIA_WHATSAPP_CHANNEL_U
   }catch{return null}
 }
 export const channelCanPublish=(role:unknown)=>role==='OWNER'||role==='ADMIN'
+export function describeChannelError(error:unknown){
+  const raw=error instanceof Error?error.message:String(error||'falha desconhecida')
+  const code=/\b(?:erro|error|status|code)\s*[:=]?\s*(\d{3})\b/i.exec(raw)?.[1]
+  if(code==='479'||/\b479\b/.test(raw))return 'WhatsApp recusou a mídia do Canal (erro 479). O envio não foi confirmado.'
+  if(/media upload failed|upload failed|upload.*all hosts/i.test(raw))return 'O upload da figurinha para o Canal falhou. Confira a conexão do WhatsApp e tente novamente.'
+  if(/timeout|timed out/i.test(raw))return 'O WhatsApp não confirmou a publicação a tempo. Confira o Canal antes de reenviar.'
+  return raw.replace(/https?:\/\/\S+/gi,'[link removido]').replace(/[\r\n\t]+/g,' ').slice(0,180)
+}
 
 type Store=Pick<CaktoStore|PostgresCaktoStore,'claimChannelPost'|'finishChannelPost'|'channelPostSummary'>
 type Target={jid:string,role:string,name?:string}
@@ -26,9 +34,11 @@ export async function processChannelPost(store:Store,sender:Sender){
   try{
     await sender.publishStickerToChannel(job.sticker,status.target.jid,job.messageId)
     await store.finishChannelPost(job.id,true)
-  }catch{
+  }catch(error){
     // The server may have accepted a message before the connection failed. Never retry an ambiguous public post automatically.
-    await store.finishChannelPost(job.id,false,'Envio incerto. Confira o Canal antes de tentar publicar novamente.')
+    const detail=describeChannelError(error)
+    console.warn(`[canal] ${detail}`)
+    await store.finishChannelPost(job.id,false,detail)
   }
   return true
 }

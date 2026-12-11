@@ -8,7 +8,7 @@ import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
-import {channelCanPublish,channelInviteCode} from './channel-publishing.ts'
+import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 type Socket=ReturnType<typeof makeWASocket>
@@ -107,14 +107,45 @@ export class LocalWhatsApp {
       const canPublish=channelCanPublish(role)&&jid.endsWith('@newsletter')
       status={canPublish,role,state:canPublish?'ready':role==='SUBSCRIBER'||role==='GUEST'?'admin-required':'unavailable',
         ...(canPublish?{target:{jid,role,name:typeof metadata?.name==='string'?metadata.name:undefined}}:{})}
-    }catch{status={canPublish:false,role:'UNKNOWN',state:'unavailable'}}
+    }catch(error){
+      console.warn(`[canal] Não foi possível consultar as permissões: ${describeChannelError(error)}`)
+      status={canPublish:false,role:'UNKNOWN',state:'unavailable'}
+    }
     this.channelCache={until:Date.now()+15_000,status}
     return status
   }
   channelMessageId(){return generateMessageIDV2(this.requireSocket().user?.id)}
   async publishStickerToChannel(sticker:Buffer,jid:string,messageId:string){
     if(!jid.endsWith('@newsletter')||!sticker.length||sticker.length>500*1024||!messageId)throw Error('Destino do Canal inválido.')
-    await this.requireSocket().sendMessage(jid,{sticker,mimetype:'image/webp',isAnimated:sticker.includes(Buffer.from('ANMF'))},{messageId})
+    const sock=this.requireSocket()
+    let removeAck=()=>{}
+    const acknowledgment=new Promise<void>((resolve,reject)=>{
+      const events=sock.ev as any
+      let settled=false
+      const finish=(error?:Error)=>{
+        if(settled)return
+        settled=true;clearTimeout(timer);events.off('newsletter.ack',onAck);removeAck=()=>{}
+        if(error)reject(error);else resolve()
+      }
+      const onAck=(ack:any)=>{
+        if(ack?.id!==messageId)return
+        if(ack.error){
+          const detail=String(ack.error)
+          finish(Error(detail==='479'
+            ?'WhatsApp recusou a mídia do Canal (erro 479). O envio não foi confirmado.'
+            :`WhatsApp recusou a publicação no Canal (erro ${detail}).`))
+        }else finish()
+      }
+      const timer=setTimeout(()=>finish(Error('O WhatsApp não confirmou a publicação em 20 segundos. Confira o Canal antes de reenviar.')),20_000)
+      timer.unref?.()
+      events.on('newsletter.ack',onAck)
+      removeAck=()=>finish()
+    })
+    void acknowledgment.catch(()=>{})
+    try{
+      await sock.sendMessage(jid,{sticker,mimetype:'image/webp',isAnimated:sticker.includes(Buffer.from('ANMF'))},{messageId})
+      await acknowledgment
+    }catch(error){removeAck();throw error}
   }
   private async prepare(order:Order){
     const sock=this.requireSocket()

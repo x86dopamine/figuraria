@@ -3,6 +3,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -r
 WORKDIR /app
 COPY package.json pnpm-lock.yaml ./
 RUN npx --yes pnpm@11.25.0 install --prod --frozen-lockfile --ignore-scripts
+COPY scripts/ scripts/
+RUN node scripts/patch-baileys-newsletter.mjs
 COPY src/ src/
 COPY db/ db/
 COPY public/ public/
@@ -11,4 +13,5 @@ USER node
 ENV HOST=0.0.0.0
 ENV NODE_ENV=production
 EXPOSE 3000
-CMD ["node", "src/server.ts"]
+CMD ["node", "--env-file-if-exists=.env", "scripts/start.mjs"]
+

@@ -14,6 +14,7 @@ const maxAudio = 1_000_000
 
 export type AudioMode = 'silent' | 'separate' | 'video'
 export type MediaOutput = { type: 'sticker' | 'audio' | 'video', mime: string, bytes: Buffer }
+export type CropRegion={x:number,y:number,size:number}
 type Stream = { codec_type: string, width?: number, height?: number, disposition?: { attached_pic?: number } }
 type Format = { demuxer: string, animated: boolean, duration?: number }
 class MediaError extends Error {}
@@ -85,6 +86,13 @@ async function artifact(file: string, type: MediaOutput['type'], mime: string, l
 const contain = "scale=w='max(2,2*round(256*min(1,dar)))':h='max(2,2*round(256*min(1,1/dar)))',setsar=1"
 const cover = 'scale=512:512:force_original_aspect_ratio=increase:force_divisible_by=2,crop=512:512,setsar=1'
 
+function cropFilter(crop:CropRegion,width:number,height:number){
+  const side=Math.max(2,Math.min(Math.min(width,height),Math.round(crop.size*Math.min(width,height))))
+  const x=Math.max(0,Math.min(width-side,Math.round(crop.x*width)))
+  const y=Math.max(0,Math.min(height-side,Math.round(crop.y*height)))
+  return `crop=${side}:${side}:${x}:${y},scale=512:512:flags=bilinear,setsar=1`
+}
+
 // libwebp folds identical frames into a still. Keep the animation container for
 // WhatsApp by reusing that encoded frame twice with the source's display time.
 function keepAnimation(bytes: Buffer, seconds: number): Buffer {
@@ -129,7 +137,7 @@ export async function convertMedia(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',
   externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
-  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number}={},
+  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion}={},
 ): Promise<MediaOutput[]> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > maxInput) {
     throw new MediaError('Envie um arquivo de mídia de até 16 MiB.')
@@ -170,6 +178,11 @@ export async function convertMedia(
     if (!width || !height || width > maxSide || height > maxSide || width * height > maxPixels) {
       throw new MediaError('O arquivo precisa ter uma imagem ou vídeo com dimensões válidas.')
     }
+    const crop=options.crop
+    if(crop&&(!Number.isFinite(crop.x)||!Number.isFinite(crop.y)||!Number.isFinite(crop.size)||
+      crop.x<0||crop.x>1||crop.y<0||crop.y>1||crop.size<0.05||crop.size>1)){
+      throw new MediaError('Ajuste o recorte antes de criar a figurinha.')
+    }
     let audioInput: string[] = []
     if (externalAudio) {
       if (!Buffer.isBuffer(externalAudio.bytes) || !externalAudio.bytes.length || externalAudio.bytes.length > maxInput ||
@@ -189,7 +202,7 @@ export async function convertMedia(
       '-nostdin', '-y', '-filter_threads', '1', '-xerror', ...inputOptions, ...audioInput,
       '-t', String(renderedDuration), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', ...args,
     ], deadline)
-    const frameFit = framing === 'cover' ? cover : contain
+    const frameFit = crop?cropFilter(crop,width,height):framing === 'cover' ? cover : contain
     const timing=modifier.speed===1?'':`setpts=(PTS-STARTPTS)/${modifier.speed},`
     const audioFilter=modifier.audio+',apad'
 
@@ -209,15 +222,15 @@ export async function convertMedia(
     const file = join(directory, 'sticker.webp')
     const animatedSticker = format.animated && stickerMode === 'source'
     const limit = animatedSticker ? 500_000 : 100_000
-    const settings = animatedSticker ? [[10, 65, 512], [8, 40, 384], [5, 30, 256], [3, 20, 128]]
-      : [[1, 80, 512], [1, 45, 512], [1, 20, 384], [1, 10, 256]]
+    const settings = animatedSticker ? [[8, 50, 384], [5, 32, 256], [3, 20, 128]]
+      : [[1, 80, 512], [1, 45, 512], [1, 20, 384]]
     let sticker: Buffer | undefined
     for (const [fps, quality, detail] of settings) {
       const filter = (animatedSticker ? timing+'fps=' + fps + ':round=up:eof_action=pass,' : '') + frameFit +
         ',format=yuva420p,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0' +
         (detail < 512 ? ',scale=' + detail + ':' + detail + ':flags=area,scale=512:512:flags=bilinear' : '')
       await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
-        '-threads', '1', '-quality', String(quality), '-compression_level', '4',
+        '-threads', '1', '-quality', String(quality), '-compression_level', '2',
         ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file])
       if ((await stat(file)).size > limit) continue
       const encoded = await readFile(file)
@@ -246,3 +259,4 @@ export async function convertMedia(
     if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 2, retryDelay: 80 })
   }
 }
+

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { convertMedia } from './media.ts'
+import type {CropRegion} from './media.ts'
 import type { AudioMode } from './media.ts'
 import { transferRoute } from './transfers.ts'
 import { clientAddress } from './client-address.ts'
@@ -84,6 +85,16 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
   const framingValue=url.searchParams.get('fit')||'contain'
   if(!['contain','cover'].includes(framingValue)) {reply(res,400,{error:'Escolha como enquadrar a mídia.'}); return true}
   const framing=framingValue as 'contain'|'cover'
+  let crop:CropRegion|undefined
+  const cropValue=url.searchParams.get('crop')
+  if(cropValue){
+    const parts=cropValue.split(',').map(Number)
+    if(parts.length!==3||parts.some(value=>!Number.isFinite(value))||parts[0]<0||parts[0]>1||
+      parts[1]<0||parts[1]>1||parts[2]<0.05||parts[2]>1){
+      reply(res,400,{error:'Ajuste o recorte antes de criar a figurinha.'});return true
+    }
+    crop={x:parts[0],y:parts[1],size:parts[2]}
+  }
   const start=Number(url.searchParams.get('start')||0)
   const paid=caktoReady()
   const wallet=walletFromRequest(req)
@@ -141,14 +152,14 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     if(bytes.length>16*1024*1024) throw Error('O vídeo ou a foto precisa ter até 16 MB.')
     let outputs
     if(preview){
-      outputs=await convertMedia(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,preview:true,maxDurationSeconds:maxClip})
+      outputs=await convertMedia(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,preview:true,maxDurationSeconds:maxClip,crop})
     }else if(mode==='sound') {
-      const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip})
-      const video=await convertMedia(bytes,mediaMime,'video','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip})
+      const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip,crop})
+      const video=await convertMedia(bytes,mediaMime,'video','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip,crop})
       outputs=[...sticker,...video]
       if(!outputs.some(item=>item.type==='audio')) throw Error('Não encontramos som no vídeo. Escolha uma faixa de áudio para continuar.')
     } else {
-      outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,maxDurationSeconds:maxClip})
+      outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,maxDurationSeconds:maxClip,crop})
     }
     const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs):undefined
     const channelOwner=Boolean(!preview&&reservation&&generationReceipt&&isChannelOwnerWallet(wallet))

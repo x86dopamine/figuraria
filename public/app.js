@@ -11,6 +11,9 @@ const videoPreview=document.getElementById('video-preview');
 const processedPreview=document.getElementById('processed-preview');
 const previewStage=document.getElementById('preview-stage');
 const stickerFrame=document.getElementById('sticker-frame');
+const mediaLayer=document.getElementById('media-layer');
+const cropSelection=document.getElementById('crop-selection');
+const cropTools=document.getElementById('crop-tools');
 const photoTools=document.getElementById('photo-tools');
 const audioInput=document.getElementById('audio-input');
 const audioPreview=document.getElementById('audio-preview');
@@ -22,11 +25,10 @@ let previewUrl='';
 let audioUrl='';
 let fitMode='contain';
 let shape='square';
-let zoom=100;
 let rotation=0;
-let panX=0;
-let panY=0;
-let dragStart=null;
+let cropRegion=null;
+let cropActive=false;
+let cropDrag=null;
 let redemptionTimer;
 let redemptionVersion=0;
 let selectedEffect='normal';
@@ -53,6 +55,66 @@ function updateStep(step){
 
 function isPhoto(file) {
   return Boolean(file?.type.startsWith('image/')&&file.type!=='image/gif');
+}
+
+function sourceDimensions(){
+  if(selectedFile?.type.startsWith('video/'))return {width:videoPreview.videoWidth,height:videoPreview.videoHeight};
+  return {width:photoPreview.naturalWidth,height:photoPreview.naturalHeight};
+}
+
+function currentCrop(){
+  const {width,height}=sourceDimensions();
+  if(!width||!height)return null;
+  if(!cropRegion){
+    const side=Math.min(width,height);
+    cropRegion={x:(width-side)/(2*width),y:(height-side)/(2*height),size:1};
+  }
+  const side=cropRegion.size*Math.min(width,height);
+  cropRegion.x=Math.max(0,Math.min(1-side/width,cropRegion.x));
+  cropRegion.y=Math.max(0,Math.min(1-side/height,cropRegion.y));
+  return cropRegion;
+}
+
+function updateCropSelection(){
+  const {width,height}=sourceDimensions();
+  cropTools.hidden=!selectedFile;
+  const hidden=!selectedFile||!width||!height||
+    (selectedFile.type.startsWith('video/')&&videoPreview.hidden)||!processedPreview.hidden;
+  cropSelection.hidden=hidden;
+  if(hidden)return;
+  const crop=currentCrop();
+  if(!crop)return;
+  const bounds=mediaLayer.getBoundingClientRect();
+  const scale=Math.min(bounds.width/width,bounds.height/height);
+  const imageWidth=width*scale,imageHeight=height*scale;
+  const side=crop.size*Math.min(width,height)*scale;
+  cropSelection.style.left=`${(bounds.width-imageWidth)/2+crop.x*width*scale}px`;
+  cropSelection.style.top=`${(bounds.height-imageHeight)/2+crop.y*height*scale}px`;
+  cropSelection.style.width=`${side}px`;
+  cropSelection.style.height=`${side}px`;
+  document.getElementById('crop-status').textContent=cropActive
+    ?`Recorte selecionado · ${Math.round(crop.size*100)}% da largura menor`:'Recorte central · arraste para ajustar';
+}
+
+function cropQueryValue(){
+  const crop=currentCrop();
+  return crop?`${crop.x.toFixed(6)},${crop.y.toFixed(6)},${crop.size.toFixed(6)}`:'';
+}
+
+function sourcePointerDelta(dx,dy){
+  switch(rotation){
+    case 90:return {x:dy,y:-dx};
+    case 180:return {x:-dx,y:-dy};
+    case 270:return {x:-dy,y:dx};
+    default:return {x:dx,y:dy};
+  }
+}
+
+function markCropChanged(){
+  cropActive=true;
+  updatePreview();
+  invalidateClipPreview();
+  results.hidden=true;
 }
 
 function clearPreview() {
@@ -189,20 +251,20 @@ async function drawFilmstrip(){
   source.muted=true;source.playsInline=true;source.preload='auto';
   const wait=(event)=>new Promise(resolve=>{
     let timer;const done=()=>{clearTimeout(timer);source.removeEventListener(event,done);source.removeEventListener('error',done);resolve();};
-    source.addEventListener(event,done,{once:true});source.addEventListener('error',done,{once:true});timer=setTimeout(done,4000);
+    source.addEventListener(event,done,{once:true});source.addEventListener('error',done,{once:true});timer=setTimeout(done,800);
   });
   try{
     const loaded=wait('loadeddata');source.src=previewUrl;source.load();await loaded;
     if(version!==timelineVersion||!Number.isFinite(source.duration)||!source.videoWidth)return;
     const canvas=document.getElementById('video-filmstrip'),ctx=canvas.getContext('2d');
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    for(let index=0;index<8;index++){
+    for(let index=0;index<5;index++){
       if(version!==timelineVersion)return;
-      const time=Math.max(0,Math.min(source.duration-0.02,(index+0.5)*source.duration/8));
+      const time=Math.max(0,Math.min(source.duration-0.02,(index+0.5)*source.duration/5));
       const sought=wait('seeked');source.currentTime=time;await sought;
       if(version!==timelineVersion)return;
       const crop=Math.min(source.videoWidth,source.videoHeight);
-      ctx.drawImage(source,(source.videoWidth-crop)/2,(source.videoHeight-crop)/2,crop,crop,index*90,0,90,90);
+      ctx.drawImage(source,(source.videoWidth-crop)/2,(source.videoHeight-crop)/2,crop,crop,index*144,0,144,90);
     }
   }catch{/* Source preview and sliders remain available when thumbnails cannot be decoded. */}
   finally{source.pause();source.removeAttribute('src');source.load();}
@@ -222,6 +284,7 @@ async function playClipPreview(){
   try{
     const params=new URLSearchParams({mode:selectedMode,fit:fitMode,start:document.getElementById('clip-start').value,
       duration:document.getElementById('clip-duration').value,effect:selectedEffect});
+    if(cropActive)params.set('crop',cropQueryValue());
     const form=new FormData();form.append('media',selectedFile);
     if(selectedAudio&&selectedMode==='sound')form.append('audio',selectedAudio);
     const response=await fetch('/api/preview?'+params,{method:'POST',body:form,signal:controller.signal});
@@ -253,12 +316,11 @@ document.querySelectorAll('[data-effect]').forEach(button=>button.addEventListen
 function updatePreview() {
   if(isPhoto(selectedFile))document.getElementById('preview-mode-label').textContent='Prévia ao vivo';
   stickerFrame.dataset.shape=isPhoto(selectedFile)?shape:'square';
-  const objectFit=fitMode==='cover'?'cover':'contain';
-  const scale=zoom/100;
-  const transform=`translate(${panX}px,${panY}px) rotate(${rotation}deg) scale(${scale})`;
+  const objectFit=cropActive?'contain':fitMode==='cover'?'cover':'contain';
+  mediaLayer.style.transform=`rotate(${isPhoto(selectedFile)?rotation:0}deg)`;
   for(const media of [photoPreview,videoPreview]) {
     media.style.objectFit=objectFit;
-    media.style.transform=transform;
+    media.style.transform='none';
   }
   document.querySelectorAll('[data-fit]').forEach(button=>{
     const active=button.dataset.fit===fitMode;
@@ -272,9 +334,8 @@ function updatePreview() {
       button.setAttribute('aria-pressed',String(active));
     }
   });
-  document.getElementById('zoom').value=String(zoom);
-  document.getElementById('zoom-value').value=(zoom/100).toFixed(zoom%100===0?0:1)+'×';
-  document.getElementById('drag-hint').hidden=!isPhoto(selectedFile);
+  document.getElementById('drag-hint').hidden=true;
+  updateCropSelection();
 }
 
 function setFile(file) {
@@ -308,10 +369,8 @@ function setFile(file) {
   }
   fitMode='contain';
   shape='square';
-  zoom=100;
   rotation=0;
-  panX=0;
-  panY=0;
+  cropRegion=null;cropActive=false;
   photoTools.hidden=!isPhoto(file);
   editor.hidden=false;
   results.hidden=true;
@@ -347,8 +406,9 @@ audioInput.addEventListener('change',()=>{
 });
 
 videoPreview.addEventListener('loadedmetadata',()=>{
-  updateClipControls();seekSelection();drawFilmstrip();
+  updateClipControls();seekSelection();updateCropSelection();drawFilmstrip();
 });
+photoPreview.addEventListener('load',updateCropSelection);
 document.getElementById('clip-start').addEventListener('input',()=>{
   updateClipControls();invalidateClipPreview();seekSelection();results.hidden=true;
 });
@@ -403,9 +463,6 @@ document.querySelectorAll('.mode-card').forEach(button=>button.addEventListener(
 
 document.querySelectorAll('[data-fit]').forEach(button=>button.addEventListener('click',()=>{
   fitMode=button.dataset.fit;
-  panX=0;
-  panY=0;
-  zoom=100;
   updatePreview();
   invalidateClipPreview();seekSelection();
   results.hidden=true;
@@ -417,34 +474,62 @@ document.querySelectorAll('.shape-option').forEach(button=>button.addEventListen
   results.hidden=true;
 }));
 
-document.getElementById('zoom').addEventListener('input',event=>{
-  zoom=Number(event.currentTarget.value);
-  updatePreview();
-  results.hidden=true;
-});
-
 document.getElementById('rotate').addEventListener('click',()=>{
   rotation=(rotation+90)%360;
-  panX=0;
-  panY=0;
   updatePreview();
   results.hidden=true;
 });
 
-previewStage.addEventListener('pointerdown',event=>{
-  if(!isPhoto(selectedFile)) return;
-  dragStart={x:event.clientX,y:event.clientY,panX,panY,pointerId:event.pointerId};
-  previewStage.setPointerCapture(event.pointerId);
+cropSelection.addEventListener('pointerdown',event=>{
+  const {width,height}=sourceDimensions(),crop=currentCrop();
+  if(!crop||!width||!height)return;
+  const bounds=mediaLayer.getBoundingClientRect();
+  const scale=Math.min(bounds.width/width,bounds.height/height);
+  const handle=event.target.closest('[data-crop-handle]');
+  cropDrag={x:event.clientX,y:event.clientY,pointerId:event.pointerId,region:{...crop},width,height,scale,
+    mode:handle?'resize':'move',handle:handle?.dataset.cropHandle||'se'};
+  cropSelection.setPointerCapture(event.pointerId);
+  event.preventDefault();
 });
-previewStage.addEventListener('pointermove',event=>{
-  if(!dragStart||event.pointerId!==dragStart.pointerId) return;
-  panX=dragStart.panX+event.clientX-dragStart.x;
-  panY=dragStart.panY+event.clientY-dragStart.y;
-  updatePreview();
-  results.hidden=true;
+cropSelection.addEventListener('pointermove',event=>{
+  if(!cropDrag||event.pointerId!==cropDrag.pointerId)return;
+  const sourceDelta=sourcePointerDelta(event.clientX-cropDrag.x,event.clientY-cropDrag.y);
+  const dx=sourceDelta.x/cropDrag.scale,dy=sourceDelta.y/cropDrag.scale;
+  const {width,height,region,mode,handle}=cropDrag,shortSide=Math.min(width,height);
+  let side=region.size*shortSide,x=region.x*width,y=region.y*height;
+  if(mode==='move'){
+    x=Math.max(0,Math.min(width-side,x+dx));
+    y=Math.max(0,Math.min(height-side,y+dy));
+  }else{
+    const signX=handle.endsWith('e')?1:-1,signY=handle.startsWith('s')?1:-1;
+    const delta=(dx*signX+dy*signY)/2;
+    const nextSide=Math.max(shortSide*0.05,Math.min(shortSide,side+delta));
+    if(signX<0)x+=side-nextSide;
+    if(signY<0)y+=side-nextSide;
+    side=nextSide;
+    x=Math.max(0,Math.min(width-side,x));y=Math.max(0,Math.min(height-side,y));
+  }
+  cropRegion={x:x/width,y:y/height,size:side/shortSide};
+  markCropChanged();
 });
-previewStage.addEventListener('pointerup',()=>{dragStart=null;});
-previewStage.addEventListener('pointercancel',()=>{dragStart=null;});
+cropSelection.addEventListener('pointerup',()=>{cropDrag=null;});
+cropSelection.addEventListener('pointercancel',()=>{cropDrag=null;});
+cropSelection.addEventListener('keydown',event=>{
+  if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
+  const {width,height}=sourceDimensions(),crop=currentCrop();
+  if(!crop||!width||!height)return;
+  event.preventDefault();
+  const amount=Math.min(width,height)*(event.shiftKey?0.05:0.01);
+  const dx=event.key==='ArrowLeft'?-amount:event.key==='ArrowRight'?amount:0;
+  const dy=event.key==='ArrowUp'?-amount:event.key==='ArrowDown'?amount:0;
+  const side=crop.size*Math.min(width,height);
+  cropRegion={...crop,x:Math.max(0,Math.min(1-side/width,crop.x+dx/width)),
+    y:Math.max(0,Math.min(1-side/height,crop.y+dy/height))};
+  markCropChanged();
+});
+document.getElementById('reset-crop').addEventListener('click',()=>{
+  cropRegion=null;cropActive=false;updatePreview();invalidateClipPreview();results.hidden=true;
+});
 
 function roundedPath(ctx,x,y,size,radius) {
   const r=Math.min(radius,size/2);
@@ -485,14 +570,23 @@ async function editedPhoto(file) {
   ctx.save();
   clipSticker(ctx);
   const angle=rotation*Math.PI/180;
+  const crop=cropActive?currentCrop():null;
+  if(crop){
+    const side=crop.size*Math.min(image.naturalWidth,image.naturalHeight);
+    ctx.translate(256,256);
+    ctx.rotate(angle);
+    ctx.drawImage(image,crop.x*image.naturalWidth,crop.y*image.naturalHeight,side,side,-256,-256,512,512);
+    ctx.restore();
+    const croppedBlob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error('Não foi possível preparar a foto.')),'image/png'));
+    return new File([croppedBlob],'figuraria-editada.png',{type:'image/png'});
+  }
   const rotatedWidth=rotation%180===0?image.naturalWidth:image.naturalHeight;
   const rotatedHeight=rotation%180===0?image.naturalHeight:image.naturalWidth;
   const baseScale=fitMode==='cover'
     ?Math.max(512/rotatedWidth,512/rotatedHeight)
     :Math.min(512/rotatedWidth,512/rotatedHeight);
-  const finalScale=baseScale*(zoom/100);
-  const frameSize=stickerFrame.getBoundingClientRect().width||512;
-  ctx.translate(256+panX*512/frameSize,256+panY*512/frameSize);
+  const finalScale=baseScale;
+  ctx.translate(256,256);
   ctx.rotate(angle);
   ctx.drawImage(image,-image.naturalWidth*finalScale/2,-image.naturalHeight*finalScale/2,
     image.naturalWidth*finalScale,image.naturalHeight*finalScale);
@@ -721,6 +815,7 @@ createButton.addEventListener('click',async()=>{
     const params=new URLSearchParams({mode:selectedMode,fit:fitMode,
       start:selectedFile.type.startsWith('video/')?document.getElementById('clip-start').value:'0',
       duration:document.getElementById('clip-duration').value,effect:selectedEffect});
+    if(cropActive&&!isPhoto(selectedFile))params.set('crop',cropQueryValue());
     let body=upload;
     const headers={'Content-Type':upload.type||selectedFile.type};
     if(selectedFile.type.startsWith('video/')||selectedFile.type==='image/gif') {
@@ -760,7 +855,7 @@ document.getElementById('reset').addEventListener('click',()=>{
   editor.hidden=true;
   results.hidden=true;
   resetShareLink();
-  fitMode='contain'; shape='square'; zoom=100; rotation=0; panX=0; panY=0; selectedMode='static';
+  fitMode='contain'; shape='square'; rotation=0; cropRegion=null; cropActive=false; selectedMode='static';
   createButton.disabled=true;
   message('');
   updateStep(1);

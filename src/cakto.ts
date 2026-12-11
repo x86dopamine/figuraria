@@ -14,7 +14,7 @@ type DeliveryPayload={code:string,plan:string,test:boolean,phone?:string,email?:
 type DeliveryChannel='whatsapp'|'email'
 export type ChannelPostRequest={wallet:string,receiptId:string,outputs:{type:string,bytes:Buffer}[]}
 export type ChannelPostJob={id:string,sticker:Buffer,messageId:string}
-export type ChannelPostSummary={queued:number,attempted:number,published:number,uncertain:number,interrupted:number}
+  export type ChannelPostSummary={queued:number,attempted:number,published:number,uncertain:number,interrupted:number,lastError?:string}
 export const isChannelOwnerWallet=(raw:string)=>/^[a-f0-9]{64}$/.test(raw)&&
   Boolean(process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH)&&hash(raw)===process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH
 const deliveryKey=()=>{
@@ -338,7 +338,9 @@ export class CaktoStore{
   channelPostSummary():ChannelPostSummary{
     const rows=this.db.prepare('SELECT status,count(*) AS count FROM cakto_channel_posts GROUP BY status').all() as Array<{status:string,count:number}>
     const summary:ChannelPostSummary={queued:0,attempted:0,published:0,uncertain:0,interrupted:0}
-    for(const row of rows)if(row.status in summary)summary[row.status as keyof ChannelPostSummary]=Number(row.count)
+    for(const row of rows)if(row.status in summary)summary[row.status as Exclude<keyof ChannelPostSummary,'lastError'>]=Number(row.count)
+    const latest=this.db.prepare('SELECT error FROM cakto_channel_posts WHERE error IS NOT NULL ORDER BY updated DESC LIMIT 1').get() as {error:string}|undefined
+    if(latest?.error)summary.lastError=latest.error
     return summary
   }
   receipt(raw:string,outputs:{type:string,bytes:Buffer}[]){
@@ -649,7 +651,9 @@ export class PostgresCaktoStore{
       await this.ready
       const rows=await pool.query<{status:string,count:number}>('SELECT status,count(*)::integer AS count FROM cakto_channel_posts GROUP BY status')
       const summary:ChannelPostSummary={queued:0,attempted:0,published:0,uncertain:0,interrupted:0}
-      for(const row of rows.rows)if(row.status in summary)summary[row.status as keyof ChannelPostSummary]=Number(row.count)
+      for(const row of rows.rows)if(row.status in summary)summary[row.status as Exclude<keyof ChannelPostSummary,'lastError'>]=Number(row.count)
+      const latest=await pool.query<{error:string}>('SELECT error FROM cakto_channel_posts WHERE error IS NOT NULL ORDER BY updated DESC LIMIT 1')
+      if(latest.rows[0]?.error)summary.lastError=latest.rows[0].error
       return summary
     })
   }

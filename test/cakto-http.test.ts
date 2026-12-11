@@ -28,7 +28,7 @@ test('checkout HTTP: webhook assinado libera acesso, geração consome uma vez e
     assert.equal((await status()).credits,0)
     assert.equal((await webhook('purchase_approved')).status,200)
     assert.equal((await status()).credits,15)
-    const image=await readFile(new URL('../public/examples/de-boa.jpg',import.meta.url))
+    const image=await readFile(new URL('../public/examples/sirene-cachorro.jpg',import.meta.url))
     const denied=await fetch(origin+'/api/create?mode=static',{method:'POST',headers:{origin,'Content-Type':'image/jpeg'},body:image})
     assert.equal(denied.status,402)
     const generated=await fetch(origin+'/api/create?mode=static',{method:'POST',headers:{origin,cookie,'Content-Type':'image/jpeg'},body:image})

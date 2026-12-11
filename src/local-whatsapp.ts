@@ -8,19 +8,10 @@ import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
-import {freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
+import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
-function freeTrialSenderPhone(order:Order){
-  let key:any={}
-  try{key=JSON.parse(order.inbound||'{}')}catch{}
-  const alternate=typeof key.remoteJidAlt==='string'?key.remoteJidAlt:''
-  const requester=order.requester||''
-  const jid=alternate.endsWith('@s.whatsapp.net')?alternate:requester.endsWith('@s.whatsapp.net')?requester:''
-  const phone=jid.split('@')[0].split(':')[0]
-  return /^[1-9]\d{7,14}$/.test(phone)?phone:''
-}
 type Socket=ReturnType<typeof makeWASocket>
 type State={state:string,message:string,code:string,phone:string,paused:boolean}
 type ChannelPublishingStatus={canPublish:boolean,role:string,state:string,target?:{jid:string,role:string,name?:string}}
@@ -85,25 +76,61 @@ export class LocalWhatsApp {
       },
       messageId:()=>generateMessageIDV2(this.requireSocket().user?.id),
       authorizeFree:async(order,jid,ref)=>{
-        const alternate=ref.key.remoteJidAlt||''
-        const sender=alternate.endsWith('@s.whatsapp.net')?alternate.split('@')[0].split(':')[0]
-          :jid.endsWith('@s.whatsapp.net')?jid.split('@')[0].split(':')[0]:''
-        if(!order.trial_reservation||!/^[1-9]\d{7,14}$/.test(sender))return 'denied'
+        const sender=await this.senderPhone(jid,ref.key.remoteJidAlt||'')
+        if(!order.trial_reservation||!sender)return 'denied'
         try{return await freeTrialStore().authorizeDelivery(order.trial_reservation,order.hash,freeTrialPhoneHash(sender))?'authorized':'denied'}
         catch{return 'unavailable'}
       },
+      recoverFree:async(code,jid,ref)=>{
+        const sender=await this.senderPhone(jid,ref.key.remoteJidAlt||'')
+        if(!sender)return 'unavailable'
+        const codeHash=freeTrialCodeHash(code),phoneHash=freeTrialPhoneHash(sender)
+        const delivery=await freeTrialStore().pendingDelivery(codeHash,phoneHash)
+        if(!delivery)return 'unavailable'
+        if(!delivery.sticker){
+          await freeTrialStore().restoreCreditForMissingMedia(codeHash,phoneHash)
+          return 'missing-media'
+        }
+        const outputs:OrderFile[]=[{type:'sticker',mime:'image/webp',bytes:delivery.sticker}]
+        if(delivery.audio)outputs.push({type:'audio',mime:'audio/ogg',bytes:delivery.audio})
+        this.orders.createFree(outputs,delivery.duration,code,delivery.reservationId)
+        return 'recovered'
+      },
       completeFree:async order=>{
-        const sender=freeTrialSenderPhone(order)
+        const sender=await this.orderSenderPhone(order)
         if(!order.trial_reservation||!sender)return false
         return freeTrialStore().completeRedemption(order.trial_reservation,order.hash,freeTrialPhoneHash(sender))
       },
       releaseFree:async order=>{
-        const sender=freeTrialSenderPhone(order)
+        const sender=await this.orderSenderPhone(order)
         if(!order.trial_reservation||!sender)return false
         return freeTrialStore().releaseDelivery(order.trial_reservation,order.hash,freeTrialPhoneHash(sender))
       },
     },policy)
     soundProtocol()
+  }
+  private async senderPhone(jid:string,alternate=''){
+    for(const candidate of [alternate,jid]){
+      if(candidate.endsWith('@s.whatsapp.net')){
+        const phone=candidate.split('@')[0].split(':')[0]
+        if(/^[1-9]\d{7,14}$/.test(phone))return phone
+      }
+      if(candidate.endsWith('@lid')){
+        try{
+          const mapped=await this.socket?.signalRepository.lidMapping.getPNForLID(jidNormalizedUser(candidate))
+          if(mapped?.endsWith('@s.whatsapp.net')){
+            const phone=mapped.split('@')[0].split(':')[0]
+            if(/^[1-9]\d{7,14}$/.test(phone))return phone
+          }
+        }catch{}
+      }
+    }
+    return ''
+  }
+  private async orderSenderPhone(order:Order){
+    let key:any={}
+    try{key=JSON.parse(order.inbound||'{}')}catch{}
+    return this.senderPhone(order.requester||key.remoteJid||'',typeof key.remoteJidAlt==='string'?key.remoteJidAlt:'')
   }
   private requireSocket(){if(!this.socket||this.state.state!=='connected'||this.state.paused)throw Error('Entrega pausada ou desconectada.');return this.socket}
   ready(){return this.state.state==='connected'&&!this.state.paused&&this.orders.today()<this.flow.policy.daily}
@@ -117,6 +144,7 @@ export class LocalWhatsApp {
     return {code,url:link.href,statusAvailable:true,free:Boolean(freeDelivery)}
   }
   recoverFreeDeliveryCode(reservationId:string,code:string){return this.orders.recoverFreeDeliveryCode(reservationId,code)}
+  hasFreeDeliveryOrder(reservationId:string){return this.orders.hasFreeDeliveryOrder(reservationId)}
   async sendText(phone:string,text:string){
     const normalized=phone.replace(/\D/g,'')
     if(!/^[1-9]\d{7,14}$/.test(normalized))throw Error('Número de WhatsApp inválido.')
@@ -249,13 +277,13 @@ export class LocalWhatsApp {
       }
     })
     sock.ev.on('messages.upsert',event=>{
-      if(event.type!=='notify'||sock!==this.socket||this.state.paused)return
+      if((event.type!=='notify'&&event.type!=='append')||sock!==this.socket||this.state.paused)return
       const self=[jidNormalizedUser(sock.user?.id||''),jidNormalizedUser(sock.user?.lid||'')]
       for(const message of event.messages.slice(0,50)){
         const jid=message.key.remoteJid
         if(!jid||!message.key.id)continue
-        if(message.key.fromMe&&!self.includes(jid)){
-          if(!this.orders.isServiceMessage(message.key.id))this.flow.activity(jid,Number(message.messageTimestamp))
+        if(message.key.fromMe){
+          if(!self.includes(jid)&&!this.orders.isServiceMessage(message.key.id))this.flow.activity(jid,Number(message.messageTimestamp))
           continue
         }
         const content=normalizeMessageContent(message.message)
@@ -509,3 +537,4 @@ export async function operatorRoute(req:IncomingMessage,res:ServerResponse,url:U
   if(process.env.LOCAL_WHATSAPP_REMOTE_ADMIN!=='true')return false
   return remoteOperatorRoute(req,res,url)
 }
+

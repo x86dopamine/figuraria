@@ -99,7 +99,7 @@ export class FreeTrialStore{
   }
   async verifyChallenge(phoneHash:string,codeHash:string,session:string,countryCallingCode='55'):Promise<'verified'|'invalid'|'expired'|'used'|'limited'>{
     const sessionHash=sha(session),now=this.now()
-    const callingCode=/^[1-9]\\d{0,2}$/.test(countryCallingCode)?countryCallingCode:'55'
+    const callingCode=/^[1-9]\d{0,2}$/.test(countryCallingCode)?countryCallingCode:'55'
     if(this.postgres){
       await this.pgReady()
       return transaction(async client=>{
@@ -293,14 +293,14 @@ export class FreeTrialStore{
     catch(error){db.exec('ROLLBACK');throw error}
   }
   private senderMatchesPhoneHash(expectedHash:string,senderPhone:string,countryCallingCode:string){
-    let digits=senderPhone.replace(/\\D/g,'')
+    let digits=senderPhone.replace(/\D/g,'')
     if(digits.startsWith('00'))digits=digits.slice(2)
-    if(!/^[1-9]\\d{7,14}$/.test(digits))return false
-    const callingCode=/^[1-9]\\d{0,2}$/.test(countryCallingCode)?countryCallingCode:'55'
+    if(!/^[1-9]\d{7,14}$/.test(digits))return false
+    const callingCode=/^[1-9]\d{0,2}$/.test(countryCallingCode)?countryCallingCode:'55'
     const candidates=new Set([digits])
     const national=digits.replace(/^0+/,'')
-    if(national!==digits&&/^[1-9]\\d{6,11}$/.test(national))candidates.add(national)
-    if(/^[1-9]\\d{6,11}$/.test(national)&&national.length+callingCode.length<=15)candidates.add(callingCode+national)
+    if(national!==digits&&/^[1-9]\d{6,11}$/.test(national))candidates.add(national)
+    if(/^[1-9]\d{6,11}$/.test(national)&&national.length+callingCode.length<=15)candidates.add(callingCode+national)
     return [...candidates].some(candidate=>freeTrialPhoneHash(candidate)===expectedHash)
   }
   async authorizeDelivery(reservationId:string,codeHash:string,senderPhone:string):Promise<boolean>{

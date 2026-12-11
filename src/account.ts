@@ -295,6 +295,7 @@ async function preferences(id: string, data: Record<string, unknown>) {
 
 const assets: Record<string, [string, string]> = {
   '/figuraria-logo.svg':['figuraria-logo.svg','image/svg+xml'], '/figuraria-mark.svg':['figuraria-mark.svg','image/svg+xml'],
+  '/upgrade-vip.jpg':['upgrade-vip.jpg','image/jpeg'],
   '/billing.js':['billing.js','application/javascript'],
   '/examples/de-boa.mp4':['examples/de-boa.mp4','video/mp4'],
   '/examples/de-boa.jpg':['examples/de-boa.jpg','image/jpeg'],

@@ -178,7 +178,6 @@ function protobufBytesField(field:number,payload:Uint8Array):Buffer{
 function buildSoundStickerWrapper(sticker:any,audio:any):Buffer{
   const stickerBytes=Buffer.concat([
     proto.Message.StickerMessage.encode(sticker).finish(),
-    protobufVarint(24*8),protobufVarint(0),
     protobufBytesField(26,proto.Message.AudioMessage.encode(audio).finish())
   ])
   return protobufBytesField(1,protobufBytesField(26,stickerBytes))
@@ -194,10 +193,8 @@ async function createAudioStreamingSidecar(audio:Buffer,audioMessage:any):Promis
   const iv=Buffer.from(keys.iv)
   const cipherKey=Buffer.from(keys.cipherKey)
   const macKey=Buffer.from(keys.macKey)
-  const encrypted=Buffer.concat([
-    createCipheriv('aes-256-cbc',cipherKey,iv).update(audio),
-    createCipheriv('aes-256-cbc',cipherKey,iv).final()
-  ])
+  const cipher=createCipheriv('aes-256-cbc',cipherKey,iv)
+  const encrypted=Buffer.concat([cipher.update(audio),cipher.final()])
   const mac=createHmac('sha256',macKey).update(iv).update(encrypted).digest().subarray(0,10)
   const actualHash=createHash('sha256').update(encrypted).update(mac).digest()
   if(!timingSafeEqual(actualHash,expectedHash))throw Error('O áudio enviado não confere com a mídia criptografada.')
@@ -671,15 +668,19 @@ export class LocalWhatsApp {
     const audioMessage=stickerMessage.audioMessage
     if(!audioMessage)return false
     if(audioMessage){
-      audio=await downloadChannelMedia(sock,message,audioMessage,'audio',2*1024*1024)
-      if(!Buffer.isBuffer(audio)||!audio.length||audio.length>2*1024*1024){
-        throw Error('Áudio ausente ou maior que 2 MB; a figurinha não foi enfileirada sem áudio.')
+      audio=await downloadChannelMedia(sock,message,audioMessage,'audio',1024*1024)
+      if(!Buffer.isBuffer(audio)||!audio.length||audio.length>1024*1024){
+        throw Error('Áudio ausente ou maior que 1 MB; a figurinha não foi enfileirada sem áudio.')
+      }
+      const duration=Number(audioMessage.seconds)
+      if(!Number.isFinite(duration)||duration<1||duration>10){
+        throw Error('O áudio da figurinha não atende ao limite de 1 a 10 segundos do WhatsApp.')
       }
     }
     if(sock!==this.socket||this.state.paused)return false
     const queued=await caktoStore().queueChannelAutomation({
       source:'channel-mirror',eventId,sticker,
-      ...(audio?{audio,duration:Number(audioMessage?.seconds)||0}:{})
+      ...(audio?{audio,duration:Number(audioMessage!.seconds)}:{})
     })
     if(queued){
       this.mirrorFailureLogs.delete(jid)
@@ -713,25 +714,31 @@ export class LocalWhatsApp {
       await this.publishChannelMessage(jid,{sticker,mimetype:'image/webp',isAnimated},messageId)
       return
     }
-    if(audio.length>2*1024*1024)throw Error('Áudio da figurinha inválido para o Canal.')
+    if(audio.length>1024*1024)throw Error('O áudio da figurinha excede o limite de 1 MB do WhatsApp.')
+    const durationSeconds=Math.ceil(audioDuration)
+    if(!Number.isFinite(audioDuration)||durationSeconds<1||durationSeconds>10)
+      throw Error('O áudio da figurinha precisa ter entre 1 e 10 segundos para tocar no WhatsApp.')
     const sock=this.requireSocket()
+    const userJid=sock.user?.id
+    if(!userJid)throw Error('A conexão do WhatsApp ainda não está pronta para enviar a figurinha sonora.')
     const uploadChannelMedia=(file:any,options:any)=>sock.waUploadToServer(file,{...options,newsletter:true} as any)
     const stickerOptions={upload:uploadChannelMedia,logger,mediaUploadTimeoutMs:25_000}
-    const audioOptions={upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000}
+    const audioOptions={upload:(file:any,options:any)=>sock.waUploadToServer(file,options),logger,mediaUploadTimeoutMs:25_000}
     const stickerMedia=await prepareWAMessageMedia({sticker,mimetype:'image/webp',isAnimated},stickerOptions)
-    const audioMedia=await prepareWAMessageMedia({audio,mimetype:'audio/ogg; codecs=opus',ptt:false,seconds:Math.max(1,Math.min(25,Math.ceil(audioDuration)))},audioOptions)
+    const audioMedia=await prepareWAMessageMedia({audio,mimetype:'audio/ogg; codecs=opus',ptt:false,seconds:durationSeconds},audioOptions)
     const audioMessage=audioMedia.audioMessage
-    if(!audioMessage)throw Error('Não foi possível preparar o áudio da figurinha.')
+    if(!audioMessage?.mediaKey||!audioMessage.fileEncSha256)throw Error('Não foi possível preparar as chaves do áudio da figurinha.')
     audioMessage.streamingSidecar=await createAudioStreamingSidecar(audio,audioMessage)
     const stickerMessage=stickerMedia.stickerMessage!
     Object.assign(stickerMessage,{width:512,height:512,isAnimated,stickerSentTs:Date.now()})
-    const generated=generateWAMessageFromContent(jid,stickerMedia as any,{userJid:sock.user?.id})
+    const generated=generateWAMessageFromContent(jid,stickerMedia as any,{userJid})
     const content=generated.message as any
     if(!content?.stickerMessage)throw Error('Não foi possível montar a figurinha sonora.')
     content.stickerMessage.isAnimated=isAnimated
     content[soundStickerWrapperBytes]=buildSoundStickerWrapper(content.stickerMessage,audioMessage)
     console.info(`[canal] Preparando figurinha sonora (imagem=${sticker.length} bytes, áudio=${audio.length} bytes, duração=${Math.max(1,Math.ceil(audioDuration))} s, sidecar=${audioMessage.streamingSidecar.length} bytes).`)
     await this.publishChannelMessage(jid,content,messageId,true)
+    console.info('[canal] Figurinha sonora confirmada pelo WhatsApp.')
   }
   async publishTextToChannel(text:string,jid:string,messageId:string){
     if(!text.trim()||text.length>4000)throw Error('Texto inválido para o Canal.')

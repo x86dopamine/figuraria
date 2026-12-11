@@ -367,7 +367,7 @@ document.querySelectorAll('[data-example]').forEach(button=>button.addEventListe
   button.textContent='Abrindo exemplo…';
   try {
     const slug=button.dataset.example;
-    if(!['de-boa','olha-a-fofoca','nao-acredito'].includes(slug))return;
+    if(!['sirene-cachorro','aooo-potencia','cachorro-panela'].includes(slug))return;
     const response=await fetch('/examples/'+slug+'.mp4');
     if(!response.ok)throw Error('Não foi possível abrir o exemplo. Escolha um arquivo da sua galeria ou tente novamente.');
     setFile(new File([await response.blob()],slug+'.mp4',{type:'video/mp4'}));

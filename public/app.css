@@ -114,3 +114,21 @@ body{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
 
 @media(max-width:360px){.brand img{width:108px}.topbar nav{gap:4px;font-size:10px}.topbar nav a{min-height:31px;padding:5px 7px}}
 
+.free-trial-dialog{width:min(460px,calc(100% - 28px));max-height:min(90dvh,700px);padding:30px;border:1px solid #45604d;border-radius:20px;background:linear-gradient(150deg,#1a251e,#111713 72%);color:#edf8f0;box-shadow:0 26px 90px #000a}
+.free-trial-dialog::backdrop{background:#050806c9;backdrop-filter:blur(5px)}
+.free-trial-dialog form{position:relative;display:grid;gap:12px}
+.free-trial-close{position:absolute;top:-18px;right:-17px;width:38px;height:38px;border:1px solid #405748;border-radius:50%;background:#1e2c23;color:#e7f3ea;font-size:25px;line-height:1;cursor:pointer}
+.free-trial-kicker{margin:0;color:#79eaa0;font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}
+.free-trial-dialog h2{margin:0;font-size:30px;letter-spacing:-.7px}
+.free-trial-copy{margin:0 0 5px;color:#c3d3c8;font-size:14px;line-height:1.55}
+.free-trial-dialog label{display:grid;gap:7px;color:#e2efe6;font-size:13px;font-weight:700}
+.free-trial-dialog input{width:100%;min-height:49px;padding:12px 14px;border:1px solid #43584a;border-radius:10px;background:#0e1511;color:#f3faf5;font-size:16px;outline:none}
+.free-trial-dialog input:focus{border-color:#5ee58e;box-shadow:0 0 0 3px #39df8326}
+.free-trial-submit{width:100%;min-height:50px;padding:13px 16px;border:1px solid #6ce99b;border-radius:10px;background:var(--green);color:#092314;font-size:14px;font-weight:850;cursor:pointer;transition:background .15s ease,transform .15s ease}
+.free-trial-submit:hover{background:#66ee9c;transform:translateY(-1px)}
+.free-trial-submit:disabled{opacity:.6;cursor:wait;transform:none}
+.free-trial-back{width:100%;min-height:40px;border:0;background:transparent;color:#b9cbbf;font-size:13px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.free-trial-feedback{min-height:19px;margin:0;color:#aef1c2;font-size:13px;line-height:1.45}
+.free-trial-feedback[data-state="error"]{color:#ffb7a9}
+.free-trial-privacy{margin:0;color:#94a69a;font-size:11px;line-height:1.45}
+@media(max-width:680px){.free-trial-dialog{padding:25px 21px;border-radius:17px}.free-trial-dialog h2{font-size:27px}.free-trial-close{top:-14px;right:-12px}}

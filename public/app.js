@@ -647,9 +647,11 @@ async function openShare(items) {
       link.href=delivery.url;link.target='_blank';link.rel='noopener noreferrer';
       hint.textContent='O WhatsApp abre em outra aba. Envie o código já preenchido na conversa; a Figuraria continua aberta aqui.';
       document.getElementById('redemption').hidden=false;
-      document.getElementById('redemption-title').textContent='Código de uso único';
+      document.getElementById('redemption-title').textContent=delivery.free?'Código grátis de uso único':'Código de uso único';
       document.getElementById('redemption-code').textContent=delivery.code;
-      document.getElementById('redemption-status').textContent='Envie o código no WhatsApp para resgatar sua figurinha. Ele vale por 10 minutos.';
+      document.getElementById('redemption-status').textContent=delivery.free
+        ?'Envie este código no WhatsApp pelo número que você confirmou. Ele vale por 10 minutos e libera uma figurinha.'
+        :'Envie o código no WhatsApp para resgatar sua figurinha. Ele vale por 10 minutos.';
       document.getElementById('copy-code').disabled=false;
       document.getElementById('copy-status').hidden=true;
       link.hidden=false;button.hidden=true;
@@ -728,6 +730,7 @@ async function watchRedemption(code,version=++redemptionVersion,started=Date.now
         document.getElementById('share').hidden=false;
         document.getElementById('copy-code').disabled=true;
         document.getElementById('share-hint').textContent='Toque na figurinha recebida no WhatsApp e adicione aos favoritos.';
+        window.dispatchEvent(new Event('figuraria:free-trial-refresh'));
         terminal=true;
       }else if(data.state==='processing')status.textContent='Código em uso. Aguardando a confirmação de entrega pelo WhatsApp…';
       else if(data.state==='expired'||data.state==='unavailable'){
@@ -811,6 +814,7 @@ createButton.addEventListener('click',async()=>{
   results.hidden=true;
   message('Preparando a imagem e ajustando o tamanho.','loading');
   try {
+    if(window.figurariaEnsureCreationAccess&&!(await window.figurariaEnsureCreationAccess()))return;
     const upload=isPhoto(selectedFile)?await editedPhoto(selectedFile):selectedFile;
     const params=new URLSearchParams({mode:selectedMode,fit:fitMode,
       start:selectedFile.type.startsWith('video/')?document.getElementById('clip-start').value:'0',

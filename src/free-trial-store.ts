@@ -1,0 +1,273 @@
+import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import type { IncomingMessage } from 'node:http'
+import { pool, transaction } from './db.ts'
+
+const sha=(value:string)=>createHash('sha256').update(value).digest('hex')
+const opaque=()=>randomBytes(32).toString('hex')
+const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ0123456789'
+const makeShortCode=()=>{
+  const chars=Array.from({length:6},()=>alphabet[randomInt(alphabet.length)]).join('')
+  return `${chars.slice(0,3)}-${chars.slice(3)}`
+}
+const outputDigest=(outputs:{type:string,bytes:Buffer}[])=>createHash('sha256').update(
+  outputs.filter(x=>x.type!=='video').sort((a,b)=>a.type.localeCompare(b.type))
+    .map(x=>x.type+':'+createHash('sha256').update(x.bytes).digest('hex')).join('|')).digest('hex')
+
+function phoneKey(){
+  const secret=process.env.LOCAL_WHATSAPP_ADMIN_SECRET||process.env.CAKTO_DELIVERY_ENCRYPTION_KEY||process.env.CAKTO_WEBHOOK_SECRET||
+    (process.env.NODE_ENV==='production'?'':'figuraria-local-free-trial-key')
+  if(!secret||secret.length<24)throw Error('O crédito grátis ainda não está configurado.')
+  return createHash('sha256').update('figuraria:free-trial-phone:v1:').update(secret).digest()
+}
+export const freeTrialHash=(scope:string,value:string)=>createHmac('sha256',phoneKey()).update(scope+'\0').update(value).digest('hex')
+export const freeTrialPhoneHash=(phone:string)=>freeTrialHash('phone',phone)
+export const freeTrialCodeHash=(code:string)=>sha(code.trim().toUpperCase())
+export const freeTrialSessionFromRequest=(req:IncomingMessage)=>/(?:^|;\s*)figuraria_free_trial=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1]||''
+
+export type FreeTrialState='none'|'available'|'reserved'|'pending'|'spent'
+export type FreeTrialReservation={id:string,phoneHash:string}
+export class FreeTrialAccessError extends Error{constructor(message:string){super(message);this.name='FreeTrialAccessError'}}
+
+export class FreeTrialStore{
+  private db?:DatabaseSync
+  private now:()=>number
+  private postgres:boolean
+  constructor(options:{postgres:boolean,file?:string,now?:()=>number}){
+    this.postgres=options.postgres;this.now=options.now||(()=>Date.now())
+    if(!this.postgres){
+      mkdirSync('.local-billing',{recursive:true})
+      this.db=new DatabaseSync(options.file||'.local-billing/free-trials.sqlite')
+      this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;
+        CREATE TABLE IF NOT EXISTS free_trial_limits(key_hash TEXT PRIMARY KEY,window_start INTEGER NOT NULL,attempts INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS free_trial_challenges(phone_hash TEXT PRIMARY KEY,code_hash TEXT NOT NULL,ip_hash TEXT NOT NULL,created INTEGER NOT NULL,expires_at INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS free_trials(phone_hash TEXT PRIMARY KEY,session_hash TEXT NOT NULL UNIQUE,state TEXT NOT NULL CHECK(state IN ('available','reserved','pending','spent')),reservation_id TEXT UNIQUE,reservation_expires INTEGER,delivery_code_hash TEXT UNIQUE,delivery_expires INTEGER,created INTEGER NOT NULL,used_at INTEGER);
+        CREATE TABLE IF NOT EXISTS free_trial_receipts(id TEXT PRIMARY KEY,phone_hash TEXT NOT NULL,reservation_id TEXT NOT NULL UNIQUE,digest TEXT NOT NULL,created INTEGER NOT NULL,expires_at INTEGER NOT NULL,used_at INTEGER);`)
+    }
+  }
+  private async pgReady(){if(!this.postgres||!pool)throw Error('O armazenamento do crédito grátis não está disponível.')}
+  private limitKey(scope:string,value:string){return sha(scope+':'+value)}
+  async startChallenge(phoneHash:string,codeHash:string,ipHash:string):Promise<'created'|'used'|'limited'>{
+    const now=this.now()
+    if(this.postgres){
+      await this.pgReady()
+      return transaction(async client=>{
+        const existing=await client.query<{state:string}>('SELECT state FROM figuraria_free_trials WHERE phone_hash=$1 FOR UPDATE',[phoneHash])
+        if(existing.rows[0]?.state==='spent')return 'used'
+        const challenge=await client.query<{created:number}>('SELECT created FROM figuraria_free_trial_challenges WHERE phone_hash=$1 FOR UPDATE',[phoneHash])
+        if(challenge.rows[0]&&now-Number(challenge.rows[0].created)<60_000)return 'limited'
+        for(const [key,max] of [[this.limitKey('phone',phoneHash),3],[this.limitKey('ip',ipHash),12]] as const){
+          const result=await client.query<{attempts:number}>(`INSERT INTO figuraria_free_trial_limits(key_hash,window_start,attempts) VALUES($1,$2,1)
+            ON CONFLICT(key_hash) DO UPDATE SET attempts=CASE WHEN figuraria_free_trial_limits.window_start<=$2-900000 THEN 1 ELSE figuraria_free_trial_limits.attempts+1 END,
+            window_start=CASE WHEN figuraria_free_trial_limits.window_start<=$2-900000 THEN $2 ELSE figuraria_free_trial_limits.window_start END RETURNING attempts`,[key,now])
+          if(Number(result.rows[0]?.attempts)>max)return 'limited'
+        }
+        await client.query(`INSERT INTO figuraria_free_trial_challenges(phone_hash,code_hash,ip_hash,created,expires_at,attempts)
+          VALUES($1,$2,$3,$4,$5,0) ON CONFLICT(phone_hash) DO UPDATE SET code_hash=EXCLUDED.code_hash,ip_hash=EXCLUDED.ip_hash,created=EXCLUDED.created,expires_at=EXCLUDED.expires_at,attempts=0`,[phoneHash,codeHash,ipHash,now,now+600_000])
+        return 'created'
+      })
+    }
+    const db=this.db!;db.exec('BEGIN IMMEDIATE')
+    try{
+      const existing=db.prepare('SELECT state FROM free_trials WHERE phone_hash=?').get(phoneHash) as any
+      if(existing?.state==='spent'){db.exec('COMMIT');return 'used'}
+      const challenge=db.prepare('SELECT created FROM free_trial_challenges WHERE phone_hash=?').get(phoneHash) as any
+      if(challenge&&now-Number(challenge.created)<60_000){db.exec('COMMIT');return 'limited'}
+      for(const [key,max] of [[this.limitKey('phone',phoneHash),3],[this.limitKey('ip',ipHash),12]] as const){
+        const row=db.prepare('SELECT window_start,attempts FROM free_trial_limits WHERE key_hash=?').get(key) as any
+        const attempts=row&&now-Number(row.window_start)<900_000?Number(row.attempts)+1:1
+        const start=row&&now-Number(row.window_start)<900_000?Number(row.window_start):now
+        db.prepare('INSERT INTO free_trial_limits(key_hash,window_start,attempts) VALUES(?,?,?) ON CONFLICT(key_hash) DO UPDATE SET window_start=excluded.window_start,attempts=excluded.attempts').run(key,start,attempts)
+        if(attempts>max){db.exec('COMMIT');return 'limited'}
+      }
+      db.prepare(`INSERT INTO free_trial_challenges(phone_hash,code_hash,ip_hash,created,expires_at,attempts) VALUES(?,?,?,?,?,0)
+        ON CONFLICT(phone_hash) DO UPDATE SET code_hash=excluded.code_hash,ip_hash=excluded.ip_hash,created=excluded.created,expires_at=excluded.expires_at,attempts=0`)
+        .run(phoneHash,codeHash,ipHash,now,now+600_000)
+      db.exec('COMMIT');return 'created'
+    }catch(error){db.exec('ROLLBACK');throw error}
+  }
+  async cancelChallenge(phoneHash:string,codeHash:string){
+    if(this.postgres){await pool.query('DELETE FROM figuraria_free_trial_challenges WHERE phone_hash=$1 AND code_hash=$2',[phoneHash,codeHash]);return}
+    this.db!.prepare('DELETE FROM free_trial_challenges WHERE phone_hash=? AND code_hash=?').run(phoneHash,codeHash)
+  }
+  async verifyChallenge(phoneHash:string,codeHash:string,session:string):Promise<'verified'|'invalid'|'expired'|'used'|'limited'>{
+    const sessionHash=sha(session),now=this.now()
+    if(this.postgres){
+      await this.pgReady()
+      return transaction(async client=>{
+        const result=await client.query<{code_hash:string,expires_at:number,attempts:number}>('SELECT code_hash,expires_at,attempts FROM figuraria_free_trial_challenges WHERE phone_hash=$1 FOR UPDATE',[phoneHash])
+        const challenge=result.rows[0]
+        if(!challenge)return 'expired'
+        if(Number(challenge.expires_at)<=now){await client.query('DELETE FROM figuraria_free_trial_challenges WHERE phone_hash=$1',[phoneHash]);return 'expired'}
+        if(Number(challenge.attempts)>=5){await client.query('DELETE FROM figuraria_free_trial_challenges WHERE phone_hash=$1',[phoneHash]);return 'limited'}
+        if(challenge.code_hash!==codeHash){await client.query('UPDATE figuraria_free_trial_challenges SET attempts=attempts+1 WHERE phone_hash=$1',[phoneHash]);return 'invalid'}
+        const saved=await client.query(`INSERT INTO figuraria_free_trials(phone_hash,session_hash,state,created) VALUES($1,$2,'available',$3)
+          ON CONFLICT(phone_hash) DO UPDATE SET session_hash=EXCLUDED.session_hash
+          WHERE figuraria_free_trials.state<>'spent' RETURNING state`,[phoneHash,sessionHash,now])
+        await client.query('DELETE FROM figuraria_free_trial_challenges WHERE phone_hash=$1',[phoneHash])
+        return saved.rowCount?'verified':'used'
+      })
+    }
+    const db=this.db!;db.exec('BEGIN IMMEDIATE')
+    try{
+      const challenge=db.prepare('SELECT code_hash,expires_at,attempts FROM free_trial_challenges WHERE phone_hash=?').get(phoneHash) as any
+      if(!challenge){db.exec('COMMIT');return 'expired'}
+      if(Number(challenge.expires_at)<=now){db.prepare('DELETE FROM free_trial_challenges WHERE phone_hash=?').run(phoneHash);db.exec('COMMIT');return 'expired'}
+      if(Number(challenge.attempts)>=5){db.prepare('DELETE FROM free_trial_challenges WHERE phone_hash=?').run(phoneHash);db.exec('COMMIT');return 'limited'}
+      if(challenge.code_hash!==codeHash){db.prepare('UPDATE free_trial_challenges SET attempts=attempts+1 WHERE phone_hash=?').run(phoneHash);db.exec('COMMIT');return 'invalid'}
+      const old=db.prepare('SELECT state FROM free_trials WHERE phone_hash=?').get(phoneHash) as any
+      if(old?.state==='spent'){db.prepare('DELETE FROM free_trial_challenges WHERE phone_hash=?').run(phoneHash);db.exec('COMMIT');return 'used'}
+      if(old)db.prepare('UPDATE free_trials SET session_hash=? WHERE phone_hash=?').run(sessionHash,phoneHash)
+      else db.prepare("INSERT INTO free_trials(phone_hash,session_hash,state,created) VALUES(?,?,'available',?)").run(phoneHash,sessionHash,now)
+      db.prepare('DELETE FROM free_trial_challenges WHERE phone_hash=?').run(phoneHash)
+      db.exec('COMMIT');return 'verified'
+    }catch(error){db.exec('ROLLBACK');throw error}
+  }
+  private async expire(sessionHash:string){
+    const now=this.now()
+    if(this.postgres){
+      await pool.query(`UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_expires=NULL
+        WHERE session_hash=$1 AND ((state='reserved' AND reservation_expires<=$2) OR (state='pending' AND delivery_expires<=$2))`,[sessionHash,now])
+      return
+    }
+    this.db!.prepare(`UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_expires=NULL
+      WHERE session_hash=? AND ((state='reserved' AND reservation_expires<=?) OR (state='pending' AND delivery_expires<=?))`).run(sessionHash,now,now)
+  }
+  async status(session:string):Promise<{state:FreeTrialState,credits:number}>{
+    if(!/^[a-f0-9]{64}$/.test(session))return {state:'none',credits:0}
+    const sessionHash=sha(session);await this.expire(sessionHash)
+    if(this.postgres){
+      const row=await pool.query<{state:FreeTrialState}>('SELECT state FROM figuraria_free_trials WHERE session_hash=$1',[sessionHash])
+      const state=row.rows[0]?.state||'none'
+      return {state,credits:state==='available'?1:0}
+    }
+    const row=this.db!.prepare('SELECT state FROM free_trials WHERE session_hash=?').get(sessionHash) as any
+    const state=(row?.state||'none') as FreeTrialState
+    return {state,credits:state==='available'?1:0}
+  }
+  async reserve(session:string):Promise<FreeTrialReservation>{
+    if(!/^[a-f0-9]{64}$/.test(session))throw new FreeTrialAccessError('Confirme seu número no WhatsApp para usar a criação grátis.')
+    const sessionHash=sha(session),now=this.now(),id=opaque()
+    await this.expire(sessionHash)
+    if(this.postgres){
+      return transaction(async client=>{
+        const result=await client.query<{phone_hash:string,state:string}>('SELECT phone_hash,state FROM figuraria_free_trials WHERE session_hash=$1 FOR UPDATE',[sessionHash])
+        const row=result.rows[0]
+        if(!row)throw new FreeTrialAccessError('Confirme seu número no WhatsApp para usar a criação grátis.')
+        if(row.state==='spent')throw new FreeTrialAccessError('Seu crédito grátis já foi usado. Escolha um plano para continuar.')
+        if(row.state!=='available')throw new FreeTrialAccessError('Sua criação grátis já está reservada ou aguardando entrega.')
+        await client.query("UPDATE figuraria_free_trials SET state='reserved',reservation_id=$1,reservation_expires=$2 WHERE session_hash=$3",[id,now+900_000,sessionHash])
+        return {id,phoneHash:row.phone_hash}
+      })
+    }
+    const db=this.db!;db.exec('BEGIN IMMEDIATE')
+    try{
+      const row=db.prepare('SELECT phone_hash,state FROM free_trials WHERE session_hash=?').get(sessionHash) as any
+      if(!row)throw new FreeTrialAccessError('Confirme seu número no WhatsApp para usar a criação grátis.')
+      if(row.state==='spent')throw new FreeTrialAccessError('Seu crédito grátis já foi usado. Escolha um plano para continuar.')
+      if(row.state!=='available')throw new FreeTrialAccessError('Sua criação grátis já está reservada ou aguardando entrega.')
+      db.prepare("UPDATE free_trials SET state='reserved',reservation_id=?,reservation_expires=? WHERE session_hash=?").run(id,now+900_000,sessionHash)
+      db.exec('COMMIT');return {id,phoneHash:row.phone_hash}
+    }catch(error){db.exec('ROLLBACK');throw error}
+  }
+  async finishReservation(id:string,success:boolean){
+    const now=this.now()
+    if(this.postgres){
+      await pool.query(success
+        ?"UPDATE figuraria_free_trials SET reservation_expires=$1 WHERE reservation_id=$2 AND state='reserved'"
+        :"UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL WHERE reservation_id=$1 AND state='reserved'",
+      success?[now+3_600_000,id]:[id]);return
+    }
+    this.db!.prepare(success
+      ?"UPDATE free_trials SET reservation_expires=? WHERE reservation_id=? AND state='reserved'"
+      :"UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL WHERE reservation_id=? AND state='reserved'")
+      .run(...(success?[now+3_600_000,id]:[id]))
+  }
+  async receipt(session:string,reservation:FreeTrialReservation,outputs:{type:string,bytes:Buffer}[]):Promise<string>{
+    const id=opaque(),digest=outputDigest(outputs),now=this.now(),sessionHash=sha(session)
+    if(this.postgres){
+      const result=await pool.query(`INSERT INTO figuraria_free_trial_receipts(id,phone_hash,reservation_id,digest,created,expires_at)
+        SELECT $1,phone_hash,$2,$3,$4,$5 FROM figuraria_free_trials WHERE phone_hash=$6 AND session_hash=$7 AND reservation_id=$2 AND state='reserved' AND reservation_expires>$4 RETURNING id`,
+        [id,reservation.id,digest,now,now+3_600_000,reservation.phoneHash,sessionHash])
+      if(!result.rowCount)throw Error('A criação grátis expirou. Confirme o número novamente.')
+      return id
+    }
+    const result=this.db!.prepare(`INSERT INTO free_trial_receipts(id,phone_hash,reservation_id,digest,created,expires_at)
+      SELECT ?,phone_hash,?,?,?,? FROM free_trials WHERE phone_hash=? AND session_hash=? AND reservation_id=? AND state='reserved' AND reservation_expires>?`)
+      .run(id,reservation.id,digest,now,now+3_600_000,reservation.phoneHash,sessionHash,reservation.id,now)
+    if(!result.changes)throw Error('A criação grátis expirou. Confirme o número novamente.')
+    return id
+  }
+  async beginDelivery(session:string,receiptId:unknown,outputs:{type:string,bytes:Buffer}[]):Promise<{code:string,reservationId:string}|null>{
+    if(typeof receiptId!=='string'||!/^[a-f0-9]{64}$/.test(session))return null
+    const sessionHash=sha(session),digest=outputDigest(outputs),now=this.now()
+    for(let attempt=0;attempt<5;attempt++){
+      const code=makeShortCode(),codeHash=freeTrialCodeHash(code)
+      try{
+        if(this.postgres){
+          const result=await transaction(async client=>{
+            const receipt=await client.query<{reservation_id:string,phone_hash:string}>('SELECT r.reservation_id,r.phone_hash FROM figuraria_free_trial_receipts r JOIN figuraria_free_trials t USING(phone_hash) WHERE r.id=$1 AND r.digest=$2 AND r.expires_at>$3 AND r.used_at IS NULL AND r.phone_hash=t.phone_hash AND t.session_hash=$4 AND t.state=\'reserved\' AND t.reservation_id=r.reservation_id AND t.reservation_expires>$3 FOR UPDATE OF r,t',[receiptId,digest,now,sessionHash])
+            const row=receipt.rows[0];if(!row)return null
+            const updated=await client.query("UPDATE figuraria_free_trials SET state='pending',delivery_code_hash=$1,delivery_expires=$2 WHERE reservation_id=$3 AND state='reserved' RETURNING reservation_id",[codeHash,now+600_000,row.reservation_id])
+            if(!updated.rowCount)return null
+            const marked=await client.query('UPDATE figuraria_free_trial_receipts SET used_at=$1 WHERE id=$2 AND used_at IS NULL',[now,receiptId])
+            if(!marked.rowCount)throw Error('A criação grátis já foi preparada para entrega.')
+            return {code,reservationId:row.reservation_id}
+          })
+          if(result)return result
+          return null
+        }
+        const db=this.db!;db.exec('BEGIN IMMEDIATE')
+        try{
+          const receipt=db.prepare(`SELECT r.reservation_id,r.phone_hash FROM free_trial_receipts r JOIN free_trials t USING(phone_hash)
+            WHERE r.id=? AND r.digest=? AND r.expires_at>? AND r.used_at IS NULL AND t.session_hash=? AND t.state='reserved' AND t.reservation_id=r.reservation_id AND t.reservation_expires>?`).get(receiptId,digest,now,sessionHash,now) as any
+          if(!receipt){db.exec('COMMIT');return null}
+          const updated=db.prepare("UPDATE free_trials SET state='pending',delivery_code_hash=?,delivery_expires=? WHERE reservation_id=? AND state='reserved'").run(codeHash,now+600_000,receipt.reservation_id)
+          if(!updated.changes){db.exec('COMMIT');return null}
+          const marked=db.prepare('UPDATE free_trial_receipts SET used_at=? WHERE id=? AND used_at IS NULL').run(now,receiptId)
+          if(!marked.changes)throw Error('A criação grátis já foi preparada para entrega.')
+          db.exec('COMMIT');return {code,reservationId:String(receipt.reservation_id)}
+        }catch(error){db.exec('ROLLBACK');throw error}
+      }catch(error){
+        if(/unique|duplicate/i.test(error instanceof Error?error.message:''))continue
+        throw error
+      }
+    }
+    return null
+  }
+  async cancelDelivery(reservationId:string,receiptId:string,code:string){
+    const now=this.now(),codeHash=freeTrialCodeHash(code)
+    if(this.postgres){
+      await transaction(async client=>{
+        await client.query("UPDATE figuraria_free_trials SET state='reserved',delivery_code_hash=NULL,delivery_expires=NULL,reservation_expires=$1 WHERE reservation_id=$2 AND delivery_code_hash=$3 AND state='pending'",[now+3_600_000,reservationId,codeHash])
+        await client.query('UPDATE figuraria_free_trial_receipts SET used_at=NULL WHERE id=$1 AND reservation_id=$2',[receiptId,reservationId])
+      });return
+    }
+    const db=this.db!;db.exec('BEGIN IMMEDIATE')
+    try{db.prepare("UPDATE free_trials SET state='reserved',delivery_code_hash=NULL,delivery_expires=NULL,reservation_expires=? WHERE reservation_id=? AND delivery_code_hash=? AND state='pending'").run(now+3_600_000,reservationId,codeHash)
+      db.prepare('UPDATE free_trial_receipts SET used_at=NULL WHERE id=? AND reservation_id=?').run(receiptId,reservationId);db.exec('COMMIT')}
+    catch(error){db.exec('ROLLBACK');throw error}
+  }
+  async redeem(reservationId:string,codeHash:string,senderPhoneHash:string):Promise<boolean>{
+    const now=this.now()
+    if(this.postgres){
+      const result=await pool.query("UPDATE figuraria_free_trials SET state='spent',used_at=$1 WHERE reservation_id=$2 AND delivery_code_hash=$3 AND phone_hash=$4 AND state='pending' AND delivery_expires>$1 RETURNING phone_hash",[now,reservationId,codeHash,senderPhoneHash])
+      return Boolean(result.rowCount)
+    }
+    const result=this.db!.prepare("UPDATE free_trials SET state='spent',used_at=? WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='pending' AND delivery_expires>? RETURNING phone_hash")
+      .get(now,reservationId,codeHash,senderPhoneHash,now)
+    return Boolean(result)
+  }
+}
+
+let instance:FreeTrialStore|undefined
+export function freeTrialStore(){
+  if(!instance){
+    const driver=process.env.CAKTO_STORAGE_DRIVER||(process.env.CAKTO_DATABASE_PATH?'sqlite':process.env.NODE_ENV==='production'||process.env.DATABASE_URL?'postgres':'sqlite')
+    if(driver==='postgres'&&process.env.DATABASE_URL)instance=new FreeTrialStore({postgres:true})
+    else if(driver==='sqlite'&&process.env.NODE_ENV!=='production')instance=new FreeTrialStore({postgres:false,file:process.env.FREE_TRIAL_DATABASE_PATH||'.local-billing/free-trials.sqlite'})
+    else throw Error('Configure o armazenamento PostgreSQL do crédito grátis.')
+  }
+  return instance
+}

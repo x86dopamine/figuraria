@@ -6,6 +6,7 @@ import { transferRoute } from './transfers.ts'
 import { clientAddress } from './client-address.ts'
 import {isMediaEffect} from './effects.ts'
 import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,isChannelOwnerWallet,walletFromRequest} from './cakto.ts'
+import {freeTrialSessionFromRequest,freeTrialStore,FreeTrialAccessError,type FreeTrialReservation} from './free-trial-store.ts'
 
 const types = new Set([
   'image/png','image/jpeg','image/webp','image/gif','video/mp4','video/quicktime',
@@ -96,9 +97,12 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     crop={x:parts[0],y:parts[1],size:parts[2]}
   }
   const start=Number(url.searchParams.get('start')||0)
-  const paid=caktoReady()
   const wallet=walletFromRequest(req)
-  const access=paid?await caktoStore().status(wallet):undefined
+  let access
+  if(wallet){
+    try{access=await caktoStore().status(wallet)}
+    catch(error){if(caktoReady())throw error}
+  }
   const maxClip=access?.active?(access.lifetime?20:15):10
   const duration=Number(url.searchParams.get('duration')||10)
   if(!Number.isFinite(start)||start<0||start>3600||!Number.isFinite(duration)||duration<1||duration>maxClip) {
@@ -138,10 +142,16 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
   if(limits.size>=2000)limits.delete(limits.keys().next().value!)
   limits.set(key,recent)
   let reservation:string|undefined
-  if(paid&&!preview){
-    try{reservation=await caktoStore().reserve(wallet)}
+  let freeReservation:FreeTrialReservation|undefined
+  const freeSession=freeTrialSessionFromRequest(req)
+  if(!preview){
+    try{
+      if(access?.active)reservation=await caktoStore().reserve(wallet)
+      else freeReservation=await freeTrialStore().reserve(freeSession)
+    }
     catch(error){
       if(error instanceof CaktoCreditsError)reply(res,402,{error:error.message})
+      else if(error instanceof FreeTrialAccessError)reply(res,402,{error:error.message})
       else{console.error('Falha ao reservar crédito Cakto.');reply(res,503,{error:'A validação de créditos está temporariamente indisponível.'})}
       return true
     }
@@ -161,12 +171,14 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     } else {
       outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,maxDurationSeconds:maxClip,crop})
     }
-    const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs):undefined
+    const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs)
+      :freeReservation?await freeTrialStore().receipt(freeSession,freeReservation,outputs):undefined
     const channelOwner=Boolean(!preview&&reservation&&generationReceipt&&isChannelOwnerWallet(wallet))
     if(reservation){
       await caktoStore().finish(reservation,true,channelOwner?{wallet,receiptId:generationReceipt!,outputs}:undefined)
       reservation=undefined
     }
+    if(freeReservation){await freeTrialStore().finishReservation(freeReservation.id,true);freeReservation=undefined}
     reply(res,200,{generationReceipt,...(channelOwner?{channelPublication:{state:'queued',url:process.env.FIGURARIA_WHATSAPP_CHANNEL_URL||'https://whatsapp.com/channel/0029VbDx0HH7NoZsxiZuib3B'}}:{}),outputs:outputs.map(item=>({
       type:item.type,mime:item.mime,filename:preview?'previa.mp4':item.type==='sticker'?'figuraria.webp':
         item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4',
@@ -180,8 +192,11 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
   }finally{
     try{if(reservation)await caktoStore().finish(reservation,false)}
     catch{console.error('Falha ao liberar reserva de crédito Cakto.')}
-    finally{activeConversions--}
+    finally{
+      try{if(freeReservation)await freeTrialStore().finishReservation(freeReservation.id,false)}
+      catch{console.error('Falha ao liberar o crédito grátis reservado.')}
+      activeConversions--
+    }
   }
   return true
 }
-

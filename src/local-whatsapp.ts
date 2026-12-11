@@ -8,6 +8,7 @@ import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
+import {freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
@@ -74,6 +75,14 @@ export class LocalWhatsApp {
         await this.socket.chatModify({archive:true,lastMessages:refs},jid)
       },
       messageId:()=>generateMessageIDV2(this.requireSocket().user?.id),
+      authorizeFree:async(order,jid,ref)=>{
+        const alternate=ref.key.remoteJidAlt||''
+        const sender=alternate.endsWith('@s.whatsapp.net')?alternate.split('@')[0].split(':')[0]
+          :jid.endsWith('@s.whatsapp.net')?jid.split('@')[0].split(':')[0]:''
+        if(!order.trial_reservation||!/^[1-9]\d{7,14}$/.test(sender))return 'denied'
+        try{return await freeTrialStore().redeem(order.trial_reservation,order.hash,freeTrialPhoneHash(sender))?'authorized':'denied'}
+        catch{return 'unavailable'}
+      },
     },policy)
     soundProtocol()
   }
@@ -82,11 +91,11 @@ export class LocalWhatsApp {
   configure(paused:boolean,archive:boolean){
     this.orders.setSettings(paused,archive);this.state.paused=paused;this.flow.policy.archive=archive
   }
-  create(outputs:OrderFile[],duration:number){
+  create(outputs:OrderFile[],duration:number,freeDelivery?:{code:string,reservationId:string}){
     if(!this.ready()||!this.state.phone)throw Error('Entrega temporariamente indisponível. Tente novamente em instantes.')
-    const code=this.orders.create(outputs,duration)
+    const code=freeDelivery?this.orders.createFree(outputs,duration,freeDelivery.code,freeDelivery.reservationId):this.orders.create(outputs,duration)
     const link=new URL('https://wa.me/'+this.state.phone);link.searchParams.set('text',code)
-    return {code,url:link.href,statusAvailable:true}
+    return {code,url:link.href,statusAvailable:true,free:Boolean(freeDelivery)}
   }
   async sendText(phone:string,text:string){
     const normalized=phone.replace(/\D/g,'')
@@ -334,7 +343,7 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
 type OperatorBot=Pick<LocalWhatsApp,'state'|'orders'|'flow'|'connect'|'disconnect'|'configure'|'sendText'|'channelStatus'>
 type OperatorCaktoStore={
   createLifetimeCode():string|Promise<string>
-  simulatePurchase(plan:'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}):{code:string,expiresAt:number|null}|Promise<{code:string,expiresAt:number|null}>
+  simulatePurchase(plan:'pack_10'|'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}):{code:string,expiresAt:number|null}|Promise<{code:string,expiresAt:number|null}>
   simulateUpgrade(code:string,contacts:{phone?:string,email?:string}):{code:string,expiresAt:number|null}|Promise<{code:string,expiresAt:number|null}>
   deliverySummary():any[]|Promise<any[]>
   retryFailedDeliveries():number|Promise<number>
@@ -441,10 +450,10 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
           if(!contacts.phone&&!contacts.email)throw Error('Informe o telefone, o e-mail ou os dois para receber o código.')
           let result:{code:string,expiresAt:number|null}
           if(data?.plan==='vip_upgrade'){
-            if(typeof data?.code!=='string')throw Error('Informe o código de um Pacote 15 simulado ativo para testar o upgrade.')
+            if(typeof data?.code!=='string')throw Error('Informe o código de um pacote simulado ativo para testar o upgrade.')
             result=await getStore().simulateUpgrade(data.code,contacts)
-          }else if(data?.plan==='pack_15'||data?.plan==='vip_lifetime')result=await getStore().simulatePurchase(data.plan,contacts)
-          else throw Error('Escolha Pacote 15, VIP vitalício ou upgrade simulado.')
+          }else if(data?.plan==='pack_10'||data?.plan==='pack_15'||data?.plan==='vip_lifetime')result=await getStore().simulatePurchase(data.plan,contacts)
+          else throw Error('Escolha Pacote 10, Pacote 15 legado, VIP vitalício ou upgrade simulado.')
           setWalletCookie(req,res,result.code)
           json(res,200,{ok:true,simulated:true,...result});return true
         }
@@ -480,4 +489,3 @@ export async function operatorRoute(req:IncomingMessage,res:ServerResponse,url:U
   if(process.env.LOCAL_WHATSAPP_REMOTE_ADMIN!=='true')return false
   return remoteOperatorRoute(req,res,url)
 }
-

@@ -5,7 +5,7 @@ type Fetcher=(input:string|URL|Request,init?:RequestInit)=>Promise<Response>
 type Store=CaktoStore|PostgresCaktoStore
 type Sender={sendText(phone:string,text:string):Promise<unknown>}
 
-const planName=(plan:string)=>plan==='pack_15'?'Pacote 15':plan==='vip_upgrade'?'Upgrade para VIP vitalício':'VIP vitalício'
+const planName=(plan:string)=>plan==='pack_10'?'Pacote 10':plan==='pack_15'?'Pacote 15':plan==='vip_upgrade'?'Upgrade para VIP vitalício':'VIP vitalício'
 export async function sendAccessEmail(message:AccessEmail,fetcher:Fetcher=fetch){
   const apiKey=process.env.BREVO_API_KEY||'',senderEmail=process.env.BREVO_SENDER_EMAIL||''
   if(!apiKey||!/^\S+@\S+\.\S+$/.test(senderEmail))throw Error('Brevo não configurado.')

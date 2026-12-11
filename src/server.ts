@@ -8,6 +8,7 @@ import { ingest } from './flow.ts'
 import { validSignature } from './whatsapp.ts'
 import { operatorRoute, startLocalWhatsApp,localWhatsApp } from './local-whatsapp.ts'
 import {caktoRoute,caktoStore} from './cakto.ts'
+import {freeTrialRoute} from './free-trial.ts'
 import {startCaktoDeliveryWorker} from './cakto-delivery.ts'
 import {startChannelPublishingWorker} from './channel-publishing.ts'
 import {migrate} from './migrate.ts'
@@ -22,6 +23,7 @@ async function handleRequest(req:import('node:http').IncomingMessage,res:import(
       if (req.method === 'GET' && url.pathname === '/health') return reply(200,'OK')
       if (req.method === 'GET' && url.pathname === '/') url.pathname = '/criador.html'
       if (await operatorRoute(req,res,url)) return
+      if (await freeTrialRoute(req,res,url)) return
       if (await caktoRoute(req,res,url)) return
       if (await creatorRoute(req,res,url)) return
       if (url.pathname !== '/webhooks/whatsapp') {

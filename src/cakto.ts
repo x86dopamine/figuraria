@@ -48,7 +48,8 @@ const contactPayload=(code:string,plan:string,test:boolean,contacts:any):Deliver
 const channelPayload=(payload:DeliveryPayload,channel:DeliveryChannel)=>channel==='email'
   ?{code:payload.code,plan:payload.plan,test:payload.test,email:payload.email}
   :{code:payload.code,plan:payload.plan,test:payload.test,phone:payload.phone}
-const planName=(plan:string)=>plan==='pack_15'?'Pacote 15':plan==='vip_upgrade'?'Upgrade para VIP vitalício':'VIP vitalício'
+const planName=(plan:string)=>plan==='pack_10'?'Pacote 10':plan==='pack_15'?'Pacote 15':plan==='vip_upgrade'?'Upgrade para VIP vitalício':'VIP vitalício'
+const packageCredits=(plan:string)=>plan==='pack_15'?15:plan==='pack_10'?10:0
 export class CaktoCreditsError extends Error{
   constructor(message:string){super(message);this.name='CaktoCreditsError'}
 }
@@ -140,7 +141,7 @@ export class CaktoStore{
       this.db.exec('COMMIT');return raw
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
-  simulatePurchase(plan:'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}){
+  simulatePurchase(plan:'pack_10'|'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}){
     this.db.exec('BEGIN IMMEDIATE')
     try{
       const raw=this.createWallet(),expiresAt=permanentTestExpiry,wallet=hash(raw),id=`simulation:${token()}`
@@ -153,7 +154,7 @@ export class CaktoStore{
     this.db.exec('BEGIN IMMEDIATE')
     try{
       if(!this.hasWallet(raw))throw Error('Código de acesso inválido.')
-      const wallet=hash(raw),row=this.db.prepare("SELECT plan,expires_at FROM cakto_test_entitlements WHERE wallet=? AND expires_at>? AND plan='pack_15'").get(wallet,this.now()) as any
+      const wallet=hash(raw),row=this.db.prepare("SELECT plan,expires_at FROM cakto_test_entitlements WHERE wallet=? AND expires_at>? AND plan IN ('pack_10','pack_15')").get(wallet,this.now()) as any
       if(!row)throw Error('É necessário um pacote simulado ativo para simular o upgrade.')
       this.db.prepare("UPDATE cakto_test_entitlements SET plan='vip_lifetime' WHERE wallet=?").run(wallet)
       this.queueDelivery(`simulation-upgrade:${token()}`,contactPayload(raw,'vip_upgrade',false,contacts))
@@ -163,8 +164,8 @@ export class CaktoStore{
   upgradeEligible(raw:string){
     if(!this.hasWallet(raw))return false
     const wallet=hash(raw)
-    const paidPack=this.db.prepare("SELECT 1 FROM purchases WHERE wallet=? AND plan='pack_15' AND state='paid' LIMIT 1").get(wallet)
-    const testPack=this.db.prepare("SELECT 1 FROM cakto_test_entitlements WHERE wallet=? AND plan='pack_15' AND expires_at>? LIMIT 1").get(wallet,this.now())
+    const paidPack=this.db.prepare("SELECT 1 FROM purchases WHERE wallet=? AND plan IN ('pack_10','pack_15') AND state='paid' LIMIT 1").get(wallet)
+    const testPack=this.db.prepare("SELECT 1 FROM cakto_test_entitlements WHERE wallet=? AND plan IN ('pack_10','pack_15') AND expires_at>? LIMIT 1").get(wallet,this.now())
     const vip=this.db.prepare("SELECT 1 FROM purchases WHERE wallet=? AND plan='vip_lifetime' AND state='paid' LIMIT 1").get(wallet)||
       this.db.prepare('SELECT 1 FROM cakto_lifetime_grants WHERE wallet=?').get(wallet)||
       this.db.prepare("SELECT 1 FROM cakto_test_entitlements WHERE wallet=? AND plan='vip_lifetime' AND expires_at>?").get(wallet,this.now())
@@ -232,15 +233,16 @@ export class CaktoStore{
     if(!plan||data.status!=='paid'||data.currency!=='BRL'||!matchesPlanPrice(plan,data)||data.offer_type!=='main'||data.product?.type!=='unique')return 'ignored'
     if(typeof data.callback!=='string')return 'unmatched'
     const intent=this.db.prepare('SELECT wallet,plan,wallet_code_enc FROM checkout_intents WHERE callback=?').get(data.callback) as any
-    if(!intent||intent.plan!==plan.id)return 'unmatched'
-    const entitlementPlan=plan.id==='vip_upgrade'?'vip_lifetime':plan.id
+    const legacyIntent=plan.id==='pack_10'&&intent?.plan==='pack_15'
+    if(!intent||intent.plan!==plan.id&&!legacyIntent)return 'unmatched'
+    const entitlementPlan=plan.id==='vip_upgrade'?'vip_lifetime':intent.plan
     const result=this.db.prepare("INSERT INTO purchases(id,wallet,plan,state) VALUES(?,?,?,'paid') ON CONFLICT DO NOTHING").run(data.id,String(intent.wallet),entitlementPlan)
     const planId=data.smart_installment?.plan_id
     if(typeof planId==='string'&&planId.length>0&&planId.length<=200)this.db.prepare('INSERT OR IGNORE INTO cakto_installment_plans(plan_id,purchase_id) VALUES(?,?)').run(planId,data.id)
     const current=this.db.prepare('SELECT wallet,plan,state FROM purchases WHERE id=?').get(data.id) as any
     if(current?.state==='paid'&&current.wallet===intent.wallet&&current.plan===entitlementPlan&&intent.wallet_code_enc){
       const walletCode=decryptDelivery<{code:string}>(intent.wallet_code_enc,`${data.callback}:wallet`).code
-      const payload=contactPayload(walletCode,plan.id,false,data.customer)
+      const payload=contactPayload(walletCode,entitlementPlan,false,data.customer)
       if(payload.email||payload.phone){
         this.queueDelivery(data.id,payload)
         this.db.prepare('UPDATE checkout_intents SET wallet_code_enc=NULL WHERE callback=?').run(data.callback)
@@ -255,8 +257,8 @@ export class CaktoStore{
     const grant=this.db.prepare('SELECT 1 FROM cakto_lifetime_grants WHERE wallet=?').get(wallet)
     const simulation=this.db.prepare('SELECT plan,expires_at,used,(SELECT count(*) FROM cakto_test_conversions c WHERE c.wallet=t.wallet AND c.state=\'reserved\' AND c.created>?) AS reserved FROM cakto_test_entitlements t WHERE wallet=? AND expires_at>?').get(now-600000,wallet,now) as any
     const lifetime=rows.some(x=>x.plan==='vip_lifetime')||Boolean(grant)||simulation?.plan==='vip_lifetime'
-    const credits=rows.filter(x=>x.plan==='pack_15').reduce((n,x)=>n+Math.max(0,15-Number(x.used)-Number(x.reserved)),0)
-    const testCredits=simulation?.plan==='pack_15'?Math.max(0,15-Number(simulation.used)-Number(simulation.reserved)):0
+    const credits=rows.reduce((n,x)=>n+Math.max(0,packageCredits(String(x.plan))-Number(x.used)-Number(x.reserved)),0)
+    const testCredits=simulation?Math.max(0,packageCredits(String(simulation.plan))-Number(simulation.used)-Number(simulation.reserved)):0
     const totalCredits=credits+testCredits
     return {active:lifetime||totalCredits>0,lifetime,credits:lifetime?null:totalCredits,simulated:false,testExpiresAt:null,upgradeEligible:this.upgradeEligible(raw)}
   }
@@ -265,7 +267,7 @@ export class CaktoStore{
     this.db.exec('BEGIN IMMEDIATE')
     try{
       const wallet=hash(raw),now=this.now()
-      const row=this.db.prepare(`SELECT p.id FROM purchases p WHERE wallet=? AND state='paid' AND (plan='vip_lifetime' OR (plan='pack_15' AND used+(SELECT count(*) FROM conversions c WHERE c.purchase_id=p.id AND c.state='reserved' AND c.created>?)<15)) ORDER BY CASE plan WHEN 'vip_lifetime' THEN 0 ELSE 1 END LIMIT 1`).get(wallet,now-600000) as any
+      const row=this.db.prepare(`SELECT p.id FROM purchases p WHERE wallet=? AND state='paid' AND (plan='vip_lifetime' OR (plan IN ('pack_10','pack_15') AND used+(SELECT count(*) FROM conversions c WHERE c.purchase_id=p.id AND c.state='reserved' AND c.created>?)<CASE plan WHEN 'pack_10' THEN 10 ELSE 15 END)) ORDER BY CASE plan WHEN 'vip_lifetime' THEN 0 ELSE 1 END LIMIT 1`).get(wallet,now-600000) as any
       if(!row){
         if(this.db.prepare('SELECT 1 FROM cakto_lifetime_grants WHERE wallet=?').get(wallet)){
           const id=token();this.db.prepare("INSERT INTO cakto_grant_conversions VALUES(?,?,'reserved',?)").run(id,wallet,now)
@@ -273,7 +275,7 @@ export class CaktoStore{
         }
         const simulation=this.db.prepare(`SELECT plan,used,(SELECT count(*) FROM cakto_test_conversions c WHERE c.wallet=t.wallet AND c.state='reserved' AND c.created>?) AS reserved
           FROM cakto_test_entitlements t WHERE wallet=? AND expires_at>?`).get(now-600000,wallet,now) as any
-        if(simulation&&(simulation.plan==='vip_lifetime'||Number(simulation.used)+Number(simulation.reserved)<15)){
+        if(simulation&&(simulation.plan==='vip_lifetime'||Number(simulation.used)+Number(simulation.reserved)<packageCredits(String(simulation.plan)))){
           const id=token();this.db.prepare("INSERT INTO cakto_test_conversions VALUES(?,?,'reserved',?)").run(id,wallet,now)
           this.db.exec('COMMIT');return `test:${id}`
         }
@@ -290,7 +292,7 @@ export class CaktoStore{
       if(id.startsWith('test:')){
         const key=id.slice(5),row=this.db.prepare("SELECT wallet FROM cakto_test_conversions WHERE id=? AND state='reserved'").get(key) as any
         if(row){this.db.prepare('UPDATE cakto_test_conversions SET state=? WHERE id=?').run(success?'completed':'released',key)
-          if(success){this.db.prepare("UPDATE cakto_test_entitlements SET used=used+1 WHERE wallet=? AND plan='pack_15' AND expires_at>?").run(row.wallet,this.now())
+          if(success){this.db.prepare("UPDATE cakto_test_entitlements SET used=used+1 WHERE wallet=? AND plan IN ('pack_10','pack_15') AND expires_at>?").run(row.wallet,this.now())
             if(channelPost)this.queueChannelPost(channelPost)} }
         this.db.exec('COMMIT');return
       }
@@ -407,7 +409,7 @@ export class PostgresCaktoStore{
       return raw
     })
   }
-  async simulatePurchase(plan:'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}){
+  async simulatePurchase(plan:'pack_10'|'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}){
     return this.persist(async()=>{
       await this.ready
       const raw=token(),wallet=hash(raw),now=Date.now(),expiresAt=permanentTestExpiry,id=`simulation:${token()}`
@@ -427,7 +429,7 @@ export class PostgresCaktoStore{
       const wallet=hash(raw),now=Date.now(),id=`simulation-upgrade:${token()}`
       const payload=contactPayload(raw,'vip_upgrade',false,contacts)
       return transaction(async client=>{
-        const result=await client.query<{expires_at:number}>("UPDATE cakto_test_entitlements SET plan='vip_lifetime' WHERE wallet=$1 AND plan='pack_15' AND expires_at>$2 RETURNING expires_at",[wallet,now])
+        const result=await client.query<{expires_at:number}>("UPDATE cakto_test_entitlements SET plan='vip_lifetime' WHERE wallet=$1 AND plan IN ('pack_10','pack_15') AND expires_at>$2 RETURNING expires_at",[wallet,now])
         const row=result.rows[0]
         if(!row)throw new CaktoCreditsError('É necessário um pacote simulado ativo para simular o upgrade.')
         await this.enqueueDelivery(client,id,payload,now)
@@ -461,7 +463,7 @@ export class PostgresCaktoStore{
     return this.persist(async()=>{
       await this.ready
       const wallet=hash(raw),now=Date.now()
-      const result=await pool.query("SELECT (EXISTS(SELECT 1 FROM cakto_purchases WHERE wallet=$1 AND plan='pack_15' AND state='paid') OR EXISTS(SELECT 1 FROM cakto_test_entitlements WHERE wallet=$1 AND plan='pack_15' AND expires_at>$2)) AS pack, (EXISTS(SELECT 1 FROM cakto_purchases WHERE wallet=$1 AND plan='vip_lifetime' AND state='paid') OR EXISTS(SELECT 1 FROM cakto_lifetime_grants WHERE wallet=$1) OR EXISTS(SELECT 1 FROM cakto_test_entitlements WHERE wallet=$1 AND plan='vip_lifetime' AND expires_at>$2)) AS vip",[wallet,now])
+      const result=await pool.query("SELECT (EXISTS(SELECT 1 FROM cakto_purchases WHERE wallet=$1 AND plan IN ('pack_10','pack_15') AND state='paid') OR EXISTS(SELECT 1 FROM cakto_test_entitlements WHERE wallet=$1 AND plan IN ('pack_10','pack_15') AND expires_at>$2)) AS pack, (EXISTS(SELECT 1 FROM cakto_purchases WHERE wallet=$1 AND plan='vip_lifetime' AND state='paid') OR EXISTS(SELECT 1 FROM cakto_lifetime_grants WHERE wallet=$1) OR EXISTS(SELECT 1 FROM cakto_test_entitlements WHERE wallet=$1 AND plan='vip_lifetime' AND expires_at>$2)) AS vip",[wallet,now])
       return Boolean(result.rows[0]?.pack&&!result.rows[0]?.vip)
     })
   }
@@ -532,8 +534,9 @@ export class PostgresCaktoStore{
       if(typeof data.callback!=='string')return 'unmatched'
       const intent=await pool.query<{wallet:string,plan:string,wallet_code_enc:string|null}>('SELECT wallet,plan,wallet_code_enc FROM cakto_checkout_intents WHERE callback=$1',[data.callback])
       const matched=intent.rows[0]
-      if(!matched||matched.plan!==plan.id)return 'unmatched'
-      const entitlementPlan=plan.id==='vip_upgrade'?'vip_lifetime':plan.id
+      const legacyIntent=plan.id==='pack_10'&&matched?.plan==='pack_15'
+      if(!matched||matched.plan!==plan.id&&!legacyIntent)return 'unmatched'
+      const entitlementPlan=plan.id==='vip_upgrade'?'vip_lifetime':matched.plan
       return transaction(async client=>{
         const result=await client.query('INSERT INTO cakto_purchases(id,wallet,plan,state) VALUES($1,$2,$3,\'paid\') ON CONFLICT DO NOTHING RETURNING id',[data.id,matched.wallet,entitlementPlan])
         const planId=data.smart_installment?.plan_id
@@ -542,7 +545,7 @@ export class PostgresCaktoStore{
         const row=current.rows[0]
         if(row?.state==='paid'&&row.wallet===matched.wallet&&row.plan===entitlementPlan&&matched.wallet_code_enc){
           const code=decryptDelivery<{code:string}>(matched.wallet_code_enc,`${data.callback}:wallet`).code
-          const payload=contactPayload(code,plan.id,false,data.customer)
+          const payload=contactPayload(code,entitlementPlan,false,data.customer)
           if(payload.email||payload.phone){
             await this.enqueueDelivery(client,data.id,payload)
             await client.query('UPDATE cakto_checkout_intents SET wallet_code_enc=NULL WHERE callback=$1',[data.callback])
@@ -569,8 +572,8 @@ export class PostgresCaktoStore{
       ])
       const simulationRow=simulation.rows[0]
       const lifetime=rows.some(x=>x.plan==='vip_lifetime')||Boolean(grant.rowCount)||simulationRow?.plan==='vip_lifetime'
-      const credits=rows.filter(x=>x.plan==='pack_15').reduce((n,x)=>n+Math.max(0,15-Number(x.used)-Number(x.reserved)),0)
-      const testCredits=simulationRow?.plan==='pack_15'?Math.max(0,15-Number(simulationRow.used)-Number(simulationRow.reserved)):0
+      const credits=rows.reduce((n,x)=>n+Math.max(0,packageCredits(String(x.plan))-Number(x.used)-Number(x.reserved)),0)
+      const testCredits=simulationRow?Math.max(0,packageCredits(String(simulationRow.plan))-Number(simulationRow.used)-Number(simulationRow.reserved)):0
       const totalCredits=credits+testCredits
       return {active:lifetime||totalCredits>0,lifetime,credits:lifetime?null:totalCredits,simulated:false,testExpiresAt:null,upgradeEligible:await this.upgradeEligible(raw)}
     })
@@ -585,7 +588,7 @@ export class PostgresCaktoStore{
           (COUNT(*) FILTER (WHERE state='reserved' AND created>$2))::integer AS count
           FROM cakto_conversions WHERE purchase_id=ANY($1::text[]) GROUP BY purchase_id`,[purchases.rows.map(x=>x.id),now-600000])
         const counts=new Map(reserved.rows.map(x=>[x.purchase_id,Number(x.count)]))
-        const purchase=purchases.rows.find(x=>x.plan==='vip_lifetime'||Number(x.used)+(counts.get(x.id)||0)<15)
+        const purchase=purchases.rows.find(x=>x.plan==='vip_lifetime'||Number(x.used)+(counts.get(x.id)||0)<packageCredits(x.plan))
         if(purchase){
           const id=token()
           await client.query("INSERT INTO cakto_conversions(id,wallet,purchase_id,state,created) VALUES($1,$2,$3,'reserved',$4)",[id,wallet,purchase.id,now])
@@ -597,7 +600,7 @@ export class PostgresCaktoStore{
         const test=simulation.rows[0]
         if(test){
           const count=await client.query<{n:number}>("SELECT count(*)::integer AS n FROM cakto_test_conversions WHERE wallet=$1 AND state='reserved' AND created>$2",[wallet,now-600000])
-          if(test.plan==='vip_lifetime'||Number(test.used)+Number(count.rows[0]?.n||0)<15){const id=token();await client.query("INSERT INTO cakto_test_conversions(id,wallet,state,created) VALUES($1,$2,'reserved',$3)",[id,wallet,now]);return `test:${id}`}
+          if(test.plan==='vip_lifetime'||Number(test.used)+Number(count.rows[0]?.n||0)<packageCredits(test.plan)){const id=token();await client.query("INSERT INTO cakto_test_conversions(id,wallet,state,created) VALUES($1,$2,'reserved',$3)",[id,wallet,now]);return `test:${id}`}
         }
         throw new CaktoCreditsError('Seus créditos acabaram. Escolha um plano para continuar.')
       }))
@@ -609,7 +612,7 @@ export class PostgresCaktoStore{
         if(id.startsWith('test:')){
           const key=id.slice(5),result=await client.query<{wallet:string}>("SELECT wallet FROM cakto_test_conversions WHERE id=$1 AND state='reserved' FOR UPDATE",[key]),row=result.rows[0]
           if(row){await client.query('UPDATE cakto_test_conversions SET state=$1 WHERE id=$2',[success?'completed':'released',key])
-            if(success){await client.query("UPDATE cakto_test_entitlements SET used=used+1 WHERE wallet=$1 AND plan='pack_15' AND expires_at>$2",[row.wallet,Date.now()])
+            if(success){await client.query("UPDATE cakto_test_entitlements SET used=used+1 WHERE wallet=$1 AND plan IN ('pack_10','pack_15') AND expires_at>$2",[row.wallet,Date.now()])
               if(channelPost)await this.enqueueChannelPost(client,channelPost)} }
           return
         }
@@ -708,7 +711,9 @@ export async function caktoRoute(req:IncomingMessage,res:ServerResponse,url:URL)
     res.setHeader('Set-Cookie',`figuraria_wallet=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secure?'; Secure':''}`)
     json(res,200,{loggedOut:true});return true
   }
-  if(!caktoReady()){json(res,503,{error:'O checkout ainda está sendo configurado.'});return true}
+  if(!caktoReady()&&!['/api/cakto/access','/api/cakto/restore'].includes(url.pathname)){
+    json(res,503,{error:'O checkout ainda está sendo configurado.'});return true
+  }
   if(url.pathname==='/webhooks/cakto'){
     if(req.method!=='POST'){json(res,405,{error:'Método inválido.'});return true}
     let raw:Buffer
@@ -750,7 +755,7 @@ export async function caktoRoute(req:IncomingMessage,res:ServerResponse,url:URL)
     if(url.pathname==='/api/cakto/upgrade'){
       if(!caktoUpgradeReady()){json(res,503,{error:'O upgrade VIP ainda está sendo configurado.'});return true}
       const raw=walletFromRequest(req)
-      if(!await caktoStore().upgradeEligible(raw)){json(res,409,{error:'O upgrade fica disponível para uma carteira com compra ativa do Pacote 15 e sem VIP.'});return true}
+      if(!await caktoStore().upgradeEligible(raw)){json(res,409,{error:'O upgrade fica disponível para uma carteira com pacote ativo e sem VIP.'});return true}
       const offer=caktoUpgradeOffer(),target=new URL(offer.url)
       target.searchParams.set('callback',await caktoStore().intent(raw,offer.id))
       json(res,201,{url:target.href});return true
@@ -768,4 +773,3 @@ export async function caktoRoute(req:IncomingMessage,res:ServerResponse,url:URL)
   }
   return true
 }
-

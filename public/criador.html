@@ -199,6 +199,26 @@
     </div>
     <p class="account-message" id="billing-status" role="status" aria-live="polite" hidden></p>
   </aside>
+  <dialog class="free-trial-dialog" id="free-trial-dialog" aria-labelledby="free-trial-title">
+    <form id="free-trial-form" novalidate>
+      <button class="free-trial-close" id="free-trial-close" type="button" aria-label="Fechar">×</button>
+      <p class="free-trial-kicker">Uma criação por sua conta</p>
+      <h2 id="free-trial-title">Experimente grátis</h2>
+      <p class="free-trial-copy">Confirme seu WhatsApp para ativar 1 crédito grátis. Você não precisa comprar um plano.</p>
+      <div id="free-trial-phone-step">
+        <label for="free-trial-phone">Número com DDI e DDD</label>
+        <input id="free-trial-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="55 85 99999-9999" required>
+        <button class="free-trial-submit" id="free-trial-send" type="submit">Enviar código pelo WhatsApp</button>
+      </div>
+      <div id="free-trial-code-step" hidden>
+        <label for="free-trial-code">Código de confirmação de 8 números</label>
+        <input id="free-trial-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8">
+        <button class="free-trial-submit" id="free-trial-verify" type="submit">Confirmar e ativar crédito</button>
+        <button class="free-trial-back" id="free-trial-back" type="button">Trocar número</button>
+      </div>
+      <p class="free-trial-feedback" id="free-trial-feedback" role="status" aria-live="polite"></p>
+      <p class="free-trial-privacy">O número é usado para confirmar o crédito e permitir que o bot entregue a figurinha a você.</p>
+    </form>
+  </dialog>
 </body>
 </html>
-

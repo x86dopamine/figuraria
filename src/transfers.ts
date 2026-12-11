@@ -1,9 +1,10 @@
 import { createHash, randomInt } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import {caktoReady,caktoStore,walletFromRequest} from './cakto.ts'
+import {caktoStore,walletFromRequest} from './cakto.ts'
 import { pool } from './db.ts'
 import { localWhatsApp,localWhatsAppEnabled } from './local-whatsapp.ts'
 import { clientAddress } from './client-address.ts'
+import { freeTrialSessionFromRequest,freeTrialStore } from './free-trial-store.ts'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const recentTransfers = new Map<string, number[]>()
@@ -105,10 +106,11 @@ export async function transferRoute(req: IncomingMessage, res: ServerResponse, u
         statusChecks.set(key,{start:now,count:1})
       }
       const data=await body(req,1024)
-      if(typeof data?.code!=='string'||!/^FIG-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(data.code)){
+      if(typeof data?.code!=='string'||!(/^(?:FIG-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}|[A-HJ-NP-Z0-9]{3}-[A-HJ-NP-Z0-9]{3})$/i.test(data.code.trim()))){
         json(res,400,{error:'Código inválido.'});return true
       }
-      json(res,200,localWhatsAppEnabled()?localWhatsApp()?.orders.publicStatus(data.code)??{state:'unavailable'}:{state:'unavailable'})
+      const code=data.code.trim().toUpperCase()
+      json(res,200,localWhatsAppEnabled()?localWhatsApp()?.orders.publicStatus(code)??{state:'unavailable'}:{state:'unavailable'})
     }catch{json(res,400,{error:'Não foi possível consultar o código.'})}
     return true
   }
@@ -145,12 +147,24 @@ export async function transferRoute(req: IncomingMessage, res: ServerResponse, u
       json(res, 400, { error: error instanceof Error ? error.message : 'Confira os arquivos da figurinha.' })
       return true
     }
-    if(caktoReady()&&!await caktoStore().validReceipt(walletFromRequest(req),data.generationReceipt,parsed.outputs)){
-      json(res,403,{error:'Crie a figurinha pelo editor antes de preparar o envio.'});return true
+    const wallet=walletFromRequest(req)
+    const paidReceipt=Boolean(wallet&&await caktoStore().validReceipt(wallet,data.generationReceipt,parsed.outputs))
+    let freeDelivery:{code:string,reservationId:string}|null=null
+    if(!paidReceipt){
+      const session=freeTrialSessionFromRequest(req)
+      if(session)freeDelivery=await freeTrialStore().beginDelivery(session,data.generationReceipt,parsed.outputs)
+      if(!freeDelivery){json(res,403,{error:'Confirme seu número e use o crédito grátis disponível ou escolha um plano pago.'});return true}
+      if(!local){
+        if(typeof data.generationReceipt==='string')await freeTrialStore().cancelDelivery(freeDelivery.reservationId,data.generationReceipt,freeDelivery.code)
+        json(res,503,{error:'A entrega grátis pelo WhatsApp está temporariamente indisponível.'});return true
+      }
     }
     if(local){
-      try{json(res,201,localWhatsApp()!.create(parsed.outputs,Number(data?.duration)||5))}
-      catch(error){json(res,503,{error:error instanceof Error?error.message:'Entrega temporariamente indisponível.'})}
+      try{json(res,201,localWhatsApp()!.create(parsed.outputs,Number(data?.duration)||5,freeDelivery||undefined))}
+      catch(error){
+        if(freeDelivery&&typeof data.generationReceipt==='string')await freeTrialStore().cancelDelivery(freeDelivery.reservationId,data.generationReceipt,freeDelivery.code)
+        json(res,503,{error:error instanceof Error?error.message:'Entrega temporariamente indisponível.'})
+      }
       return true
     }
     await pool.query('DELETE FROM sticker_transfers WHERE expires_at<=now()')

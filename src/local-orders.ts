@@ -3,10 +3,13 @@ import { createHash, randomBytes } from 'node:crypto'
 
 export type OrderFile={type:'sticker'|'audio'|'video',mime:string,bytes:Buffer}
 export type MessageRef={key:{id:string,remoteJid:string,remoteJidAlt?:string,fromMe?:boolean,participant?:string},messageTimestamp:number}
-export type Order={hash:string,state:string,created:number,expires:number,sticker:Uint8Array|null,audio:Uint8Array|null,
+export type Order={hash:string,state:string,created:number,expires:number,sticker:Uint8Array|null,audio:Uint8Array|null,trial_reservation:string|null,
   requester:string|null,inbound:string|null,inbound_time:number|null,outbound:string|null,outbound_time:number|null,
   personal:number,duration:number,error:string|null}
-export const localCode=(value:string)=>/^FIG-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/i.test(value.trim())?value.trim().toUpperCase():null
+export const localCode=(value:string)=>{
+  const code=value.trim().toUpperCase()
+  return /^FIG-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(code)||/^[A-HJ-NP-Z0-9]{3}-[A-HJ-NP-Z0-9]{3}$/.test(code)?code:null
+}
 const hashCode=(code:string)=>createHash('sha256').update(code).digest('hex')
 
 export class LocalOrders {
@@ -18,8 +21,10 @@ export class LocalOrders {
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;
       CREATE TABLE IF NOT EXISTS orders(hash TEXT PRIMARY KEY,state TEXT NOT NULL,created INTEGER NOT NULL,
         expires INTEGER NOT NULL,sticker BLOB,audio BLOB,requester TEXT,inbound TEXT,inbound_time INTEGER,
-        outbound TEXT UNIQUE,outbound_time INTEGER,personal INTEGER NOT NULL DEFAULT 0,duration REAL NOT NULL,error TEXT);
+        outbound TEXT UNIQUE,outbound_time INTEGER,personal INTEGER NOT NULL DEFAULT 0,duration REAL NOT NULL,error TEXT,trial_reservation TEXT);
       CREATE INDEX IF NOT EXISTS orders_requester ON orders(requester);`)
+    const orderColumns=new Set(this.db.prepare('PRAGMA table_info(orders)').all().map((x:any)=>x.name))
+    if(!orderColumns.has('trial_reservation'))this.db.exec('ALTER TABLE orders ADD COLUMN trial_reservation TEXT')
     this.db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
     this.db.exec(`CREATE TABLE IF NOT EXISTS order_notices(event_hash TEXT PRIMARY KEY,requester TEXT NOT NULL,
       outbound TEXT NOT NULL UNIQUE,created INTEGER NOT NULL);
@@ -51,6 +56,18 @@ export class LocalOrders {
       .run(hashCode(code),this.now(),this.now()+600_000,sticker,audio,Math.max(1,Math.min(20,Number(duration)||5)))
     return code
   }
+  createFree(outputs:OrderFile[],duration:number,code:string,reservationId:string){
+    this.purge()
+    if(!/^[A-HJ-NP-Z0-9]{3}-[A-HJ-NP-Z0-9]{3}$/.test(code)||!reservationId)throw Error('Código grátis inválido.')
+    const count=this.db.prepare("SELECT count(*) AS count,coalesce(sum(length(sticker)+coalesce(length(audio),0)),0) AS bytes FROM orders WHERE state='pending'").get()!
+    const sticker=outputs.find(x=>x.type==='sticker')?.bytes
+    const audio=outputs.find(x=>x.type==='audio')?.bytes??null
+    if(!sticker)throw Error('Crie a figurinha antes de preparar a entrega.')
+    if(Number(count.count)>=50||Number(count.bytes)+sticker.length+(audio?.length??0)>64*1024*1024)throw Error('Há muitos pedidos aguardando. Tente novamente em alguns minutos.')
+    this.db.prepare("INSERT INTO orders(hash,state,created,expires,sticker,audio,duration,trial_reservation) VALUES(?,'pending',?,?,?,?,?,?)")
+      .run(hashCode(code),this.now(),this.now()+600_000,sticker,audio,Math.max(1,Math.min(20,Number(duration)||5)),reservationId)
+    return code
+  }
   find(code:string){return this.db.prepare('SELECT * FROM orders WHERE hash=?').get(hashCode(code)) as unknown as Order|undefined}
   publicStatus(code:string){
     const order=this.db.prepare('SELECT state,expires FROM orders WHERE hash=?').get(hashCode(code))
@@ -73,6 +90,10 @@ export class LocalOrders {
     return this.db.prepare(`UPDATE orders SET state='preparing',requester=?,inbound=?,inbound_time=?
       WHERE hash=? AND state='pending' AND expires>? RETURNING *`)
       .get(jid,JSON.stringify(ref.key),ref.messageTimestamp,hashCode(code),this.now()) as unknown as Order|undefined
+  }
+  releaseClaim(order:Order){
+    return this.db.prepare("UPDATE orders SET state='pending',requester=NULL,inbound=NULL,inbound_time=NULL,personal=0 WHERE hash=? AND state='preparing'")
+      .run(order.hash).changes>0
   }
   attempted(order:Order,id:string,time:number){
     this.db.prepare("UPDATE orders SET state='attempted',outbound=?,outbound_time=? WHERE hash=?").run(id,time,order.hash)
@@ -110,6 +131,7 @@ export type LocalTransport={
   relay(jid:string,content:unknown,id:string):Promise<void>,
   archive(jid:string,refs:MessageRef[]):Promise<void>,
   messageId():string,
+  authorizeFree?(order:Order,jid:string,ref:MessageRef):Promise<'authorized'|'denied'|'unavailable'>,
 }
 export type LocalPolicy={archive:boolean,perFiveMinutes:number,daily:number,minIntervalMs:number,excluded:Set<string>}
 export const defaultPolicy:LocalPolicy={archive:true,perFiveMinutes:10,daily:200,minIntervalMs:1200,excluded:new Set()}
@@ -162,6 +184,13 @@ export class LocalOrderFlow {
         if(this.orders.recent(jid)>=this.policy.perFiveMinutes||this.orders.today()>=this.policy.daily)return false
         const order=this.orders.claim(code!,jid,ref)
         if(!order)return false
+        if(current.trial_reservation){
+          if(!this.io.authorizeFree){this.orders.releaseClaim(order);return false}
+          let authorization:'authorized'|'denied'|'unavailable'
+          try{authorization=await this.io.authorizeFree(order,jid,ref)}catch{authorization='unavailable'}
+          if(authorization==='denied'){this.orders.releaseClaim(order);return await this.replyFreeDenied(jid,ref)}
+          if(authorization!=='authorized'){this.orders.releaseClaim(order);return false}
+        }
         if((this.recentPersonal.get(jid)??0)>=ref.messageTimestamp)this.orders.personalActivity(jid,ref.messageTimestamp)
         try {
           const content=await this.io.prepare(order)
@@ -188,7 +217,8 @@ export class LocalOrderFlow {
     if(this.orders.recent(jid)>=this.policy.perFiveMinutes||this.orders.today()>=this.policy.daily)return false
     const delivered=['delivered','kept','archived','archive_failed'].includes(order.state)
     const processing=['preparing','attempted','waiting'].includes(order.state)
-    const text=delivered?'Figurinha já resgatada. Este código é de uso único. Para fazer outra, crie uma nova figurinha no site.'
+    const text=order.trial_reservation&&delivered?'Seu crédito grátis já foi usado. Para criar outra figurinha, escolha um plano pago no site.'
+      :delivered?'Figurinha já resgatada. Este código é de uso único. Para fazer outra, crie uma nova figurinha no site.'
       :processing?'Este código já está em uso. Aguarde a entrega e confira sua conversa. Cada código é de uso único.'
       :'Este código já foi utilizado e não pode ser reenviado. Confira sua conversa antes de criar outra figurinha no site.'
     const id=this.io.messageId()
@@ -197,6 +227,15 @@ export class LocalOrderFlow {
     if(delay>0)await this.wait(delay)
     this.lastSend=this.orders.now()
     try{await this.io.relay(jid,{extendedTextMessage:{text}},id);return true}catch{return false}
+  }
+  private async replyFreeDenied(jid:string,ref:MessageRef){
+    if(this.orders.recent(jid)>=this.policy.perFiveMinutes||this.orders.today()>=this.policy.daily)return false
+    const id=this.io.messageId()
+    if(!this.orders.recordNotice(jid,ref,id))return false
+    const delay=this.policy.minIntervalMs-(this.orders.now()-this.lastSend)
+    if(delay>0)await this.wait(delay)
+    this.lastSend=this.orders.now()
+    try{await this.io.relay(jid,{extendedTextMessage:{text:'Este código grátis só funciona uma vez e no número que você confirmou no site.'}},id);return true}catch{return false}
   }
   receipt(id:string,status:number){return this.serial(async()=>{
     const order=this.orders.byId(id)

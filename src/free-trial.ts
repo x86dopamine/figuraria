@@ -1,7 +1,7 @@
 import { randomInt, randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { clientAddress } from './client-address.ts'
-import { freeTrialHash, freeTrialPhoneHash, freeTrialStore } from './free-trial-store.ts'
+import { freeTrialCodeHash,freeTrialHash, freeTrialPhoneHash, freeTrialStore } from './free-trial-store.ts'
 import { localWhatsApp, localWhatsAppEnabled } from './local-whatsapp.ts'
 
 const json=(res:ServerResponse,status:number,data:unknown)=>{
@@ -38,14 +38,18 @@ export async function freeTrialRoute(req:IncomingMessage,res:ServerResponse,url:
     if(req.method!=='GET'){json(res,405,{error:'Método inválido.'});return true}
     try{
       const session=/(?:^|;\s*)figuraria_free_trial=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1]||''
-      const store=freeTrialStore(),status=await store.status(session)
+      const store=freeTrialStore();let status=await store.status(session)
       let deliveryCode='',whatsappUrl=''
       if(status.state==='pending'){
-        const hadStoredCode=Boolean(status.deliveryCode)
         const recovered=await store.recoverPendingDelivery(session)
         if(recovered){
           const bot=localWhatsApp()
-          if(!bot||hadStoredCode||bot.recoverFreeDeliveryCode(recovered.reservationId,recovered.code)){
+          const localOrder=bot?.recoverFreeDeliveryCode(recovered.reservationId,recovered.code)
+            ||bot?.hasFreeDeliveryOrder(recovered.reservationId)||false
+          if(bot&&!recovered.mediaAvailable&&!localOrder){
+            if(await store.restoreCreditIfMediaMissing(session,recovered.reservationId,freeTrialCodeHash(recovered.code)))
+              status=await store.status(session)
+          }else{
             deliveryCode=recovered.code
             const phone=(bot?.state.phone||'').replace(/\D/g,'')
             if(/^[1-9]\d{7,14}$/.test(phone)){
@@ -97,3 +101,4 @@ export async function freeTrialRoute(req:IncomingMessage,res:ServerResponse,url:
     return true
   }
 }
+

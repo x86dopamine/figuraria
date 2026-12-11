@@ -42,6 +42,9 @@ export async function processChannelPost(store:Store,sender:Sender){
     const detail=describeChannelError(error)
     console.warn(`[canal] ${detail}`)
     await store.finishChannelPost(job.id,false,detail)
+  }finally{
+    job.sticker?.fill(0)
+    job.audio?.fill(0)
   }
   return true
 }

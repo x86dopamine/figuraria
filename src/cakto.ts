@@ -21,7 +21,7 @@ function channelAutomationContent(request:ChannelAutomationRequest){
   if(!request.eventId||request.eventId.length>512)throw new CaktoCreditsError('Evento de Canal inválido.')
   const generationReceipt=`automation:${request.source}:${hash(request.eventId)}`
   const sticker=request.source!=='channel-promo'&&request.sticker?Buffer.from(request.sticker):null
-  const stickerLimit=request.source==='channel-mirror'?1_000_000:500_000
+  const stickerLimit=sticker?.includes(Buffer.from('ANMF'))?500_000:100_000
   const audio=request.source==='channel-mirror'&&request.audio?Buffer.from(request.audio):null
   const audioDuration=request.source==='channel-mirror'&&Number.isFinite(request.duration)?Math.max(0,Math.min(600,Math.round(Number(request.duration)))):0
   const text=request.source==='channel-promo'&&typeof request.text==='string'?request.text.trim():null

@@ -10,6 +10,7 @@ import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
 import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
+import {normalizeStickerAudio,optimizeChannelSticker} from './media.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 const mirrorSourceChannelInvites=['0029VbE0ZAv23n3dyNsfrD30','0029Vb9YXh14SpkDTAStY50P'] as const
@@ -249,6 +250,10 @@ function channelBytes(value:any):Buffer|undefined{
 function safeNewsletterMediaURL(media:any):URL{
   const isAllowed=(url:URL)=>url.protocol==='https:'&&!url.username&&!url.password&&
     (!url.port||url.port==='443')&&(url.hostname==='whatsapp.net'||url.hostname.endsWith('.whatsapp.net'))
+  const directPath=typeof media?.directPath==='string'?media.directPath:''
+  if(directPath.startsWith('/')&&!directPath.startsWith('//')&&!directPath.includes('\\')){
+    return new URL(directPath,'https://mmg.whatsapp.net')
+  }
   const mediaUrl=typeof media?.url==='string'?media.url:''
   if(mediaUrl){
     try{
@@ -256,11 +261,7 @@ function safeNewsletterMediaURL(media:any):URL{
       if(isAllowed(parsed)&&parsed.hostname!=='a.whatsapp.net'&&parsed.pathname!=='/')return parsed
     }catch{}
   }
-  const directPath=typeof media?.directPath==='string'?media.directPath:''
-  if(!directPath.startsWith('/')||directPath.startsWith('//')||directPath.includes('\\')){
-    throw Error('A mídia do canal não tem um caminho seguro para download.')
-  }
-  return new URL(directPath,'https://mmg.whatsapp.net')
+  throw Error('A mídia do canal não tem um caminho seguro para download.')
 }
 async function downloadNewsletterMedia(media:any,maxBytes:number,label:string):Promise<Buffer>{
   const expectedHash=channelBytes(media?.fileSha256)
@@ -659,32 +660,24 @@ export class LocalWhatsApp {
     }
     if(sock!==this.socket||this.state.paused)return false
     const stickerMessage=stickerContentOf(message)
-    if(!stickerMessage)return false
-    const sticker=await downloadChannelMedia(sock,message,stickerMessage,'sticker',1_000_000)
-    if(!Buffer.isBuffer(sticker)||!sticker.length||sticker.length>1_000_000){
-      throw Error('A figurinha sonora ultrapassa o limite de 1 MB do WhatsApp.')
-    }
-    let audio:Buffer|undefined
-    const audioMessage=stickerMessage.audioMessage
-    if(!audioMessage)return false
-    if(audioMessage){
-      audio=await downloadChannelMedia(sock,message,audioMessage,'audio',1_000_000)
-      if(!Buffer.isBuffer(audio)||!audio.length||audio.length>1_000_000){
-        throw Error('Áudio ausente ou maior que 1 MB; a figurinha não foi enfileirada sem áudio.')
-      }
-      const duration=Number(audioMessage.seconds)
-      if(!Number.isFinite(duration)||duration<1||duration>10){
-        throw Error('O áudio da figurinha não atende ao limite de 1 a 10 segundos do WhatsApp.')
-      }
-    }
+    if(!stickerMessage?.audioMessage)return false
+    const originalSticker=await downloadChannelMedia(sock,message,stickerMessage,'sticker',8*1024*1024)
+    const animated=originalSticker.includes(Buffer.from('ANMF'))
+    const sticker=await optimizeChannelSticker(originalSticker,animated?500_000:100_000)
+    if(!sticker.length||sticker.length>(animated?500_000:100_000))
+      throw Error('Não foi possível ajustar a imagem ao limite de tamanho do WhatsApp.')
+    const originalAudio=await downloadChannelMedia(sock,message,stickerMessage.audioMessage,'audio',8*1024*1024)
+    const normalized=await normalizeStickerAudio(originalAudio)
+    const audio=normalized.bytes
+    if(!audio.length||audio.length>1_000_000)
+      throw Error('O áudio normalizado ultrapassou o limite aceito pelo WhatsApp.')
     if(sock!==this.socket||this.state.paused)return false
     const queued=await caktoStore().queueChannelAutomation({
-      source:'channel-mirror',eventId,sticker,
-      ...(audio?{audio,duration:Number(audioMessage!.seconds)}:{})
+      source:'channel-mirror',eventId,sticker,audio,duration:normalized.duration
     })
     if(queued){
       this.mirrorFailureLogs.delete(jid)
-      console.info(`[espelhamento] Figurinha${audio?' com áudio':''} de ${jid} adicionada à fila.`)
+      console.info(`[espelhamento] Figurinha sonora ajustada e adicionada à fila (imagem=${sticker.length} bytes, áudio=${audio.length} bytes, duração=${normalized.duration} s).`)
     }
     return queued
   }
@@ -708,9 +701,9 @@ export class LocalWhatsApp {
     await caktoStore().queueChannelAutomation({source:'whatsapp-redemption',eventId:order.hash,sticker:Buffer.from(order.sticker)})
   }
   async publishStickerToChannel(sticker:Buffer,jid:string,messageId:string,audio?:Buffer,audioDuration=0){
-    const stickerLimit=audio?1_000_000:500_000
-    if(!sticker.length||sticker.length>stickerLimit)throw Error('Figurinha inválida para o Canal.')
     const isAnimated=sticker.includes(Buffer.from('ANMF'))
+    const stickerLimit=isAnimated?500_000:100_000
+    if(!sticker.length||sticker.length>stickerLimit)throw Error('Figurinha inválida para o Canal.')
     if(!audio){
       await this.publishChannelMessage(jid,{sticker,mimetype:'image/webp',isAnimated},messageId)
       return

@@ -13,7 +13,7 @@ import {channelCanPublish,channelInviteCode,describeChannelError} from './channe
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 const mirrorSourceChannelInvites=['0029VbE0ZAv23n3dyNsfrD30','0029Vb9YXh14SpkDTAStY50P'] as const
-const mirrorHistoryFetchSize=500
+const mirrorHistoryFetchSize=100
 const mirrorQueueHighWatermark=40
 type Socket=ReturnType<typeof makeWASocket>
 type State={state:string,message:string,code:string,phone:string,paused:boolean}

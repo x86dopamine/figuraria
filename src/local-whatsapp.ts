@@ -9,6 +9,7 @@ import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsap
 import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
 import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
+import {prepareSoundStickerImage} from './media.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
@@ -176,8 +177,11 @@ function protobufBytesField(field:number,payload:Uint8Array):Buffer{
   return Buffer.concat([protobufVarint(field*8+2),protobufVarint(payload.length),Buffer.from(payload)])
 }
 function buildSoundStickerWrapper(sticker:any,audio:any):Buffer{
+  const {premium:_premium,emojis:_emojis,audioMessage:_audio,...baseSticker}=sticker
   const stickerBytes=Buffer.concat([
-    proto.Message.StickerMessage.encode(sticker).finish(),
+    proto.Message.StickerMessage.encode(baseSticker).finish(),
+    protobufVarint(24*8),protobufVarint(0),
+    protobufBytesField(25,Buffer.from('🔊','utf8')),
     protobufBytesField(26,proto.Message.AudioMessage.encode(audio).finish())
   ])
   return protobufBytesField(1,protobufBytesField(26,stickerBytes))
@@ -661,7 +665,7 @@ export class LocalWhatsApp {
     if(!stickerMessage?.audioMessage)return false
     let originalSticker:Buffer|undefined
     let originalAudio:Buffer|undefined
-    let audio:Buffer|undefined
+    let queuedSticker:Buffer|undefined
     try{
       originalSticker=await downloadChannelMedia(sock,message,stickerMessage,'sticker',16*1024*1024)
       originalAudio=await downloadChannelMedia(sock,message,stickerMessage.audioMessage,'audio',16*1024*1024)
@@ -671,20 +675,21 @@ export class LocalWhatsApp {
       const duration=Number(stickerMessage.audioMessage.seconds)
       if(!Number.isFinite(duration)||duration<1||duration>10)
         throw Error('A duração original do áudio precisa estar entre 1 e 10 segundos.')
-      audio=originalAudio
+      const prepared=await prepareSoundStickerImage(originalSticker,originalAudio,duration)
+      queuedSticker=prepared.bytes
       if(sock!==this.socket||this.state.paused)return false
       const queued=await caktoStore().queueChannelAutomation({
-        source:'channel-mirror',eventId,sticker:originalSticker,audio,duration
+        source:'channel-mirror',eventId,sticker:queuedSticker,audio:originalAudio,duration
       })
       if(queued){
         this.mirrorFailureLogs.delete(jid)
-        console.info(`[espelhamento] Figurinha sonora original adicionada à fila (imagem=${originalSticker.length} bytes; áudio original=${audio.length} bytes; duração=${duration} s).`)
+        console.info(`[espelhamento] Figurinha sonora preparada (imagem original=${originalSticker.length} bytes; enviada=${queuedSticker.length} bytes; compactada=${prepared.compressed}; hash do som corrigido=${prepared.metadataRepaired}; áudio original=${originalAudio.length} bytes; mimetype=${stickerMessage.audioMessage.mimetype||'não informado'}; duração=${duration} s).`)
       }
       return queued
     }finally{
       originalSticker?.fill(0)
       originalAudio?.fill(0)
-      audio?.fill(0)
+      if(queuedSticker&&queuedSticker!==originalSticker)queuedSticker.fill(0)
     }
   }
   private async queueChannelPromo(jid:string,messageId:string){

@@ -14,19 +14,23 @@ const same=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return 
 type DeliveryPayload={code:string,plan:string,test:boolean,phone?:string,email?:string}
 type DeliveryChannel='whatsapp'|'email'
 export type ChannelPostRequest={wallet:string,receiptId:string,outputs:{type:string,bytes:Buffer}[]}
-export type ChannelAutomationRequest={source:'channel-promo'|'whatsapp-redemption',eventId:string,text?:string,sticker?:Buffer}
-export type ChannelPostJob={id:string,sticker:Buffer|null,text:string|null,messageId:string}
+export type ChannelAutomationRequest={source:'channel-promo'|'whatsapp-redemption'|'channel-mirror',eventId:string,text?:string,sticker?:Buffer,audio?:Buffer,duration?:number}
+export type ChannelPostJob={id:string,sticker:Buffer|null,audio:Buffer|null,audioDuration:number,text:string|null,messageId:string}
 export type ChannelStickerRecord={ordinal:number,promotionQueued:boolean,duplicate:boolean}
 function channelAutomationContent(request:ChannelAutomationRequest){
   if(!request.eventId||request.eventId.length>512)throw new CaktoCreditsError('Evento de Canal inválido.')
   const generationReceipt=`automation:${request.source}:${hash(request.eventId)}`
-  const sticker=request.source==='whatsapp-redemption'&&request.sticker?Buffer.from(request.sticker):null
+  const sticker=request.source!=='channel-promo'&&request.sticker?Buffer.from(request.sticker):null
+  const audio=request.source==='channel-mirror'&&request.audio?Buffer.from(request.audio):null
+  const audioDuration=request.source==='channel-mirror'&&Number.isFinite(request.duration)?Math.max(0,Math.min(600,Math.round(Number(request.duration)))):0
   const text=request.source==='channel-promo'&&typeof request.text==='string'?request.text.trim():null
-  if(request.source==='whatsapp-redemption'&&(!sticker||sticker.length<1||sticker.length>500*1024))
+  if(request.source!=='channel-promo'&&(!sticker||sticker.length<1||sticker.length>500*1024))
     throw new CaktoCreditsError('A figurinha ultrapassa o limite do Canal.')
+  if(audio&&(!audio.length||audio.length>2*1024*1024))
+    throw new CaktoCreditsError('O áudio da figurinha ultrapassa o limite do Canal.')
   if(request.source==='channel-promo'&&(!text||text.length>4000))
     throw new CaktoCreditsError('Texto de divulgação inválido para o Canal.')
-  return {generationReceipt,sticker,text}
+  return {generationReceipt,sticker,audio,audioDuration,text}
 }
   export type ChannelPostSummary={queued:number,attempted:number,published:number,uncertain:number,interrupted:number,lastError?:string}
 export const isChannelOwnerWallet=(raw:string)=>/^[a-f0-9]{64}$/.test(raw)&&
@@ -125,7 +129,7 @@ export class CaktoStore{
       CREATE TABLE IF NOT EXISTS cakto_test_entitlements(wallet TEXT PRIMARY KEY,plan TEXT NOT NULL,expires_at INTEGER NOT NULL,used INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS cakto_test_conversions(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS delivery_outbox(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,channel TEXT NOT NULL,encrypted_payload TEXT,status TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,available_at INTEGER NOT NULL,locked_until INTEGER,last_error TEXT,created INTEGER NOT NULL,UNIQUE(order_id,channel));
-      CREATE TABLE IF NOT EXISTS cakto_channel_posts(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,generation_receipt TEXT NOT NULL UNIQUE,sticker BLOB,status TEXT NOT NULL CHECK(status IN ('queued','attempted','published','uncertain','interrupted')),message_id TEXT,created INTEGER NOT NULL,updated INTEGER NOT NULL,error TEXT,source TEXT NOT NULL DEFAULT 'wallet',text_content TEXT);
+      CREATE TABLE IF NOT EXISTS cakto_channel_posts(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,generation_receipt TEXT NOT NULL UNIQUE,sticker BLOB,audio BLOB,audio_duration INTEGER,status TEXT NOT NULL CHECK(status IN ('queued','attempted','published','uncertain','interrupted')),message_id TEXT,created INTEGER NOT NULL,updated INTEGER NOT NULL,error TEXT,source TEXT NOT NULL DEFAULT 'wallet',text_content TEXT);
       CREATE TABLE IF NOT EXISTS cakto_channel_sticker_counter(singleton INTEGER PRIMARY KEY CHECK(singleton=1),total INTEGER NOT NULL);
       INSERT OR IGNORE INTO cakto_channel_sticker_counter(singleton,total) VALUES(1,0);
       CREATE TABLE IF NOT EXISTS cakto_channel_sticker_events(event_id TEXT PRIMARY KEY,ordinal INTEGER NOT NULL UNIQUE,created INTEGER NOT NULL);
@@ -138,10 +142,12 @@ export class CaktoStore{
     const channelColumns=new Set(this.db.prepare('PRAGMA table_info(cakto_channel_posts)').all().map((x:any)=>x.name))
     if(!channelColumns.has('source'))this.db.exec("ALTER TABLE cakto_channel_posts ADD COLUMN source TEXT NOT NULL DEFAULT 'wallet'")
     if(!channelColumns.has('text_content'))this.db.exec('ALTER TABLE cakto_channel_posts ADD COLUMN text_content TEXT')
+    if(!channelColumns.has('audio'))this.db.exec('ALTER TABLE cakto_channel_posts ADD COLUMN audio BLOB')
+    if(!channelColumns.has('audio_duration'))this.db.exec('ALTER TABLE cakto_channel_posts ADD COLUMN audio_duration INTEGER')
     this.db.exec('CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,digest TEXT NOT NULL,created INTEGER NOT NULL)')
     this.db.prepare("UPDATE conversions SET state='released' WHERE state='reserved' AND created<?").run(this.now()-600000)
-    this.db.prepare("UPDATE cakto_channel_posts SET status='interrupted',sticker=NULL,text_content=NULL,error='O processo foi interrompido durante a publicação; confirme no Canal.' WHERE status='attempted'").run()
-    this.db.prepare("DELETE FROM cakto_channel_posts WHERE status IN ('published','uncertain','interrupted') AND created<?").run(this.now()-30*86400000)
+    this.db.prepare("UPDATE cakto_channel_posts SET status='interrupted',sticker=NULL,audio=NULL,audio_duration=NULL,text_content=NULL,error='O processo foi interrompido durante a publicação; confirme no Canal.' WHERE status='attempted'").run()
+    this.db.prepare("DELETE FROM cakto_channel_posts WHERE status IN ('published','uncertain','interrupted') AND created<? AND source<>'channel-mirror'").run(this.now()-30*86400000)
     this.db.prepare('DELETE FROM cakto_channel_sticker_events WHERE created<?').run(this.now()-30*86400000)
     this.db.prepare('DELETE FROM checkout_intents WHERE created<?').run(this.now()-30*86400000)
   }
@@ -368,28 +374,37 @@ export class CaktoStore{
       throw error
     }
   }
+  hasChannelMirrorEvent(eventId:string){
+    if(!eventId||eventId.length>512)return false
+    const receipt=`automation:channel-mirror:${hash(eventId)}`
+    return Boolean(this.db.prepare('SELECT 1 FROM cakto_channel_posts WHERE generation_receipt=?').get(receipt))
+  }
   queueChannelAutomation(request:ChannelAutomationRequest){
-    const {generationReceipt,sticker,text}=channelAutomationContent(request),now=this.now()
+    const {generationReceipt,sticker,audio,audioDuration,text}=channelAutomationContent(request),now=this.now()
     if(this.db.prepare('SELECT 1 FROM cakto_channel_posts WHERE generation_receipt=?').get(generationReceipt))return false
     const queued=Number(this.db.prepare("SELECT count(*) AS n FROM cakto_channel_posts WHERE status='queued'").get()!.n)
     if(queued>=50)throw new CaktoCreditsError('A fila de publicação no Canal está cheia. Tente novamente em instantes.')
     this.db.prepare('INSERT OR IGNORE INTO wallets(id,created) VALUES(?,?)').run(channelAutomationWallet,now)
-    const result=this.db.prepare("INSERT OR IGNORE INTO cakto_channel_posts(id,wallet,generation_receipt,sticker,status,message_id,created,updated,error,source,text_content) VALUES(?,?,?,?,'queued',NULL,?,?,NULL,?,?)")
-      .run(token(),channelAutomationWallet,generationReceipt,sticker,now,now,request.source,text)
+    const result=this.db.prepare("INSERT OR IGNORE INTO cakto_channel_posts(id,wallet,generation_receipt,sticker,audio,audio_duration,status,message_id,created,updated,error,source,text_content) VALUES(?,?,?,?,?,?,'queued',NULL,?,?,NULL,?,?)")
+      .run(token(),channelAutomationWallet,generationReceipt,sticker,audio,audioDuration,now,now,request.source,text)
     return result.changes>0
+  }
+  isChannelMirrorPost(messageId:string){
+    if(!messageId)return false
+    return Boolean(this.db.prepare("SELECT 1 FROM cakto_channel_posts WHERE source='channel-mirror' AND message_id=? LIMIT 1").get(messageId))
   }
   claimChannelPost(messageId:string){
     const now=this.now();this.db.exec('BEGIN IMMEDIATE')
     try{
-      const row=this.db.prepare("SELECT id,sticker,text_content FROM cakto_channel_posts WHERE status='queued' ORDER BY created LIMIT 1").get() as any
+      const row=this.db.prepare("SELECT id,sticker,audio,audio_duration,text_content FROM cakto_channel_posts WHERE status='queued' ORDER BY created LIMIT 1").get() as any
       if(!row){this.db.exec('COMMIT');return undefined}
       this.db.prepare("UPDATE cakto_channel_posts SET status='attempted',message_id=?,updated=? WHERE id=? AND status='queued'").run(messageId,now,row.id)
-      this.db.exec('COMMIT');return {id:String(row.id),sticker:row.sticker?Buffer.from(row.sticker):null,text:typeof row.text_content==='string'?row.text_content:null,messageId}
+      this.db.exec('COMMIT');return {id:String(row.id),sticker:row.sticker?Buffer.from(row.sticker):null,audio:row.audio?Buffer.from(row.audio):null,audioDuration:Number(row.audio_duration||0),text:typeof row.text_content==='string'?row.text_content:null,messageId}
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
   finishChannelPost(id:string,success:boolean,error='Não foi possível confirmar a publicação no Canal.'){
     const state=success?'published':'uncertain'
-    this.db.prepare('UPDATE cakto_channel_posts SET status=?,sticker=NULL,text_content=NULL,updated=?,error=? WHERE id=? AND status=\'attempted\'')
+    this.db.prepare('UPDATE cakto_channel_posts SET status=?,sticker=NULL,audio=NULL,audio_duration=NULL,text_content=NULL,updated=?,error=? WHERE id=? AND status=\'attempted\'')
       .run(state,this.now(),success?null:error.slice(0,180),id)
   }
   channelPostSummary():ChannelPostSummary{
@@ -417,8 +432,8 @@ export class PostgresCaktoStore{
     this.ready=this.persist(async()=>{
       await pool.query("UPDATE cakto_conversions SET state='released' WHERE state='reserved' AND created<$1",[Date.now()-600000])
       await pool.query('DELETE FROM cakto_checkout_intents WHERE created<$1',[Date.now()-30*86400000])
-      await pool.query("UPDATE cakto_channel_posts SET status='interrupted',sticker=NULL,text_content=NULL,error='O processo foi interrompido durante a publicação; confirme no Canal.',updated=$1 WHERE status='attempted'",[Date.now()])
-      await pool.query("DELETE FROM cakto_channel_posts WHERE status IN ('published','uncertain','interrupted') AND created<$1",[Date.now()-30*86400000])
+      await pool.query("UPDATE cakto_channel_posts SET status='interrupted',sticker=NULL,audio=NULL,audio_duration=NULL,text_content=NULL,error='O processo foi interrompido durante a publicação; confirme no Canal.',updated=$1 WHERE status='attempted'",[Date.now()])
+      await pool.query("DELETE FROM cakto_channel_posts WHERE status IN ('published','uncertain','interrupted') AND created<$1 AND source<>'channel-mirror'",[Date.now()-30*86400000])
       await pool.query('DELETE FROM cakto_channel_sticker_events WHERE created<$1',[Date.now()-30*86400000])
     })
   }
@@ -712,38 +727,55 @@ export class PostgresCaktoStore{
       })
     })
   }
+  async hasChannelMirrorEvent(eventId:string){
+    if(!eventId||eventId.length>512)return false
+    return this.persist(async()=>{
+      await this.ready
+      const receipt=`automation:channel-mirror:${hash(eventId)}`
+      const result=await pool.query('SELECT 1 FROM cakto_channel_posts WHERE generation_receipt=$1',[receipt])
+      return Boolean(result.rowCount)
+    })
+  }
   async queueChannelAutomation(request:ChannelAutomationRequest){
     return this.persist(async()=>{
       await this.ready
-      const {generationReceipt,sticker,text}=channelAutomationContent(request),now=Date.now()
+      const {generationReceipt,sticker,audio,audioDuration,text}=channelAutomationContent(request),now=Date.now()
       return transaction(async client=>{
         await client.query('INSERT INTO cakto_wallets(id,created) VALUES($1,$2) ON CONFLICT(id) DO NOTHING',[channelAutomationWallet,now])
         const existing=await client.query('SELECT 1 FROM cakto_channel_posts WHERE generation_receipt=$1',[generationReceipt])
         if(existing.rowCount)return false
         const queued=await client.query("SELECT count(*)::integer AS n FROM cakto_channel_posts WHERE status='queued'")
         if(Number(queued.rows[0]?.n)>=50)throw new CaktoCreditsError('A fila de publicação no Canal está cheia. Tente novamente em instantes.')
-        const inserted=await client.query("INSERT INTO cakto_channel_posts(id,wallet,generation_receipt,sticker,status,message_id,created,updated,error,source,text_content) VALUES($1,$2,$3,$4,'queued',NULL,$5,$5,NULL,$6,$7) ON CONFLICT(generation_receipt) DO NOTHING RETURNING id",
-          [token(),channelAutomationWallet,generationReceipt,sticker,now,request.source,text])
+        const inserted=await client.query("INSERT INTO cakto_channel_posts(id,wallet,generation_receipt,sticker,audio,audio_duration,status,message_id,created,updated,error,source,text_content) VALUES($1,$2,$3,$4,$5,$6,'queued',NULL,$7,$7,NULL,$8,$9) ON CONFLICT(generation_receipt) DO NOTHING RETURNING id",
+          [token(),channelAutomationWallet,generationReceipt,sticker,audio,audioDuration,now,request.source,text])
         return Boolean(inserted.rowCount)
       })
+    })
+  }
+  async isChannelMirrorPost(messageId:string){
+    if(!messageId)return false
+    return this.persist(async()=>{
+      await this.ready
+      const result=await pool.query("SELECT 1 FROM cakto_channel_posts WHERE source='channel-mirror' AND message_id=$1 LIMIT 1",[messageId])
+      return Boolean(result.rowCount)
     })
   }
   async claimChannelPost(messageId:string):Promise<ChannelPostJob|undefined>{
     return this.persist(async()=>{
       await this.ready
       return transaction(async client=>{
-        const result=await client.query<{id:string,sticker:Buffer|null,text_content:string|null}>("SELECT id,sticker,text_content FROM cakto_channel_posts WHERE status='queued' ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1")
+        const result=await client.query<{id:string,sticker:Buffer|null,audio:Buffer|null,audio_duration:number|null,text_content:string|null}>("SELECT id,sticker,audio,audio_duration,text_content FROM cakto_channel_posts WHERE status='queued' ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1")
         const row=result.rows[0]
         if(!row)return undefined
         await client.query("UPDATE cakto_channel_posts SET status='attempted',message_id=$1,updated=$2 WHERE id=$3 AND status='queued'",[messageId,Date.now(),row.id])
-        return {id:row.id,sticker:row.sticker?Buffer.from(row.sticker):null,text:row.text_content,messageId}
+        return {id:row.id,sticker:row.sticker?Buffer.from(row.sticker):null,audio:row.audio?Buffer.from(row.audio):null,audioDuration:Number(row.audio_duration||0),text:row.text_content,messageId}
       })
     })
   }
   async finishChannelPost(id:string,success:boolean,error='Não foi possível confirmar a publicação no Canal.'){
     return this.persist(async()=>{
       await this.ready
-      await pool.query('UPDATE cakto_channel_posts SET status=$1,sticker=NULL,text_content=NULL,updated=$2,error=$3 WHERE id=$4 AND status=\'attempted\'',
+      await pool.query('UPDATE cakto_channel_posts SET status=$1,sticker=NULL,audio=NULL,audio_duration=NULL,text_content=NULL,updated=$2,error=$3 WHERE id=$4 AND status=\'attempted\'',
         [success?'published':'uncertain',Date.now(),success?null:error.slice(0,180),id])
     })
   }

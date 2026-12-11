@@ -42,13 +42,14 @@ export class FreeTrialStore{
       this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS free_trial_limits(key_hash TEXT PRIMARY KEY,window_start INTEGER NOT NULL,attempts INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS free_trial_challenges(phone_hash TEXT PRIMARY KEY,code_hash TEXT NOT NULL,ip_hash TEXT NOT NULL,created INTEGER NOT NULL,expires_at INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS free_trials(phone_hash TEXT PRIMARY KEY,session_hash TEXT NOT NULL UNIQUE,state TEXT NOT NULL CHECK(state IN ('available','reserved','pending','spent')),reservation_id TEXT UNIQUE,reservation_expires INTEGER,delivery_code_hash TEXT UNIQUE,delivery_code TEXT,delivery_expires INTEGER,delivery_sticker BLOB,delivery_audio BLOB,delivery_duration REAL,created INTEGER NOT NULL,used_at INTEGER);
+        CREATE TABLE IF NOT EXISTS free_trials(phone_hash TEXT PRIMARY KEY,session_hash TEXT NOT NULL UNIQUE,state TEXT NOT NULL CHECK(state IN ('available','reserved','pending','spent')),reservation_id TEXT UNIQUE,reservation_expires INTEGER,delivery_code_hash TEXT UNIQUE,delivery_code TEXT,delivery_expires INTEGER,delivery_sticker BLOB,delivery_audio BLOB,delivery_duration REAL,country_calling_code TEXT NOT NULL DEFAULT '55',created INTEGER NOT NULL,used_at INTEGER);
         CREATE TABLE IF NOT EXISTS free_trial_receipts(id TEXT PRIMARY KEY,phone_hash TEXT NOT NULL,reservation_id TEXT NOT NULL UNIQUE,digest TEXT NOT NULL,created INTEGER NOT NULL,expires_at INTEGER NOT NULL,used_at INTEGER);`)
       const trialColumns=new Set(this.db.prepare('PRAGMA table_info(free_trials)').all().map((x:any)=>x.name))
       if(!trialColumns.has('delivery_code'))this.db.exec('ALTER TABLE free_trials ADD COLUMN delivery_code TEXT')
       if(!trialColumns.has('delivery_sticker'))this.db.exec('ALTER TABLE free_trials ADD COLUMN delivery_sticker BLOB')
       if(!trialColumns.has('delivery_audio'))this.db.exec('ALTER TABLE free_trials ADD COLUMN delivery_audio BLOB')
       if(!trialColumns.has('delivery_duration'))this.db.exec('ALTER TABLE free_trials ADD COLUMN delivery_duration REAL')
+      if(!trialColumns.has('country_calling_code'))this.db.exec("ALTER TABLE free_trials ADD COLUMN country_calling_code TEXT NOT NULL DEFAULT '55'")
     }
   }
   private async pgReady(){if(!this.postgres||!pool)throw Error('O armazenamento do crédito grátis não está disponível.')}
@@ -96,8 +97,9 @@ export class FreeTrialStore{
     if(this.postgres){await pool.query('DELETE FROM figuraria_free_trial_challenges WHERE phone_hash=$1 AND code_hash=$2',[phoneHash,codeHash]);return}
     this.db!.prepare('DELETE FROM free_trial_challenges WHERE phone_hash=? AND code_hash=?').run(phoneHash,codeHash)
   }
-  async verifyChallenge(phoneHash:string,codeHash:string,session:string):Promise<'verified'|'invalid'|'expired'|'used'|'limited'>{
+  async verifyChallenge(phoneHash:string,codeHash:string,session:string,countryCallingCode='55'):Promise<'verified'|'invalid'|'expired'|'used'|'limited'>{
     const sessionHash=sha(session),now=this.now()
+    const callingCode=/^[1-9]\\d{0,2}$/.test(countryCallingCode)?countryCallingCode:'55'
     if(this.postgres){
       await this.pgReady()
       return transaction(async client=>{
@@ -107,9 +109,9 @@ export class FreeTrialStore{
         if(Number(challenge.expires_at)<=now){await client.query('DELETE FROM figuraria_free_trial_challenges WHERE phone_hash=$1',[phoneHash]);return 'expired'}
         if(Number(challenge.attempts)>=5){await client.query('DELETE FROM figuraria_free_trial_challenges WHERE phone_hash=$1',[phoneHash]);return 'limited'}
         if(challenge.code_hash!==codeHash){await client.query('UPDATE figuraria_free_trial_challenges SET attempts=attempts+1 WHERE phone_hash=$1',[phoneHash]);return 'invalid'}
-        const saved=await client.query(`INSERT INTO figuraria_free_trials(phone_hash,session_hash,state,created) VALUES($1,$2,'available',$3)
-          ON CONFLICT(phone_hash) DO UPDATE SET session_hash=EXCLUDED.session_hash
-          WHERE figuraria_free_trials.state<>'spent' RETURNING state`,[phoneHash,sessionHash,now])
+        const saved=await client.query(`INSERT INTO figuraria_free_trials(phone_hash,session_hash,state,country_calling_code,created) VALUES($1,$2,'available',$3,$4)
+          ON CONFLICT(phone_hash) DO UPDATE SET session_hash=EXCLUDED.session_hash,country_calling_code=EXCLUDED.country_calling_code
+          WHERE figuraria_free_trials.state<>'spent' RETURNING state`,[phoneHash,sessionHash,callingCode,now])
         await client.query('DELETE FROM figuraria_free_trial_challenges WHERE phone_hash=$1',[phoneHash])
         return saved.rowCount?'verified':'used'
       })
@@ -123,8 +125,8 @@ export class FreeTrialStore{
       if(challenge.code_hash!==codeHash){db.prepare('UPDATE free_trial_challenges SET attempts=attempts+1 WHERE phone_hash=?').run(phoneHash);db.exec('COMMIT');return 'invalid'}
       const old=db.prepare('SELECT state FROM free_trials WHERE phone_hash=?').get(phoneHash) as any
       if(old?.state==='spent'){db.prepare('DELETE FROM free_trial_challenges WHERE phone_hash=?').run(phoneHash);db.exec('COMMIT');return 'used'}
-      if(old)db.prepare('UPDATE free_trials SET session_hash=? WHERE phone_hash=?').run(sessionHash,phoneHash)
-      else db.prepare("INSERT INTO free_trials(phone_hash,session_hash,state,created) VALUES(?,?,'available',?)").run(phoneHash,sessionHash,now)
+      if(old)db.prepare('UPDATE free_trials SET session_hash=?,country_calling_code=? WHERE phone_hash=?').run(sessionHash,callingCode,phoneHash)
+      else db.prepare("INSERT INTO free_trials(phone_hash,session_hash,state,country_calling_code,created) VALUES(?,?,'available',?,?)").run(phoneHash,sessionHash,callingCode,now)
       db.prepare('DELETE FROM free_trial_challenges WHERE phone_hash=?').run(phoneHash)
       db.exec('COMMIT');return 'verified'
     }catch(error){db.exec('ROLLBACK');throw error}
@@ -290,29 +292,56 @@ export class FreeTrialStore{
       db.prepare('UPDATE free_trial_receipts SET used_at=NULL WHERE id=? AND reservation_id=?').run(receiptId,reservationId);db.exec('COMMIT')}
     catch(error){db.exec('ROLLBACK');throw error}
   }
-  async authorizeDelivery(reservationId:string,codeHash:string,senderPhoneHash:string):Promise<boolean>{
-    const now=this.now()
-    if(this.postgres){
-      const result=await pool.query("UPDATE figuraria_free_trials SET delivery_expires=GREATEST(delivery_expires,$1) WHERE reservation_id=$2 AND delivery_code_hash=$3 AND phone_hash=$4 AND state='pending' AND delivery_expires>$5 RETURNING phone_hash",[now+3_600_000,reservationId,codeHash,senderPhoneHash,now])
-      return Boolean(result.rowCount)
-    }
-    const result=this.db!.prepare("UPDATE free_trials SET delivery_expires=MAX(delivery_expires,?) WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='pending' AND delivery_expires>? RETURNING phone_hash")
-      .get(now+3_600_000,reservationId,codeHash,senderPhoneHash,now)
-    return Boolean(result)
+  private senderMatchesPhoneHash(expectedHash:string,senderPhone:string,countryCallingCode:string){
+    let digits=senderPhone.replace(/\\D/g,'')
+    if(digits.startsWith('00'))digits=digits.slice(2)
+    if(!/^[1-9]\\d{7,14}$/.test(digits))return false
+    const callingCode=/^[1-9]\\d{0,2}$/.test(countryCallingCode)?countryCallingCode:'55'
+    const candidates=new Set([digits])
+    const national=digits.replace(/^0+/,'')
+    if(national!==digits&&/^[1-9]\\d{6,11}$/.test(national))candidates.add(national)
+    if(/^[1-9]\\d{6,11}$/.test(national)&&national.length+callingCode.length<=15)candidates.add(callingCode+national)
+    return [...candidates].some(candidate=>freeTrialPhoneHash(candidate)===expectedHash)
   }
-  async pendingDelivery(codeHash:string,senderPhoneHash:string):Promise<{reservationId:string,sticker:Buffer|null,audio:Buffer|null,duration:number}|null>{
+  async authorizeDelivery(reservationId:string,codeHash:string,senderPhone:string):Promise<boolean>{
     const now=this.now()
     if(this.postgres){
-      const result=await pool.query<{reservation_id:string,delivery_sticker:Buffer|null,delivery_audio:Buffer|null,delivery_duration:number|null}>(
-        "SELECT reservation_id,delivery_sticker,delivery_audio,delivery_duration FROM figuraria_free_trials WHERE delivery_code_hash=$1 AND phone_hash=$2 AND state='pending' AND delivery_expires>$3",
-        [codeHash,senderPhoneHash,now])
-      const row=result.rows[0]
-      return row?{reservationId:row.reservation_id,sticker:row.delivery_sticker?Buffer.from(row.delivery_sticker):null,
-        audio:row.delivery_audio?Buffer.from(row.delivery_audio):null,duration:Number(row.delivery_duration)||5}:null
+      return transaction(async client=>{
+        const selected=await client.query<{phone_hash:string,country_calling_code:string}>(
+          "SELECT phone_hash,country_calling_code FROM figuraria_free_trials WHERE reservation_id=$1 AND delivery_code_hash=$2 AND state='pending' AND delivery_expires>$3 FOR UPDATE",
+          [reservationId,codeHash,now])
+        const row=selected.rows[0]
+        if(!row||!this.senderMatchesPhoneHash(row.phone_hash,senderPhone,row.country_calling_code))return false
+        const updated=await client.query(
+          "UPDATE figuraria_free_trials SET delivery_expires=GREATEST(delivery_expires,$1) WHERE reservation_id=$2 AND delivery_code_hash=$3 AND state='pending' AND delivery_expires>$4 AND phone_hash=$5 RETURNING phone_hash",
+          [now+3_600_000,reservationId,codeHash,now,row.phone_hash])
+        return Boolean(updated.rowCount)
+      })
     }
-    const row=this.db!.prepare("SELECT reservation_id,delivery_sticker,delivery_audio,delivery_duration FROM free_trials WHERE delivery_code_hash=? AND phone_hash=? AND state='pending' AND delivery_expires>?").get(codeHash,senderPhoneHash,now) as any
-    return row?{reservationId:String(row.reservation_id),sticker:row.delivery_sticker?Buffer.from(row.delivery_sticker):null,
-      audio:row.delivery_audio?Buffer.from(row.delivery_audio):null,duration:Number(row.delivery_duration)||5}:null
+    const db=this.db!;db.exec('BEGIN IMMEDIATE')
+    try{
+      const row=db.prepare("SELECT phone_hash,country_calling_code FROM free_trials WHERE reservation_id=? AND delivery_code_hash=? AND state='pending' AND delivery_expires>?").get(reservationId,codeHash,now) as any
+      if(!row||!this.senderMatchesPhoneHash(String(row.phone_hash),senderPhone,String(row.country_calling_code))){db.exec('COMMIT');return false}
+      const updated=db.prepare("UPDATE free_trials SET delivery_expires=MAX(delivery_expires,?) WHERE reservation_id=? AND delivery_code_hash=? AND state='pending' AND delivery_expires>? AND phone_hash=? RETURNING phone_hash")
+        .get(now+3_600_000,reservationId,codeHash,now,row.phone_hash)
+      db.exec('COMMIT');return Boolean(updated)
+    }catch(error){db.exec('ROLLBACK');throw error}
+  }
+  async pendingDelivery(codeHash:string,senderPhone:string):Promise<{reservationId:string,sticker:Buffer|null,audio:Buffer|null,duration:number}|null>{
+    const now=this.now()
+    if(this.postgres){
+      const result=await pool.query<{reservation_id:string,phone_hash:string,country_calling_code:string,delivery_sticker:Buffer|null,delivery_audio:Buffer|null,delivery_duration:number|null}>(
+        "SELECT reservation_id,phone_hash,country_calling_code,delivery_sticker,delivery_audio,delivery_duration FROM figuraria_free_trials WHERE delivery_code_hash=$1 AND state='pending' AND delivery_expires>$2",
+        [codeHash,now])
+      const row=result.rows[0]
+      if(!row||!this.senderMatchesPhoneHash(row.phone_hash,senderPhone,row.country_calling_code))return null
+      return {reservationId:row.reservation_id,sticker:row.delivery_sticker?Buffer.from(row.delivery_sticker):null,
+        audio:row.delivery_audio?Buffer.from(row.delivery_audio):null,duration:Number(row.delivery_duration)||5}
+    }
+    const row=this.db!.prepare("SELECT reservation_id,phone_hash,country_calling_code,delivery_sticker,delivery_audio,delivery_duration FROM free_trials WHERE delivery_code_hash=? AND state='pending' AND delivery_expires>?").get(codeHash,now) as any
+    if(!row||!this.senderMatchesPhoneHash(String(row.phone_hash),senderPhone,String(row.country_calling_code)))return null
+    return {reservationId:String(row.reservation_id),sticker:row.delivery_sticker?Buffer.from(row.delivery_sticker):null,
+      audio:row.delivery_audio?Buffer.from(row.delivery_audio):null,duration:Number(row.delivery_duration)||5}
   }
   async restoreCreditIfMediaMissing(session:string,reservationId:string,codeHash:string):Promise<boolean>{
     if(!/^[a-f0-9]{64}$/.test(session))return false
@@ -324,27 +353,53 @@ export class FreeTrialStore{
     const result=this.db!.prepare("UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE session_hash=? AND reservation_id=? AND delivery_code_hash=? AND state='pending' AND delivery_sticker IS NULL RETURNING phone_hash").get(sessionHash,reservationId,codeHash)
     return Boolean(result)
   }
-  async restoreCreditForMissingMedia(codeHash:string,senderPhoneHash:string):Promise<boolean>{
+  async restoreCreditForMissingMedia(codeHash:string,senderPhone:string):Promise<boolean>{
     if(this.postgres){
-      const result=await pool.query("UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE delivery_code_hash=$1 AND phone_hash=$2 AND state='pending' AND delivery_sticker IS NULL RETURNING phone_hash",[codeHash,senderPhoneHash])
-      return Boolean(result.rowCount)
+      return transaction(async client=>{
+        const selected=await client.query<{reservation_id:string,phone_hash:string,country_calling_code:string}>(
+          "SELECT reservation_id,phone_hash,country_calling_code FROM figuraria_free_trials WHERE delivery_code_hash=$1 AND state='pending' AND delivery_sticker IS NULL FOR UPDATE",[codeHash])
+        const row=selected.rows[0]
+        if(!row||!this.senderMatchesPhoneHash(row.phone_hash,senderPhone,row.country_calling_code))return false
+        const updated=await client.query(
+          "UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=$1 AND delivery_code_hash=$2 AND phone_hash=$3 AND state='pending' AND delivery_sticker IS NULL RETURNING phone_hash",
+          [row.reservation_id,codeHash,row.phone_hash])
+        return Boolean(updated.rowCount)
+      })
     }
-    const result=this.db!.prepare("UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE delivery_code_hash=? AND phone_hash=? AND state='pending' AND delivery_sticker IS NULL RETURNING phone_hash").get(codeHash,senderPhoneHash)
-    return Boolean(result)
+    const db=this.db!;db.exec('BEGIN IMMEDIATE')
+    try{
+      const row=db.prepare("SELECT reservation_id,phone_hash,country_calling_code FROM free_trials WHERE delivery_code_hash=? AND state='pending' AND delivery_sticker IS NULL").get(codeHash) as any
+      if(!row||!this.senderMatchesPhoneHash(String(row.phone_hash),senderPhone,String(row.country_calling_code))){db.exec('COMMIT');return false}
+      const updated=db.prepare("UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='pending' AND delivery_sticker IS NULL RETURNING phone_hash")
+        .get(row.reservation_id,codeHash,row.phone_hash)
+      db.exec('COMMIT');return Boolean(updated)
+    }catch(error){db.exec('ROLLBACK');throw error}
   }
-  async completeRedemption(reservationId:string,codeHash:string,senderPhoneHash:string):Promise<boolean>{
+  async completeRedemption(reservationId:string,codeHash:string,senderPhone:string):Promise<boolean>{
     const now=this.now()
     if(this.postgres){
-      const result=await pool.query("UPDATE figuraria_free_trials SET state='spent',used_at=$1,delivery_code=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=$2 AND delivery_code_hash=$3 AND phone_hash=$4 AND state='pending' RETURNING phone_hash",[now,reservationId,codeHash,senderPhoneHash])
-      if(result.rowCount)return true
-      const existing=await pool.query("SELECT 1 FROM figuraria_free_trials WHERE reservation_id=$1 AND delivery_code_hash=$2 AND phone_hash=$3 AND state='spent'",[reservationId,codeHash,senderPhoneHash])
-      return Boolean(existing.rowCount)
+      return transaction(async client=>{
+        const selected=await client.query<{phone_hash:string,country_calling_code:string,state:string}>(
+          "SELECT phone_hash,country_calling_code,state FROM figuraria_free_trials WHERE reservation_id=$1 AND delivery_code_hash=$2 AND state IN ('pending','spent') FOR UPDATE",
+          [reservationId,codeHash])
+        const row=selected.rows[0]
+        if(!row||!this.senderMatchesPhoneHash(row.phone_hash,senderPhone,row.country_calling_code))return false
+        if(row.state==='spent')return true
+        const updated=await client.query(
+          "UPDATE figuraria_free_trials SET state='spent',used_at=$1,delivery_code=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=$2 AND delivery_code_hash=$3 AND phone_hash=$4 AND state='pending' RETURNING phone_hash",
+          [now,reservationId,codeHash,row.phone_hash])
+        return Boolean(updated.rowCount)
+      })
     }
-    const db=this.db!
-    const result=db.prepare("UPDATE free_trials SET state='spent',used_at=?,delivery_code=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='pending' RETURNING phone_hash")
-      .get(now,reservationId,codeHash,senderPhoneHash)
-    if(result)return true
-    return Boolean(db.prepare("SELECT 1 FROM free_trials WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='spent'").get(reservationId,codeHash,senderPhoneHash))
+    const db=this.db!;db.exec('BEGIN IMMEDIATE')
+    try{
+      const row=db.prepare("SELECT phone_hash,country_calling_code,state FROM free_trials WHERE reservation_id=? AND delivery_code_hash=? AND state IN ('pending','spent')").get(reservationId,codeHash) as any
+      if(!row||!this.senderMatchesPhoneHash(String(row.phone_hash),senderPhone,String(row.country_calling_code))){db.exec('COMMIT');return false}
+      if(row.state==='spent'){db.exec('COMMIT');return true}
+      const updated=db.prepare("UPDATE free_trials SET state='spent',used_at=?,delivery_code=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='pending' RETURNING phone_hash")
+        .get(now,reservationId,codeHash,row.phone_hash)
+      db.exec('COMMIT');return Boolean(updated)
+    }catch(error){db.exec('ROLLBACK');throw error}
   }
   async renewUsedCredit(phoneHash:string):Promise<'renewed'|'not-found'|'not-spent'>{
     const sessionHash=sha(opaque())
@@ -370,15 +425,30 @@ export class FreeTrialStore{
       db.exec('COMMIT');return 'renewed'
     }catch(error){db.exec('ROLLBACK');throw error}
   }
-  async releaseDelivery(reservationId:string,codeHash:string,senderPhoneHash:string):Promise<boolean>{
+  async releaseDelivery(reservationId:string,codeHash:string,senderPhone:string):Promise<boolean>{
     if(this.postgres){
-      const result=await pool.query("UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=$1 AND delivery_code_hash=$2 AND phone_hash=$3 AND state='pending' RETURNING phone_hash",[reservationId,codeHash,senderPhoneHash])
-      return Boolean(result.rowCount)
+      return transaction(async client=>{
+        const selected=await client.query<{phone_hash:string,country_calling_code:string}>(
+          "SELECT phone_hash,country_calling_code FROM figuraria_free_trials WHERE reservation_id=$1 AND delivery_code_hash=$2 AND state='pending' FOR UPDATE",
+          [reservationId,codeHash])
+        const row=selected.rows[0]
+        if(!row||!this.senderMatchesPhoneHash(row.phone_hash,senderPhone,row.country_calling_code))return false
+        const updated=await client.query(
+          "UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=$1 AND delivery_code_hash=$2 AND phone_hash=$3 AND state='pending' RETURNING phone_hash",
+          [reservationId,codeHash,row.phone_hash])
+        return Boolean(updated.rowCount)
+      })
     }
-    const result=this.db!.prepare("UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='pending' RETURNING phone_hash")
-      .get(reservationId,codeHash,senderPhoneHash)
-    return Boolean(result)
+    const db=this.db!;db.exec('BEGIN IMMEDIATE')
+    try{
+      const row=db.prepare("SELECT phone_hash,country_calling_code FROM free_trials WHERE reservation_id=? AND delivery_code_hash=? AND state='pending'").get(reservationId,codeHash) as any
+      if(!row||!this.senderMatchesPhoneHash(String(row.phone_hash),senderPhone,String(row.country_calling_code))){db.exec('COMMIT');return false}
+      const updated=db.prepare("UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=? AND delivery_code_hash=? AND phone_hash=? AND state='pending' RETURNING phone_hash")
+        .get(reservationId,codeHash,row.phone_hash)
+      db.exec('COMMIT');return Boolean(updated)
+    }catch(error){db.exec('ROLLBACK');throw error}
   }
+}
 }
 
 let instance:FreeTrialStore|undefined

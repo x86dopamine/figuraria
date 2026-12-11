@@ -449,7 +449,6 @@ export class FreeTrialStore{
     }catch(error){db.exec('ROLLBACK');throw error}
   }
 }
-}
 
 let instance:FreeTrialStore|undefined
 export function freeTrialStore(){

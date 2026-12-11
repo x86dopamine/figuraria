@@ -16,6 +16,7 @@ type DeliveryChannel='whatsapp'|'email'
 export type ChannelPostRequest={wallet:string,receiptId:string,outputs:{type:string,bytes:Buffer}[]}
 export type ChannelAutomationRequest={source:'channel-promo'|'whatsapp-redemption',eventId:string,text?:string,sticker?:Buffer}
 export type ChannelPostJob={id:string,sticker:Buffer|null,text:string|null,messageId:string}
+export type ChannelStickerRecord={ordinal:number,promotionQueued:boolean,duplicate:boolean}
 function channelAutomationContent(request:ChannelAutomationRequest){
   if(!request.eventId||request.eventId.length>512)throw new CaktoCreditsError('Evento de Canal inválido.')
   const generationReceipt=`automation:${request.source}:${hash(request.eventId)}`
@@ -125,6 +126,9 @@ export class CaktoStore{
       CREATE TABLE IF NOT EXISTS cakto_test_conversions(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS delivery_outbox(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,channel TEXT NOT NULL,encrypted_payload TEXT,status TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,available_at INTEGER NOT NULL,locked_until INTEGER,last_error TEXT,created INTEGER NOT NULL,UNIQUE(order_id,channel));
       CREATE TABLE IF NOT EXISTS cakto_channel_posts(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,generation_receipt TEXT NOT NULL UNIQUE,sticker BLOB,status TEXT NOT NULL CHECK(status IN ('queued','attempted','published','uncertain','interrupted')),message_id TEXT,created INTEGER NOT NULL,updated INTEGER NOT NULL,error TEXT,source TEXT NOT NULL DEFAULT 'wallet',text_content TEXT);
+      CREATE TABLE IF NOT EXISTS cakto_channel_sticker_counter(singleton INTEGER PRIMARY KEY CHECK(singleton=1),total INTEGER NOT NULL);
+      INSERT OR IGNORE INTO cakto_channel_sticker_counter(singleton,total) VALUES(1,0);
+      CREATE TABLE IF NOT EXISTS cakto_channel_sticker_events(event_id TEXT PRIMARY KEY,ordinal INTEGER NOT NULL UNIQUE,created INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS purchases_wallet ON purchases(wallet,state);
       CREATE INDEX IF NOT EXISTS conversions_purchase ON conversions(purchase_id,state);
       CREATE INDEX IF NOT EXISTS delivery_outbox_ready ON delivery_outbox(status,available_at,locked_until);
@@ -138,6 +142,7 @@ export class CaktoStore{
     this.db.prepare("UPDATE conversions SET state='released' WHERE state='reserved' AND created<?").run(this.now()-600000)
     this.db.prepare("UPDATE cakto_channel_posts SET status='interrupted',sticker=NULL,text_content=NULL,error='O processo foi interrompido durante a publicação; confirme no Canal.' WHERE status='attempted'").run()
     this.db.prepare("DELETE FROM cakto_channel_posts WHERE status IN ('published','uncertain','interrupted') AND created<?").run(this.now()-30*86400000)
+    this.db.prepare('DELETE FROM cakto_channel_sticker_events WHERE created<?').run(this.now()-30*86400000)
     this.db.prepare('DELETE FROM checkout_intents WHERE created<?').run(this.now()-30*86400000)
   }
   createWallet(){const raw=token();this.db.prepare('INSERT INTO wallets VALUES(?,?)').run(hash(raw),this.now());return raw}
@@ -339,6 +344,30 @@ export class CaktoStore{
     this.db.prepare("INSERT INTO cakto_channel_posts(id,wallet,generation_receipt,sticker,status,message_id,created,updated,error) VALUES(?,?,?,?,'queued',NULL,?,?,NULL)")
       .run(token(),wallet,request.receiptId,sticker,now,now)
   }
+  recordChannelSticker(eventId:string,text:string):ChannelStickerRecord{
+    channelAutomationContent({source:'channel-promo',eventId,text})
+    const eventKey=hash(eventId),now=this.now()
+    this.db.exec('BEGIN IMMEDIATE')
+    try{
+      const existing=this.db.prepare('SELECT ordinal FROM cakto_channel_sticker_events WHERE event_id=?').get(eventKey) as {ordinal:number}|undefined
+      if(existing){
+        this.db.exec('COMMIT')
+        return {ordinal:Number(existing.ordinal),promotionQueued:false,duplicate:true}
+      }
+      const row=this.db.prepare('SELECT total FROM cakto_channel_sticker_counter WHERE singleton=1').get() as {total:number}
+      const ordinal=Number(row.total)+1
+      this.db.prepare('UPDATE cakto_channel_sticker_counter SET total=? WHERE singleton=1').run(ordinal)
+      this.db.prepare('INSERT INTO cakto_channel_sticker_events(event_id,ordinal,created) VALUES(?,?,?)').run(eventKey,ordinal,now)
+      const promotionQueued=ordinal%5===0
+        ?this.queueChannelAutomation({source:'channel-promo',eventId,text})
+        :false
+      this.db.exec('COMMIT')
+      return {ordinal,promotionQueued,duplicate:false}
+    }catch(error){
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
   queueChannelAutomation(request:ChannelAutomationRequest){
     const {generationReceipt,sticker,text}=channelAutomationContent(request),now=this.now()
     if(this.db.prepare('SELECT 1 FROM cakto_channel_posts WHERE generation_receipt=?').get(generationReceipt))return false
@@ -390,6 +419,7 @@ export class PostgresCaktoStore{
       await pool.query('DELETE FROM cakto_checkout_intents WHERE created<$1',[Date.now()-30*86400000])
       await pool.query("UPDATE cakto_channel_posts SET status='interrupted',sticker=NULL,text_content=NULL,error='O processo foi interrompido durante a publicação; confirme no Canal.',updated=$1 WHERE status='attempted'",[Date.now()])
       await pool.query("DELETE FROM cakto_channel_posts WHERE status IN ('published','uncertain','interrupted') AND created<$1",[Date.now()-30*86400000])
+      await pool.query('DELETE FROM cakto_channel_sticker_events WHERE created<$1',[Date.now()-30*86400000])
     })
   }
   private async persist<T>(operation:()=>Promise<T>):Promise<T>{
@@ -653,6 +683,32 @@ export class PostgresCaktoStore{
         await client.query('UPDATE cakto_conversions SET state=$1 WHERE id=$2',[success?'completed':'released',id])
         if(success){await client.query('UPDATE cakto_purchases SET used=used+1 WHERE id=$1',[row.purchase_id])
           if(channelPost)await this.enqueueChannelPost(client,channelPost)}
+      })
+    })
+  }
+  async recordChannelSticker(eventId:string,text:string):Promise<ChannelStickerRecord>{
+    return this.persist(async()=>{
+      await this.ready
+      const {generationReceipt,sticker,text:content}=channelAutomationContent({source:'channel-promo',eventId,text})
+      const eventKey=hash(eventId),now=Date.now()
+      return transaction(async client=>{
+        await client.query('INSERT INTO cakto_channel_sticker_counter(singleton,total) VALUES(1,0) ON CONFLICT(singleton) DO NOTHING')
+        const counter=await client.query<{total:string|number}>('SELECT total FROM cakto_channel_sticker_counter WHERE singleton=1 FOR UPDATE')
+        const existing=await client.query<{ordinal:string|number}>('SELECT ordinal FROM cakto_channel_sticker_events WHERE event_id=$1',[eventKey])
+        if(existing.rows[0])return {ordinal:Number(existing.rows[0].ordinal),promotionQueued:false,duplicate:true}
+        const ordinal=Number(counter.rows[0]?.total||0)+1
+        await client.query('UPDATE cakto_channel_sticker_counter SET total=$1 WHERE singleton=1',[ordinal])
+        await client.query('INSERT INTO cakto_channel_sticker_events(event_id,ordinal,created) VALUES($1,$2,$3)',[eventKey,ordinal,now])
+        let promotionQueued=false
+        if(ordinal%5===0){
+          await client.query('INSERT INTO cakto_wallets(id,created) VALUES($1,$2) ON CONFLICT(id) DO NOTHING',[channelAutomationWallet,now])
+          const queued=await client.query("SELECT count(*)::integer AS n FROM cakto_channel_posts WHERE status='queued'")
+          if(Number(queued.rows[0]?.n)>=50)throw new CaktoCreditsError('A fila de publicação no Canal está cheia. Tente novamente em instantes.')
+          const inserted=await client.query("INSERT INTO cakto_channel_posts(id,wallet,generation_receipt,sticker,status,message_id,created,updated,error,source,text_content) VALUES($1,$2,$3,$4,'queued',NULL,$5,$5,NULL,'channel-promo',$6) ON CONFLICT(generation_receipt) DO NOTHING RETURNING id",
+            [token(),channelAutomationWallet,generationReceipt,sticker,now,content])
+          promotionQueued=Boolean(inserted.rowCount)
+        }
+        return {ordinal,promotionQueued,duplicate:false}
       })
     })
   }

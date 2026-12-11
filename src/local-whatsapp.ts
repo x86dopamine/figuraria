@@ -205,11 +205,9 @@ function safeNewsletterMediaURL(media:any):URL{
   }
   return new URL(directPath,'https://mmg.whatsapp.net')
 }
-async function downloadNewsletterMedia(media:any,maxBytes:number):Promise<Buffer>{
+async function downloadNewsletterMedia(media:any,maxBytes:number,label:string):Promise<Buffer>{
   const expectedHash=channelBytes(media?.fileSha256)
-  if(!expectedHash||expectedHash.length!==32)throw Error('A mídia do canal não tem um SHA-256 válido.')
-  const knownLength=Number(media?.fileLength)
-  if(Number.isFinite(knownLength)&&knownLength>maxBytes)throw Error('A mídia do canal excede o limite permitido.')
+  if(!expectedHash||expectedHash.length!==32)throw Error(`A mídia de ${label} não tem um SHA-256 válido.`)
   let url=safeNewsletterMediaURL(media)
   let response:Response|undefined
   for(let redirects=0;redirects<=5;redirects++){
@@ -225,16 +223,16 @@ async function downloadNewsletterMedia(media:any,maxBytes:number):Promise<Buffer
     }
     break
   }
-  if(!response?.ok)throw Error(`Falha ao baixar mídia do canal (HTTP ${response?.status||0}).`)
+  if(!response?.ok)throw Error(`Falha ao baixar ${label} do canal (HTTP ${response?.status||0}).`)
   const contentLength=Number(response.headers.get('content-length')||0)
-  if(Number.isFinite(contentLength)&&contentLength>maxBytes)throw Error('A mídia do canal excede o limite permitido.')
+  if(Number.isFinite(contentLength)&&contentLength>maxBytes)throw Error(`${label} excede o limite: ${contentLength} bytes (máximo ${maxBytes}).`)
   const chunks:Buffer[]=[]
   let size=0
   if(response.body){
     for await(const chunk of response.body as any){
       const bytes=Buffer.from(chunk as Uint8Array)
       size+=bytes.length
-      if(size>maxBytes)throw Error('A mídia do canal excede o limite permitido.')
+      if(size>maxBytes)throw Error(`${label} excede o limite: mais de ${maxBytes} bytes.`)
       chunks.push(bytes)
     }
   }
@@ -246,13 +244,15 @@ async function downloadNewsletterMedia(media:any,maxBytes:number):Promise<Buffer
 }
 async function downloadChannelMedia(sock:Socket,message:any,media:any,type:'sticker'|'audio',maxBytes:number):Promise<Buffer>{
   const mediaKey=channelBytes(media?.mediaKey)
-  if(!mediaKey?.length)return downloadNewsletterMedia(media,maxBytes)
+  if(!mediaKey?.length)return downloadNewsletterMedia(media,maxBytes,type==='audio'?'Áudio':'Figurinha')
   const mediaContent={...media,mediaKey,url:typeof media.url==='string'&&media.url?media.url:'https://mmg.whatsapp.net'}
   const envelope={key:message.key,message:{[`${type}Message`]:mediaContent},messageTimestamp:message.messageTimestamp}
   const downloaded=await downloadMediaMessage(envelope as any,'buffer',{},{
     logger,reuploadRequest:(value:any)=>sock.updateMediaMessage(value)
   }) as Buffer
-  return Buffer.isBuffer(downloaded)?downloaded:Buffer.from(downloaded)
+  const mediaBuffer=Buffer.isBuffer(downloaded)?downloaded:Buffer.from(downloaded)
+  if(mediaBuffer.length>maxBytes)throw Error(`${type==='audio'?'Áudio':'Figurinha'} excede o limite: ${mediaBuffer.length} bytes (máximo ${maxBytes}).`)
+  return mediaBuffer
 }
 
 export class LocalWhatsApp {

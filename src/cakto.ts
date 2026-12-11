@@ -24,9 +24,9 @@ function channelAutomationContent(request:ChannelAutomationRequest){
   const audio=request.source==='channel-mirror'&&request.audio?Buffer.from(request.audio):null
   const audioDuration=request.source==='channel-mirror'&&Number.isFinite(request.duration)?Math.max(0,Math.min(600,Math.round(Number(request.duration)))):0
   const text=request.source==='channel-promo'&&typeof request.text==='string'?request.text.trim():null
-  if(request.source!=='channel-promo'&&(!sticker||sticker.length<1||sticker.length>500*1024))
+  if(request.source!=='channel-promo'&&(!sticker||sticker.length<1||sticker.length>500_000))
     throw new CaktoCreditsError('A figurinha ultrapassa o limite do Canal.')
-  if(audio&&(!audio.length||audio.length>1024*1024))
+  if(audio&&(!audio.length||audio.length>1_000_000))
     throw new CaktoCreditsError('O áudio da figurinha ultrapassa o limite de 1 MB do WhatsApp.')
   if(request.source==='channel-mirror'&&!audio)
     throw new CaktoCreditsError('A figurinha do Canal precisa manter o áudio original.')

@@ -152,7 +152,7 @@ export async function transferRoute(req: IncomingMessage, res: ServerResponse, u
     let freeDelivery:{code:string,reservationId:string}|null=null
     if(!paidReceipt){
       const session=freeTrialSessionFromRequest(req)
-      if(session)freeDelivery=await freeTrialStore().beginDelivery(session,data.generationReceipt,parsed.outputs)
+      if(session)freeDelivery=await freeTrialStore().beginDelivery(session,data.generationReceipt,parsed.outputs,Number(data?.duration)||5)
       if(!freeDelivery){json(res,403,{error:'Confirme seu número e use o crédito grátis disponível ou escolha um plano pago.'});return true}
       if(!local){
         if(typeof data.generationReceipt==='string')await freeTrialStore().cancelDelivery(freeDelivery.reservationId,data.generationReceipt,freeDelivery.code)
@@ -189,3 +189,4 @@ export async function transferRoute(req: IncomingMessage, res: ServerResponse, u
   }
   return true
 }
+

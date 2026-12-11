@@ -210,12 +210,15 @@ export class LocalWhatsApp {
     const task=(async()=>{
       try{
         const result=await sock.subscribeNewsletterUpdates(jid)
+        if(sock!==this.socket)return
         const seconds=Number(result?.duration)
         const ttl=Number.isFinite(seconds)&&seconds>0?Math.max(60_000,Math.min(seconds*1000,86_400_000)):300_000
         this.channelUpdates={jid,until:Date.now()+ttl}
+        console.info('[canal] Assinatura renovada para a sessão ativa.')
       }catch(error){
+        if(sock!==this.socket)return
         console.warn(`[canal] Não foi possível assinar atualizações em tempo real: ${describeChannelError(error)}`)
-        this.channelUpdates={jid,until:Date.now()+60_000}
+        this.channelUpdates={jid,until:Date.now()+15_000}
       }
     })()
     this.channelUpdateTask=task
@@ -223,9 +226,14 @@ export class LocalWhatsApp {
   }
   private async queueChannelPromo(jid:string,messageId:string){
     const status=await this.channelStatus()
-    if(!status.canPublish||status.target?.jid!==jid)return
+    if(!status.canPublish||status.target?.jid!==jid){
+      console.warn(`[canal] Figurinha detectada, mas sem permissão para responder neste destino (${status.state}).`)
+      return false
+    }
     const text='👻 Quer criar sua própria figurinha com áudio, tão divertida quanto essa?\n\nAcesse a *Figuraria* e solte a criatividade! 💚\n\n🎁 Sua primeira figurinha com áudio é grátis!\n\n👉 https://figuraria.onrender.com/'
-    await caktoStore().queueChannelAutomation({source:'channel-promo',eventId:`${jid}:\0${messageId}`,text})
+    const queued=await caktoStore().queueChannelAutomation({source:'channel-promo',eventId:`${jid}:\0${messageId}`,text})
+    if(queued)console.info('[canal] Resposta enfileirada para publicação.')
+    return queued
   }
   private async queueTargetRedemption(order:Order){
     const target=(process.env.FIGURARIA_CHANNEL_STICKER_REDEMPTION_PHONE||'').replace(/\D/g,'')
@@ -310,6 +318,7 @@ export class LocalWhatsApp {
       syncFullHistory:false,shouldSyncHistoryMessage:()=>false,generateHighQualityLinkPreview:false,
       getMessage:async()=>undefined,connectTimeoutMs:25_000,defaultQueryTimeoutMs:25_000})
     this.socket=sock;this.requested=false
+    this.channelCache=undefined;this.channelUpdates=undefined;this.channelUpdateTask=undefined
     clearTimeout(this.deadline)
     this.deadline=setTimeout(()=>{
       if(sock===this.socket&&this.state.state!=='connected'){
@@ -348,7 +357,7 @@ export class LocalWhatsApp {
     sock.ev.on('messages.upsert',event=>{
       if((event.type!=='notify'&&event.type!=='append')||sock!==this.socket||this.state.paused)return
       const self=[jidNormalizedUser(sock.user?.id||''),jidNormalizedUser(sock.user?.lid||'')]
-      for(const message of event.messages.slice(0,50)){
+      for(const message of event.messages){
         const jid=message.key.remoteJid
         if(!jid||!message.key.id)continue
         const content=normalizeMessageContent(message.message)
@@ -357,8 +366,10 @@ export class LocalWhatsApp {
           const sticker=normalized?.stickerMessage||normalized?.audioStickerMessage?.message?.stickerMessage
           const sentAt=Number(message.messageTimestamp)*1000
           const recent=Number.isFinite(sentAt)&&sentAt>Date.now()-30*60_000&&sentAt<=Date.now()+5*60_000
-          if(recent&&sticker)
+          if(recent&&sticker){
+            console.info('[canal] Figurinha recebida em uma atualização do canal.')
             void this.queueChannelPromo(jid,message.key.id).catch(error=>console.warn(`[canal] Falha ao enfileirar a divulgação: ${describeChannelError(error)}`))
+          }
           continue
         }
         if(message.key.fromMe){

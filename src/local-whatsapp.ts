@@ -60,9 +60,12 @@ function channelHistoryRows(result:any,jid:string):any[]{
   if(Array.isArray(result))return result
   if(Array.isArray(result?.messages))return result.messages
   if(Array.isArray(result?.updates))return result.updates
-  const updates=getBinaryNodeChild(result,'message_updates') as any
-  if(!updates)return []
-  return getBinaryNodeChildren(updates,'message').flatMap((node:any)=>{
+  const updates=(result?.tag==='message_updates'?result:getBinaryNodeChild(result,'message_updates')) as any
+  const direct=(result?.tag==='messages'?result:getBinaryNodeChild(result,'messages')) as any
+  const nested=updates?getBinaryNodeChild(updates,'messages') as any:null
+  const container=direct||nested||updates
+  if(!container)return []
+  return getBinaryNodeChildren(container,'message').flatMap((node:any)=>{
     const plaintext=getBinaryNodeChild(node,'plaintext') as any
     const raw=plaintext?.content
     if(!raw)return []
@@ -331,9 +334,14 @@ export class LocalWhatsApp {
     const task=(async()=>{
       try{
         if(sock!==this.socket||this.state.paused)return false
-        const fetchMessages=(sock as any).newsletterFetchMessages
-        if(typeof fetchMessages!=='function')throw Error('Esta versão do Baileys não oferece busca do histórico do canal.')
-        const result=await fetchMessages.call(sock,jid,mirrorHistoryFetchSize,undefined,undefined)
+        const socket=sock as any
+        if(typeof socket.query!=='function')throw Error('Esta versão do Baileys não oferece consultas de histórico do canal.')
+        const id=typeof socket.generateMessageTag==='function'?socket.generateMessageTag():randomBytes(12).toString('hex')
+        const result=await socket.query({
+          tag:'iq',
+          attrs:{id,type:'get',xmlns:'newsletter',to:'@s.whatsapp.net'},
+          content:[{tag:'messages',attrs:{type:'jid',jid,count:String(mirrorHistoryFetchSize)},content:[]}]
+        })
         const rows=channelHistoryRows(result,jid)
         if(!rows.length){
           console.warn(`[espelhamento] O histórico de ${jid} veio vazio; vou tentar novamente na próxima sincronização.`)

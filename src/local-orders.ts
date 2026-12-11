@@ -143,6 +143,7 @@ export type LocalTransport={
   relay(jid:string,content:unknown,id:string):Promise<void>,
   archive(jid:string,refs:MessageRef[]):Promise<void>,
   messageId():string,
+  publishRedeemedSticker?(order:Order):Promise<void>,
   authorizeFree?(order:Order,jid:string,ref:MessageRef):Promise<'authorized'|'denied'|'unavailable'>,
   recoverFree?(code:string,jid:string,ref:MessageRef):Promise<'recovered'|'missing-media'|'unavailable'>,
   completeFree?(order:Order):Promise<boolean>,
@@ -281,6 +282,8 @@ export class LocalOrderFlow {
     if(order.trial_reservation&&(!this.io.completeFree||!(await this.io.completeFree(order))))
       throw Error('Entrega confirmada, mas o crédito grátis ainda não foi atualizado.')
     this.orders.delivered(order)
+    try{await this.io.publishRedeemedSticker?.(order)}
+    catch{console.error('Figurinha enviada no privado, mas não entrou na fila do Canal.')}
     if(!this.policy.archive){this.orders.state(order,'kept');return true}
     const inboundKey=JSON.parse(order.inbound!) as MessageRef['key']
     const alternatePhone=inboundKey.remoteJidAlt?.endsWith('@s.whatsapp.net')?inboundKey.remoteJidAlt.split('@')[0].split(':')[0]:''

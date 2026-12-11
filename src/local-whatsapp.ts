@@ -14,6 +14,11 @@ import {channelCanPublish,channelInviteCode,describeChannelError} from './channe
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 type Socket=ReturnType<typeof makeWASocket>
 type State={state:string,message:string,code:string,phone:string,paused:boolean}
+export class WhatsAppRecipientNotFoundError extends Error{
+  constructor(message='Não encontramos uma conta ativa do WhatsApp nesse número. Confira o DDI, o DDD e o número.'){
+    super(message);this.name='WhatsAppRecipientNotFoundError'
+  }
+}
 type ChannelPublishingStatus={canPublish:boolean,role:string,state:string,target?:{jid:string,role:string,name?:string}}
 type AuthState=Awaited<ReturnType<typeof useMultiFileAuthState>>
 
@@ -56,6 +61,8 @@ export class LocalWhatsApp {
   private deadline?:ReturnType<typeof setTimeout>
   private lastPairing=0
   private channelCache?:{until:number,status:ChannelPublishingStatus}
+  private channelUpdates?:{jid:string,until:number}
+  private channelUpdateTask?:Promise<void>
   constructor(directory:string){
     this.directory=directory
     this.orders=new LocalOrders(join(directory,'orders.sqlite'))
@@ -75,6 +82,7 @@ export class LocalWhatsApp {
         await this.socket.chatModify({archive:true,lastMessages:refs},jid)
       },
       messageId:()=>generateMessageIDV2(this.requireSocket().user?.id),
+      publishRedeemedSticker:order=>this.queueTargetRedemption(order),
       authorizeFree:async(order,jid,ref)=>{
         const sender=await this.senderPhone(jid,ref.key.remoteJidAlt||'')
         if(!order.trial_reservation||!sender)return 'denied'
@@ -149,7 +157,22 @@ export class LocalWhatsApp {
     const normalized=phone.replace(/\D/g,'')
     if(!/^[1-9]\d{7,14}$/.test(normalized))throw Error('Número de WhatsApp inválido.')
     if(!this.socket||this.state.state!=='connected')throw Error('WhatsApp do serviço está desconectado.')
-    await this.socket.sendMessage(`${normalized}@s.whatsapp.net`,{text})
+    const pnJid=`${normalized}@s.whatsapp.net`
+    let matches
+    try{matches=await this.socket.onWhatsApp(pnJid)}
+    catch{
+      console.warn('[whatsapp] Não foi possível consultar o destinatário da mensagem.')
+      throw Error('Não foi possível consultar esse número no WhatsApp agora. Tente novamente.')
+    }
+    const recipient=matches?.find(entry=>entry.exists)
+    if(!recipient)throw new WhatsAppRecipientNotFoundError()
+    let jid=recipient.jid||pnJid
+    try{jid=await this.socket.signalRepository.lidMapping.getLIDForPN(pnJid)||jid}catch{}
+    try{await this.socket.sendMessage(jid,{text})}
+    catch{
+      console.warn('[whatsapp] O WhatsApp recusou ou não aceitou o envio para um destinatário.')
+      throw Error('O WhatsApp não aceitou o envio para esse número. Confira se ele pode receber mensagens.')
+    }
   }
   async channelStatus():Promise<ChannelPublishingStatus>{
     const invite=channelInviteCode()
@@ -164,6 +187,7 @@ export class LocalWhatsApp {
       const canPublish=channelCanPublish(role)&&jid.endsWith('@newsletter')
       status={canPublish,role,state:canPublish?'ready':role==='SUBSCRIBER'||role==='GUEST'?'admin-required':'unavailable',
         ...(canPublish?{target:{jid,role,name:typeof metadata?.name==='string'?metadata.name:undefined}}:{})}
+      if(canPublish&&this.socket)await this.ensureChannelUpdates(this.socket,jid)
     }catch(error){
       console.warn(`[canal] Não foi possível consultar as permissões: ${describeChannelError(error)}`)
       status={canPublish:false,role:'UNKNOWN',state:'unavailable'}
@@ -172,8 +196,45 @@ export class LocalWhatsApp {
     return status
   }
   channelMessageId(){return generateMessageIDV2(this.requireSocket().user?.id)}
+  private async ensureChannelUpdates(sock:Socket,jid:string){
+    if(this.channelUpdates?.jid===jid&&this.channelUpdates.until>Date.now())return
+    if(this.channelUpdateTask){await this.channelUpdateTask;return}
+    const task=(async()=>{
+      try{
+        const result=await sock.subscribeNewsletterUpdates(jid)
+        const seconds=Number(result?.duration)
+        const ttl=Number.isFinite(seconds)&&seconds>0?Math.max(60_000,Math.min(seconds*1000,86_400_000)):300_000
+        this.channelUpdates={jid,until:Date.now()+ttl}
+      }catch(error){
+        console.warn(`[canal] Não foi possível assinar atualizações em tempo real: ${describeChannelError(error)}`)
+        this.channelUpdates={jid,until:Date.now()+60_000}
+      }
+    })()
+    this.channelUpdateTask=task
+    try{await task}finally{if(this.channelUpdateTask===task)this.channelUpdateTask=undefined}
+  }
+  private async queueChannelPromo(jid:string,messageId:string){
+    const status=await this.channelStatus()
+    if(!status.canPublish||status.target?.jid!==jid)return
+    const text='👻 Quer criar sua própria figurinha com áudio, tão divertida quanto essa?\n\nAcesse a *Figuraria* e solte a criatividade! 💚\n\n🎁 Sua primeira figurinha com áudio é grátis!\n\n👉 https://figuraria.onrender.com/'
+    await caktoStore().queueChannelAutomation({source:'channel-promo',eventId:`${jid}:\0${messageId}`,text})
+  }
+  private async queueTargetRedemption(order:Order){
+    const target=(process.env.FIGURARIA_CHANNEL_STICKER_REDEMPTION_PHONE||'').replace(/\D/g,'')
+    if(!target||!order.sticker)return
+    if(await this.orderSenderPhone(order)!==target)return
+    await caktoStore().queueChannelAutomation({source:'whatsapp-redemption',eventId:order.hash,sticker:Buffer.from(order.sticker)})
+  }
   async publishStickerToChannel(sticker:Buffer,jid:string,messageId:string){
-    if(!jid.endsWith('@newsletter')||!sticker.length||sticker.length>500*1024||!messageId)throw Error('Destino do Canal inválido.')
+    if(!sticker.length||sticker.length>500*1024)throw Error('Figurinha inválida para o Canal.')
+    await this.publishChannelMessage(jid,{sticker,mimetype:'image/webp',isAnimated:sticker.includes(Buffer.from('ANMF'))},messageId)
+  }
+  async publishTextToChannel(text:string,jid:string,messageId:string){
+    if(!text.trim()||text.length>4000)throw Error('Texto inválido para o Canal.')
+    await this.publishChannelMessage(jid,{text},messageId)
+  }
+  private async publishChannelMessage(jid:string,content:unknown,messageId:string){
+    if(!jid.endsWith('@newsletter')||!messageId)throw Error('Destino do Canal inválido.')
     const sock=this.requireSocket()
     let removeAck=()=>{}
     const acknowledgment=new Promise<void>((resolve,reject)=>{
@@ -200,7 +261,7 @@ export class LocalWhatsApp {
     })
     void acknowledgment.catch(()=>{})
     try{
-      await sock.sendMessage(jid,{sticker,mimetype:'image/webp',isAnimated:sticker.includes(Buffer.from('ANMF'))},{messageId})
+      await sock.sendMessage(jid,content as any,{messageId})
       await acknowledgment
     }catch(error){removeAck();throw error}
   }
@@ -282,11 +343,20 @@ export class LocalWhatsApp {
       for(const message of event.messages.slice(0,50)){
         const jid=message.key.remoteJid
         if(!jid||!message.key.id)continue
+        const content=normalizeMessageContent(message.message)
+        if(jid.endsWith('@newsletter')){
+          const normalized=content as any
+          const sticker=normalized?.stickerMessage||normalized?.audioStickerMessage?.message?.stickerMessage
+          const sentAt=Number(message.messageTimestamp)*1000
+          const recent=Number.isFinite(sentAt)&&sentAt>Date.now()-30*60_000&&sentAt<=Date.now()+5*60_000
+          if(recent&&sticker)
+            void this.queueChannelPromo(jid,message.key.id).catch(error=>console.warn(`[canal] Falha ao enfileirar a divulgação: ${describeChannelError(error)}`))
+          continue
+        }
         if(message.key.fromMe){
           if(!self.includes(jid)&&!this.orders.isServiceMessage(message.key.id))this.flow.activity(jid,Number(message.messageTimestamp))
           continue
         }
-        const content=normalizeMessageContent(message.message)
         const text=content?.conversation||content?.extendedTextMessage?.text||''
         const ref:MessageRef={key:{id:message.key.id,remoteJid:jid,remoteJidAlt:message.key.remoteJidAlt,fromMe:!!message.key.fromMe},messageTimestamp:Number(message.messageTimestamp)}
         void this.flow.incoming(jid,text,ref).catch(()=>{this.state.message='Um pedido não foi processado. Consulte o painel; a mensagem não será reenviada automaticamente.'})

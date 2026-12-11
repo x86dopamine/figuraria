@@ -100,7 +100,7 @@
       trialData={state:'available',credits:1};
       await refresh();
       finishTrialDialog(true);
-      message(data.messageSent===false?'Crédito grátis ativado. A confirmação do bot não chegou, mas você já pode criar.':'Crédito grátis ativado. Você já pode criar sua figurinha.','success');
+      message(data.messageSent===false?(data.confirmationError||'Crédito grátis ativado. A confirmação do bot não chegou; você já pode criar sua figurinha.'):'Crédito grátis ativado. Você já pode criar sua figurinha.','success');
     }catch(error){trialMessage(error.message||'Não foi possível continuar.',true);}
     finally{button.disabled=false;}
   });

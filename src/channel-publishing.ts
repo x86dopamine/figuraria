@@ -24,6 +24,7 @@ type Sender={
   channelStatus():Promise<{canPublish:boolean,target?:Target,role:string,state:string}>
   channelMessageId():string
   publishStickerToChannel(sticker:Buffer,jid:string,messageId:string):Promise<void>
+  publishTextToChannel(text:string,jid:string,messageId:string):Promise<void>
 }
 
 export async function processChannelPost(store:Store,sender:Sender){
@@ -32,7 +33,9 @@ export async function processChannelPost(store:Store,sender:Sender){
   const job=await store.claimChannelPost(sender.channelMessageId())
   if(!job)return false
   try{
-    await sender.publishStickerToChannel(job.sticker,status.target.jid,job.messageId)
+    if(job.sticker)await sender.publishStickerToChannel(job.sticker,status.target.jid,job.messageId)
+    else if(job.text)await sender.publishTextToChannel(job.text,status.target.jid,job.messageId)
+    else throw Error('Publicação sem conteúdo.')
     await store.finishChannelPost(job.id,true)
   }catch(error){
     // The server may have accepted a message before the connection failed. Never retry an ambiguous public post automatically.
@@ -62,6 +65,7 @@ const unavailableSender:Sender={
   async channelStatus(){return {canPublish:false,role:'UNKNOWN',state:'disconnected'}},
   channelMessageId(){throw Error('WhatsApp desconectado.')},
   async publishStickerToChannel(){throw Error('WhatsApp desconectado.')},
+  async publishTextToChannel(){throw Error('WhatsApp desconectado.')},
 }
 
 export type ChannelQueueStatus=ChannelPostSummary

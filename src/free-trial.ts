@@ -2,7 +2,7 @@ import { randomInt, randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { clientAddress } from './client-address.ts'
 import { freeTrialCodeHash,freeTrialHash, freeTrialPhoneHash, freeTrialStore } from './free-trial-store.ts'
-import { localWhatsApp, localWhatsAppEnabled } from './local-whatsapp.ts'
+import { localWhatsApp, localWhatsAppEnabled, WhatsAppRecipientNotFoundError } from './local-whatsapp.ts'
 
 const json=(res:ServerResponse,status:number,data:unknown)=>{
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
@@ -23,9 +23,13 @@ async function body(req:IncomingMessage){
   throw Error('Confira os dados enviados.')
 }
 function phoneNumber(value:unknown){
-  if(typeof value!=='string'||!/^\+?[1-9][\d .()-]{6,25}$/.test(value))return ''
-  const digits=value.replace(/\D/g,'')
-  return /^[1-9]\d{7,14}$/.test(digits)?digits:''
+  if(typeof value!=='string')return ''
+  const input=value.trim()
+  if(!/^\+?[\d .()-]{7,28}$/.test(input))return ''
+  let digits=input.replace(/\D/g,'')
+  const hasCountryCode=input.startsWith('+')||digits.startsWith('00')||digits.startsWith('55')
+  if(digits.startsWith('00'))digits=digits.slice(2)
+  return hasCountryCode&&/^[1-9]\d{7,14}$/.test(digits)?digits:''
 }
 function setTrialCookie(req:IncomingMessage,res:ServerResponse,session:string){
   const secure=process.env.NODE_ENV==='production'||Boolean((req.socket as any).encrypted)||req.headers['x-forwarded-proto']==='https'
@@ -70,7 +74,7 @@ export async function freeTrialRoute(req:IncomingMessage,res:ServerResponse,url:
   let data:Record<string,unknown>
   try{data=await body(req)}catch(error){json(res,400,{error:error instanceof Error?error.message:'Confira os dados enviados.'});return true}
   const phone=phoneNumber(data.phone)
-  if(!phone){json(res,400,{error:'Informe seu número com DDI e DDD.'});return true}
+  if(!phone){json(res,400,{error:'Digite o número com DDI e DDD. No Brasil, informe 55 antes do DDD.'});return true}
   const phoneHash=freeTrialPhoneHash(phone)
   try{
     if(url.pathname==='/api/free-trial/start'){
@@ -80,7 +84,11 @@ export async function freeTrialRoute(req:IncomingMessage,res:ServerResponse,url:
       if(result==='used'){json(res,409,{error:'Esse número já usou a criação grátis. Escolha um plano para continuar.'});return true}
       if(result==='limited'){json(res,429,{error:'Aguarde um pouco antes de pedir outro código.'});return true}
       try{await bot.sendText(phone,`Confirme seu número na Figuraria com este código: ${code}. Digite-o no site em até 10 minutos para ativar 1 crédito grátis. Não compartilhe este código.`)}
-      catch{await freeTrialStore().cancelChallenge(phoneHash,codeHash);json(res,503,{error:'Não foi possível enviar a confirmação pelo WhatsApp. Tente novamente em instantes.'});return true}
+      catch(error){
+        await freeTrialStore().cancelChallenge(phoneHash,codeHash)
+        const message=error instanceof WhatsAppRecipientNotFoundError?error.message:'Não foi possível enviar a confirmação pelo WhatsApp. Tente novamente em instantes.'
+        json(res,error instanceof WhatsAppRecipientNotFoundError?400:503,{error:message});return true
+      }
       json(res,200,{sent:true});return true
     }
     if(typeof data.code!=='string'||!/^\d{8}$/.test(data.code)){json(res,400,{error:'Digite os 8 números recebidos no WhatsApp.'});return true}
@@ -91,10 +99,13 @@ export async function freeTrialRoute(req:IncomingMessage,res:ServerResponse,url:
       json(res,result==='used'?409:400,{error:message});return true
     }
     setTrialCookie(req,res,session)
-    let messageSent=true
+    let messageSent=true,confirmationError=''
     try{await bot.sendText(phone,'Número confirmado: você agora possui 1 crédito grátis para criar uma figurinha na Figuraria. Depois, envie o código curto mostrado pelo site nesta conversa para receber o resultado.')}
-    catch{messageSent=false}
-    json(res,200,{verified:true,state:'available',credits:1,messageSent})
+    catch(error){
+      messageSent=false
+      confirmationError=error instanceof WhatsAppRecipientNotFoundError?error.message:'O crédito foi ativado, mas a confirmação não chegou pelo WhatsApp. Você já pode criar sua figurinha.'
+    }
+    json(res,200,{verified:true,state:'available',credits:1,messageSent,...(confirmationError?{confirmationError}:{})})
     return true
   }catch{
     json(res,503,{error:'Não foi possível ativar o crédito grátis agora. Tente novamente.'})

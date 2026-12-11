@@ -56,6 +56,33 @@ function stickerContentOf(message:any){
   return content?.stickerMessage||content?.audioStickerMessage?.message?.stickerMessage||
     raw?.stickerMessage||raw?.audioStickerMessage?.message?.stickerMessage||null
 }
+function protobufWireFieldTags(bytes:Uint8Array){
+  const tags:string[]=[]
+  let offset=0
+  const readVarint=()=>{
+    let value=0,shift=0
+    while(offset<bytes.length&&shift<56){
+      const byte=bytes[offset++]
+      value|=(byte&0x7f)<<shift
+      if((byte&0x80)===0)return value
+      shift+=7
+    }
+    return -1
+  }
+  while(offset<bytes.length&&tags.length<24){
+    const tag=readVarint()
+    if(tag<=0)break
+    const wire=tag&7
+    tags.push(`${tag>>>3}/${wire}`)
+    if(wire===0){if(readVarint()<0)break}
+    else if(wire===1)offset+=8
+    else if(wire===2){const length=readVarint();if(length<0||length>bytes.length-offset)break;offset+=length}
+    else if(wire===5)offset+=4
+    else break
+    if(offset>bytes.length)break
+  }
+  return [...new Set(tags)].join(',')
+}
 function channelHistoryRows(result:any,jid:string):any[]{
   if(Array.isArray(result))return result
   if(Array.isArray(result?.messages))return result.messages
@@ -78,7 +105,7 @@ function channelHistoryRows(result:any,jid:string):any[]{
       const full=proto.WebMessageInfo.fromObject({
         key:{remoteJid:jid,id,fromMe:false},message,messageTimestamp:timestamp
       }).toJSON()
-      return [{server_id:id,message:full}]
+      return [{server_id:id,message:full,_wireTags:protobufWireFieldTags(bytes)}]
     }catch{return []}
   })
 }
@@ -358,7 +385,8 @@ export class LocalWhatsApp {
           const type=Object.keys(body).filter(key=>body[key]!=null).sort().join('+')||'empty'
           typeCounts.set(type,(typeCounts.get(type)||0)+1)
         }
-        console.info(`[espelhamento] Formatos do histórico ${jid}: ${rows.length} mensagem(ns); ${[...typeCounts].map(([type,count])=>`${type}=${count}`).join(', ')||'nenhum'}.`)
+        const emptyTags=rows.filter((row:any)=>!Object.keys(row?.message?.message||{}).length).slice(0,3).map((row:any)=>row._wireTags||'sem campos').join(';')
+        console.info(`[espelhamento] Formatos do histórico ${jid}: ${rows.length} mensagem(ns); ${[...typeCounts].map(([type,count])=>`${type}=${count}`).join(', ')||'nenhum'}; campos sem decodificar=${emptyTags||'nenhum'}.`)
         const messages=rows.map((row,index)=>({row,message:row?.message||row,index}))
           .filter(entry=>stickerContentOf(entry.message)&&
             Boolean(entry.message?.key?.id||entry.row?.server_id))

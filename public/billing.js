@@ -8,6 +8,7 @@
   let accessData={active:false,lifetime:false,credits:0,upgradeEligible:false};
   let trialData={state:'none',credits:0};
   let resolveTrialDialog;
+  let reconfirmingTrial=false;
   function message(text=''){
     status.textContent=text;
     status.hidden=!text;
@@ -118,8 +119,13 @@
   }
   updateCountryButton();
   function trialMessage(text='',error=false){trialFeedback.textContent=text;trialFeedback.dataset.state=error?'error':'';}
-  function openTrialDialog(){
+  function openTrialDialog(reconfirm=false){
     if(!trialDialog)return Promise.resolve(false);
+    reconfirmingTrial=reconfirm;
+    const title=document.getElementById('free-trial-title');
+    const description=trialDialog.querySelector('.free-trial-copy');
+    if(title)title.textContent=reconfirm?'Reconfirme seu número':'Experimente grátis';
+    if(description)description.textContent=reconfirm?'Confirme novamente o mesmo WhatsApp. Seu crédito grátis e o código salvo serão mantidos.':'Confirme seu WhatsApp para ativar 1 crédito grátis. Você não precisa comprar um plano.';
     return new Promise(resolve=>{
       resolveTrialDialog=resolve;trialDialog.dataset.allowed='false';
       phoneStep.hidden=false;codeStep.hidden=true;trialMessage('');
@@ -130,10 +136,11 @@
   function finishTrialDialog(allowed){if(!trialDialog?.open)return;trialDialog.dataset.allowed=allowed?'true':'false';trialDialog.close();}
   trialDialog?.addEventListener('close',()=>{
     const allowed=trialDialog.dataset.allowed==='true';delete trialDialog.dataset.allowed;
-    const resolve=resolveTrialDialog;resolveTrialDialog=undefined;resolve?.(allowed);
+    const resolve=resolveTrialDialog;resolveTrialDialog=undefined;reconfirmingTrial=false;resolve?.(allowed);
   });
   document.getElementById('free-trial-close')?.addEventListener('click',()=>finishTrialDialog(false));
   document.getElementById('free-trial-back')?.addEventListener('click',()=>{codeStep.hidden=true;phoneStep.hidden=false;trialMessage('');phoneInput.focus();});
+  document.getElementById('free-trial-recovery-reconfirm')?.addEventListener('click',()=>{void openTrialDialog(true);});
   document.getElementById('free-trial-recovery-copy')?.addEventListener('click',async()=>{
     const code=document.getElementById('free-trial-recovery-code')?.textContent||'';
     const feedback=document.getElementById('free-trial-recovery-status');
@@ -144,6 +151,7 @@
   trialForm?.addEventListener('submit',async event=>{
     event.preventDefault();
     const verifying=!codeStep.hidden;
+    const wasReconfirming=reconfirmingTrial;
     const button=document.getElementById(verifying?'free-trial-verify':'free-trial-send');
     button.disabled=true;trialMessage(verifying?'Confirmando o número…':'Enviando código pelo WhatsApp…');
     try{
@@ -156,7 +164,7 @@
       trialData={state:'available',credits:1};
       await refresh();
       finishTrialDialog(true);
-      message(data.messageSent===false?(data.confirmationError||'Crédito grátis ativado. A confirmação do bot não chegou; você já pode criar sua figurinha.'):'Crédito grátis ativado. Você já pode criar sua figurinha.','success');
+      message(wasReconfirming?'Número confirmado novamente. Envie o código grátis salvo nesta conversa.':data.messageSent===false?(data.confirmationError||'Crédito grátis ativado. A confirmação do bot não chegou; você já pode criar sua figurinha.'):'Crédito grátis ativado. Você já pode criar sua figurinha.','success');
     }catch(error){trialMessage(error.message||'Não foi possível continuar.',true);}
     finally{button.disabled=false;}
   });

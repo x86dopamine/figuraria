@@ -10,7 +10,6 @@ import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
 import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
-import {optimizeChannelSticker} from './media.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 const mirrorSourceChannelInvites=['0029VbE0ZAv23n3dyNsfrD30','0029Vb9YXh14SpkDTAStY50P'] as const
@@ -661,10 +660,9 @@ export class LocalWhatsApp {
     if(sock!==this.socket||this.state.paused)return false
     const stickerMessage=stickerContentOf(message)
     if(!stickerMessage)return false
-    const downloadedSticker=await downloadChannelMedia(sock,message,stickerMessage,'sticker',8*1024*1024)
-    const sticker=await optimizeChannelSticker(downloadedSticker,500_000)
-    if(!Buffer.isBuffer(sticker)||!sticker.length||sticker.length>500_000){
-      throw Error('Não foi possível ajustar a figurinha ao limite de 500 KB do WhatsApp.')
+    const sticker=await downloadChannelMedia(sock,message,stickerMessage,'sticker',1_000_000)
+    if(!Buffer.isBuffer(sticker)||!sticker.length||sticker.length>1_000_000){
+      throw Error('A figurinha sonora ultrapassa o limite de 1 MB do WhatsApp.')
     }
     let audio:Buffer|undefined
     const audioMessage=stickerMessage.audioMessage
@@ -710,7 +708,8 @@ export class LocalWhatsApp {
     await caktoStore().queueChannelAutomation({source:'whatsapp-redemption',eventId:order.hash,sticker:Buffer.from(order.sticker)})
   }
   async publishStickerToChannel(sticker:Buffer,jid:string,messageId:string,audio?:Buffer,audioDuration=0){
-    if(!sticker.length||sticker.length>500_000)throw Error('Figurinha inválida para o Canal.')
+    const stickerLimit=audio?1_000_000:500_000
+    if(!sticker.length||sticker.length>stickerLimit)throw Error('Figurinha inválida para o Canal.')
     const isAnimated=sticker.includes(Buffer.from('ANMF'))
     if(!audio){
       await this.publishChannelMessage(jid,{sticker,mimetype:'image/webp',isAnimated},messageId)

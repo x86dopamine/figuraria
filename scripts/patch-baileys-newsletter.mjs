@@ -4,8 +4,8 @@ import {fileURLToPath} from 'node:url'
 
 const root=process.cwd()
 
-async function patch(relative,steps){
-  const path=resolve(root,'node_modules/baileys/lib',relative)
+async function patch(relative,steps,base='node_modules/baileys/lib'){
+  const path=resolve(root,base,relative)
   const original=(await readFile(path,'utf8')).replaceAll('\r\n','\n')
   let source=original
   for(const [before,after,label] of steps){
@@ -18,6 +18,12 @@ async function patch(relative,steps){
 }
 
 export async function patchBaileysNewsletter(){
+  await patch('index.js',[[
+    "                case 114: {\n                        m.pollResultSnapshotMessageV3 = $root.proto.Message.PollResultSnapshotMessage.decode(r, r.uint32());\n                        break;\n                    }\n                default:\n",
+    "                case 114: {\n                        m.pollResultSnapshotMessageV3 = $root.proto.Message.PollResultSnapshotMessage.decode(r, r.uint32());\n                        break;\n                    }\n                case 134: {\n                        m.audioStickerMessage = $root.proto.Message.FutureProofMessage.decode(r, r.uint32());\n                        break;\n                    }\n                default:\n",
+    'audio sticker message decoding'
+  ]],'node_modules/baileys/WAProto')
+
   await patch('Defaults/index.js',[[
     'export const MEDIA_HKDF_KEY_MAPPING = {',
     `export const NEWSLETTER_MEDIA_PATH_MAP = {
@@ -75,6 +81,11 @@ export const MEDIA_HKDF_KEY_MAPPING = {`,
   ])
 
   await patch('Utils/messages.js',[
+    [
+      `        return (message?.ephemeralMessage ||\n            message?.viewOnceMessage ||`,
+      `        return (message?.audioStickerMessage ||\n            message?.ephemeralMessage ||\n            message?.viewOnceMessage ||`,
+      'audio sticker normalization'
+    ],
     [
       `        const { mediaUrl, directPath } = await options.upload(filePath, {
             fileEncSha256B64: fileSha256B64,

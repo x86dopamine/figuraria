@@ -56,32 +56,15 @@ function stickerContentOf(message:any){
   return content?.stickerMessage||content?.audioStickerMessage?.message?.stickerMessage||
     raw?.stickerMessage||raw?.audioStickerMessage?.message?.stickerMessage||null
 }
-function protobufWireFieldTags(bytes:Uint8Array){
-  const tags:string[]=[]
-  let offset=0
-  const readVarint=()=>{
-    let value=0,shift=0
-    while(offset<bytes.length&&shift<56){
-      const byte=bytes[offset++]
-      value|=(byte&0x7f)<<shift
-      if((byte&0x80)===0)return value
-      shift+=7
-    }
-    return -1
+function channelProtoJSON(value:any):any{
+  if(value==null)return value
+  if(Array.isArray(value))return value.map(channelProtoJSON)
+  const plain=typeof value.toJSON==='function'?value.toJSON():value
+  if(!plain||typeof plain!=='object')return plain
+  for(const key of ['audioStickerMessage','audioMessage','message','stickerMessage']){
+    if(value[key]!=null)plain[key]=channelProtoJSON(value[key])
   }
-  while(offset<bytes.length&&tags.length<24){
-    const tag=readVarint()
-    if(tag<=0)break
-    const wire=tag&7
-    tags.push(`${tag>>>3}/${wire}`)
-    if(wire===0){if(readVarint()<0)break}
-    else if(wire===1)offset+=8
-    else if(wire===2){const length=readVarint();if(length<0||length>bytes.length-offset)break;offset+=length}
-    else if(wire===5)offset+=4
-    else break
-    if(offset>bytes.length)break
-  }
-  return [...new Set(tags)].join(',')
+  return plain
 }
 function channelHistoryRows(result:any,jid:string):any[]{
   if(Array.isArray(result))return result
@@ -98,14 +81,17 @@ function channelHistoryRows(result:any,jid:string):any[]{
     if(!raw)return []
     try{
       const bytes=Buffer.isBuffer(raw)||raw instanceof Uint8Array?Buffer.from(raw):Buffer.from(String(raw),'binary')
-      const message=proto.Message.decode(bytes).toJSON()
+      const decoded=proto.Message.decode(bytes)
+      const message=channelProtoJSON(decoded)
       const id=String(node.attrs?.message_id||node.attrs?.server_id||'')
       if(!id)return []
+      const serverId=String(node.attrs?.server_id||node.attrs?.message_id||'')
       const timestamp=Number(node.attrs?.t||0)
       const full=proto.WebMessageInfo.fromObject({
         key:{remoteJid:jid,id,fromMe:false},message,messageTimestamp:timestamp
       }).toJSON()
-      return [{server_id:id,message:full,_wireTags:protobufWireFieldTags(bytes)}]
+      full.message=message
+      return [{server_id:serverId,message:full,timestamp}]
     }catch{return []}
   })
 }
@@ -363,44 +349,56 @@ export class LocalWhatsApp {
         if(sock!==this.socket||this.state.paused)return false
         const socket=sock as any
         if(typeof socket.query!=='function')throw Error('Esta versão do Baileys não oferece consultas de histórico do canal.')
-        const id=typeof socket.generateMessageTag==='function'?socket.generateMessageTag():randomBytes(12).toString('hex')
-        const result=await socket.query({
-          tag:'iq',
-          attrs:{id,type:'get',xmlns:'newsletter',to:'s.whatsapp.net'},
-          content:[{tag:'messages',attrs:{type:'jid',jid,count:String(mirrorHistoryFetchSize)},content:[]}]
-        })
-        if(!result)throw Error('A consulta do histórico do canal expirou antes da resposta do WhatsApp.')
-        const rows=channelHistoryRows(result,jid)
-        if(!rows.length){
-          const tags=(node:any)=>Array.isArray(node?.content)?node.content.map((child:any)=>typeof child==='object'&&child?String(child.tag||'node'):'binary').join(','):'nenhum'
-          const updates=getBinaryNodeChild(result,'message_updates') as any
-          const direct=getBinaryNodeChild(result,'messages') as any
-          console.info(`[espelhamento] Resposta do histórico ${jid}: raiz=${String(result?.tag||typeof result)}, filhos=${tags(result)}, messages=${direct?'sim':'não'}, message_updates=${updates?'sim':'não'}, filhos_updates=${tags(updates)}.`)
-          console.warn(`[espelhamento] O histórico de ${jid} veio sem mensagens interpretáveis; vou tentar novamente na próxima sincronização.`)
-          return false
+        const collected=new Map<string,{message:any,eventId:string,timestamp:number,index:number}>()
+        let before:string|undefined
+        let page=0,totalRows=0
+        while(page<10&&collected.size<100){
+          if(sock!==this.socket||this.state.paused)return false
+          const id=typeof socket.generateMessageTag==='function'?socket.generateMessageTag():randomBytes(12).toString('hex')
+          const attrs:any={type:'jid',jid,count:String(mirrorHistoryFetchSize)}
+          if(before)attrs.before=before
+          const result=await socket.query({
+            tag:'iq',
+            attrs:{id,type:'get',xmlns:'newsletter',to:'s.whatsapp.net'},
+            content:[{tag:'messages',attrs,content:[]}]
+          })
+          if(!result)throw Error('A consulta do histórico do canal expirou antes da resposta do WhatsApp.')
+          const rows=channelHistoryRows(result,jid)
+          if(!rows.length){
+            if(page===0)console.warn(`[espelhamento] O histórico de ${jid} veio vazio; vou tentar novamente na próxima sincronização.`)
+            break
+          }
+          totalRows+=rows.length
+          rows.forEach((row,index)=>{
+            const message=row?.message||row
+            if(!stickerContentOf(message))return
+            const messageId=String(message?.key?.id||row?.server_id||'')
+            if(!messageId)return
+            const eventId=`${jid}:${messageId}`
+            if(!collected.has(eventId))collected.set(eventId,{
+              message,eventId,
+              timestamp:Number(message?.messageTimestamp||row?.timestamp||0),
+              index:page*mirrorHistoryFetchSize+index,
+            })
+          })
+          const oldest=[...rows].sort((a,b)=>
+            Number(a?.timestamp||a?.message?.messageTimestamp||0)-Number(b?.timestamp||b?.message?.messageTimestamp||0)
+          )[0]
+          const nextBefore=String(oldest?.server_id||'')
+          if(rows.length<mirrorHistoryFetchSize||!nextBefore||nextBefore===before)break
+          before=nextBefore
+          page++
         }
-        const typeCounts=new Map<string,number>()
-        for(const row of rows){
-          const body=row?.message?.message||row?.message||{}
-          const type=Object.keys(body).filter(key=>body[key]!=null).sort().join('+')||'empty'
-          typeCounts.set(type,(typeCounts.get(type)||0)+1)
-        }
-        const emptyTags=rows.filter((row:any)=>!Object.keys(row?.message?.message||{}).length).slice(0,3).map((row:any)=>row._wireTags||'sem campos').join(';')
-        console.info(`[espelhamento] Formatos do histórico ${jid}: ${rows.length} mensagem(ns); ${[...typeCounts].map(([type,count])=>`${type}=${count}`).join(', ')||'nenhum'}; campos sem decodificar=${emptyTags||'nenhum'}.`)
-        const messages=rows.map((row,index)=>({row,message:row?.message||row,index}))
-          .filter(entry=>stickerContentOf(entry.message)&&
-            Boolean(entry.message?.key?.id||entry.row?.server_id))
-          .map(entry=>({
-            message:entry.message,
-            eventId:`${jid}:${String(entry.message?.key?.id||entry.row?.server_id)}`,
-            timestamp:Number(entry.message?.messageTimestamp||entry.row?.timestamp||0),
-            index:entry.index,
-          }))
+        const messages=[...collected.values()]
           .sort((a,b)=>(a.timestamp||a.index)-(b.timestamp||b.index)||a.index-b.index)
           .slice(-100)
         for(const entry of messages){
           if(sock!==this.socket||this.state.paused)return false
           await this.enqueueMirrorSticker(sock,jid,entry.eventId,entry.message)
+        }
+        if(!messages.length){
+          console.warn(`[espelhamento] Foram lidas ${totalRows} postagem(ns) de ${jid}, mas nenhuma figurinha com áudio ou imagem foi reconhecida.`)
+          return false
         }
         this.mirrorHistoryImported.add(jid)
         console.info(`[espelhamento] Histórico de ${jid}: ${messages.length} figurinha(s) colocada(s) na fila.`)

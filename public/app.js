@@ -668,6 +668,7 @@ async function openShare(items) {
     message(hint.textContent,'error');
   }finally{
     delete button.dataset.busy;button.disabled=button.dataset.ready==='true';
+    window.dispatchEvent(new Event('figuraria:free-trial-refresh'));
   }
 }
 
@@ -737,6 +738,7 @@ async function watchRedemption(code,version=++redemptionVersion,started=Date.now
         status.textContent=data.state==='expired'?'Código expirado. Crie outra figurinha para gerar um novo código.':'Não foi possível confirmar esta entrega. Confira sua conversa no WhatsApp antes de criar outro pedido.';
         document.getElementById('wa-open-chat').hidden=true;terminal=true;
         document.getElementById('copy-code').disabled=true;
+        window.dispatchEvent(new Event('figuraria:free-trial-refresh'));
       }
     }
   }catch{/* A failed status check never implies successful redemption. */}

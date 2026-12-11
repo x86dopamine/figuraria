@@ -68,12 +68,22 @@ export class LocalOrders {
       .run(hashCode(code),this.now(),this.now()+600_000,sticker,audio,Math.max(1,Math.min(20,Number(duration)||5)),reservationId)
     return code
   }
+  recoverFreeDeliveryCode(reservationId:string,code:string){
+    if(!/^[A-HJ-NP-Z0-9]{3}-[A-HJ-NP-Z0-9]{3}$/.test(code)||!reservationId)return false
+    const nextHash=hashCode(code)
+    const current=this.db.prepare("SELECT hash,state FROM orders WHERE trial_reservation=?").get(reservationId) as {hash:string,state:string}|undefined
+    if(!current)return false
+    if(current.hash===nextHash)return true
+    if(current.state!=='pending')return false
+    return this.db.prepare("UPDATE orders SET hash=? WHERE hash=? AND trial_reservation=? AND state='pending'")
+      .run(nextHash,current.hash,reservationId).changes>0
+  }
   find(code:string){return this.db.prepare('SELECT * FROM orders WHERE hash=?').get(hashCode(code)) as unknown as Order|undefined}
   publicStatus(code:string){
     const order=this.db.prepare('SELECT state,expires FROM orders WHERE hash=?').get(hashCode(code))
     if(!order)return {state:'unavailable'}
     if(['delivered','kept','archived','archive_failed'].includes(String(order.state)))return {state:'redeemed'}
-    if(['preparing','attempted','waiting'].includes(String(order.state)))return {state:'processing'}
+    if(['preparing','attempted','waiting','uncertain'].includes(String(order.state)))return {state:'processing'}
     if(order.state==='expired')return {state:'expired'}
     if(order.state==='pending')return {state:Number(order.expires)<=this.now()?'expired':'pending'}
     return {state:'unavailable'}
@@ -132,6 +142,8 @@ export type LocalTransport={
   archive(jid:string,refs:MessageRef[]):Promise<void>,
   messageId():string,
   authorizeFree?(order:Order,jid:string,ref:MessageRef):Promise<'authorized'|'denied'|'unavailable'>,
+  completeFree?(order:Order):Promise<boolean>,
+  releaseFree?(order:Order):Promise<boolean>,
 }
 export type LocalPolicy={archive:boolean,perFiveMinutes:number,daily:number,minIntervalMs:number,excluded:Set<string>}
 export const defaultPolicy:LocalPolicy={archive:true,perFiveMinutes:10,daily:200,minIntervalMs:1200,excluded:new Set()}
@@ -204,8 +216,10 @@ export class LocalOrderFlow {
           return true
         }catch{
           const current=this.orders.find(code!)!
-          this.orders.state(order,current.state==='attempted'?'uncertain':'failed',
-            current.state==='attempted'?'Entrega incerta. Não reenviado automaticamente.':'Falha ao preparar a entrega. Não arquivado.')
+          const uncertain=current.state==='attempted'
+          this.orders.state(order,uncertain?'uncertain':'failed',
+            uncertain?'Entrega incerta. Não reenviado automaticamente.':'Falha ao preparar a entrega. Não arquivado.')
+          if(!uncertain&&order.trial_reservation)try{await this.io.releaseFree?.(order)}catch{}
           return false
         }
       }finally{this.queued--}
@@ -216,7 +230,7 @@ export class LocalOrderFlow {
     if(order.requester===jid&&order.inbound&&JSON.parse(order.inbound).id===ref.key.id)return false
     if(this.orders.recent(jid)>=this.policy.perFiveMinutes||this.orders.today()>=this.policy.daily)return false
     const delivered=['delivered','kept','archived','archive_failed'].includes(order.state)
-    const processing=['preparing','attempted','waiting'].includes(order.state)
+    const processing=['preparing','attempted','waiting','uncertain'].includes(order.state)
     const text=order.trial_reservation&&delivered?'Seu crédito grátis já foi usado. Para criar outra figurinha, escolha um plano pago no site.'
       :delivered?'Figurinha já resgatada. Este código é de uso único. Para fazer outra, crie uma nova figurinha no site.'
       :processing?'Este código já está em uso. Aguarde a entrega e confira sua conversa. Cada código é de uso único.'
@@ -240,8 +254,13 @@ export class LocalOrderFlow {
   receipt(id:string,status:number){return this.serial(async()=>{
     const order=this.orders.byId(id)
     if(!order||!['waiting','uncertain','attempted'].includes(order.state))return false
-    if(status===0){this.orders.state(order,'failed','O WhatsApp informou falha no envio.');return false}
+    if(status===0){
+      if(order.trial_reservation)try{await this.io.releaseFree?.(order)}catch{}
+      this.orders.state(order,'failed','O WhatsApp informou falha no envio.');return false
+    }
     if(![3,4,5].includes(status))return false // server ACK alone is not a delivery confirmation
+    if(order.trial_reservation&&(!this.io.completeFree||!(await this.io.completeFree(order))))
+      throw Error('Entrega confirmada, mas o crédito grátis ainda não foi atualizado.')
     this.orders.delivered(order)
     if(!this.policy.archive){this.orders.state(order,'kept');return true}
     const inboundKey=JSON.parse(order.inbound!) as MessageRef['key']

@@ -16,12 +16,27 @@
     accessData=data;trialData=trial;
     const hasPurchase=Boolean(data.active||data.upgradeEligible);
     crown.hidden=!data.lifetime;
-    const trialLabel=trial.state==='available'?'1 criação grátis disponível':trial.state==='reserved'?'Criação grátis reservada':trial.state==='pending'?'Entrega grátis pendente':trial.state==='spent'?'Crédito grátis usado':'';
+    const trialLabel=trial.state==='available'?'1 figurinha grátis disponível':trial.state==='reserved'?'Criação grátis em andamento · 1 crédito preservado':trial.state==='pending'?'Código grátis pronto · 1 crédito preservado':trial.state==='spent'?'Crédito grátis resgatado':'';
     planLabel.textContent=data.lifetime?'Ilimitado':hasPurchase?`${data.credits} ${data.credits===1?'figurinha restante':'figurinhas restantes'}`:trialLabel||'Nenhum plano ativo';
     accountAction.dataset.action=hasPurchase?'logout':'restore';
     accountAction.classList.toggle('account-action-logout',hasPurchase);
     accountAction.textContent=hasPurchase?'Sair da conta':'Já comprei em outro aparelho';
     accountAction.disabled=false;
+    const hideOffer=Boolean(data.active||['reserved','pending','spent'].includes(trial.state));
+    document.getElementById('first-sticker-offer')?.toggleAttribute('hidden',hideOffer);
+    document.getElementById('editor-free-offer')?.toggleAttribute('hidden',hideOffer);
+    const recovery=document.getElementById('free-trial-recovery');
+    const recoveryCode=document.getElementById('free-trial-recovery-code');
+    const code=trial.state==='pending'&&typeof trial.deliveryCode==='string'?trial.deliveryCode:'';
+    document.body.classList.toggle('has-free-trial-recovery',Boolean(code));
+    if(recovery&&recoveryCode){
+      recovery.hidden=!code;
+      recoveryCode.textContent=code;
+      const open=document.getElementById('free-trial-recovery-open');
+      let safeUrl='';
+      try{const candidate=new URL(trial.whatsappUrl);if(candidate.origin==='https://wa.me'&&/^\/\d{8,15}$/.test(candidate.pathname)&&candidate.searchParams.get('text')===code)safeUrl=candidate.href}catch{}
+      if(open){open.hidden=!safeUrl;if(safeUrl)open.href=safeUrl;else open.removeAttribute('href');}
+    }
   }
   async function refresh(){
     try{const response=await fetch('/api/cakto/access');const data=await response.json();if(!response.ok)throw Error(data.error||'Acesso temporariamente indisponível.');
@@ -63,6 +78,13 @@
   });
   document.getElementById('free-trial-close')?.addEventListener('click',()=>finishTrialDialog(false));
   document.getElementById('free-trial-back')?.addEventListener('click',()=>{codeStep.hidden=true;phoneStep.hidden=false;trialMessage('');phoneInput.focus();});
+  document.getElementById('free-trial-recovery-copy')?.addEventListener('click',async()=>{
+    const code=document.getElementById('free-trial-recovery-code')?.textContent||'';
+    const feedback=document.getElementById('free-trial-recovery-status');
+    if(!code||!feedback)return;
+    try{await navigator.clipboard.writeText(code);feedback.textContent='Código copiado. Envie-o na conversa da Figuraria no WhatsApp.';}
+    catch{feedback.textContent='Selecione o código acima e copie para enviar no WhatsApp.';}
+  });
   trialForm?.addEventListener('submit',async event=>{
     event.preventDefault();
     const verifying=!codeStep.hidden;
@@ -87,7 +109,7 @@
     if(accessData.active)return true;
     if(trialData.state==='available')return true;
     if(trialData.state==='reserved'||trialData.state==='pending'){
-      message(trialData.state==='pending'?'Sua figurinha grátis está aguardando o envio pelo WhatsApp.':'Sua criação grátis já foi reservada. Continue com o código que está na tela.','error');return false;
+      message(trialData.state==='pending'?'Seu código grátis está salvo no rodapé. Envie-o no WhatsApp para receber a figurinha.':'Sua criação grátis está em andamento. Aguarde a preparação do código.','error');return false;
     }
     if(trialData.state==='spent'){
       message('Sua criação grátis já foi usada. Escolha um plano para continuar.','error');document.getElementById('planos')?.scrollIntoView({behavior:'smooth',block:'center'});return false;
@@ -143,5 +165,6 @@
   window.addEventListener('figuraria:created',refresh);
   window.addEventListener('figuraria:free-trial-refresh',refresh);
   setInterval(()=>{if(!document.hidden&&pending)refresh();},5000);
+  setInterval(()=>{if(!document.hidden&&trialData.state==='pending')refresh();},10000);
   refresh();
 })();

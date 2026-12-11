@@ -12,6 +12,15 @@ import {freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
+function freeTrialSenderPhone(order:Order){
+  let key:any={}
+  try{key=JSON.parse(order.inbound||'{}')}catch{}
+  const alternate=typeof key.remoteJidAlt==='string'?key.remoteJidAlt:''
+  const requester=order.requester||''
+  const jid=alternate.endsWith('@s.whatsapp.net')?alternate:requester.endsWith('@s.whatsapp.net')?requester:''
+  const phone=jid.split('@')[0].split(':')[0]
+  return /^[1-9]\d{7,14}$/.test(phone)?phone:''
+}
 type Socket=ReturnType<typeof makeWASocket>
 type State={state:string,message:string,code:string,phone:string,paused:boolean}
 type ChannelPublishingStatus={canPublish:boolean,role:string,state:string,target?:{jid:string,role:string,name?:string}}
@@ -80,8 +89,18 @@ export class LocalWhatsApp {
         const sender=alternate.endsWith('@s.whatsapp.net')?alternate.split('@')[0].split(':')[0]
           :jid.endsWith('@s.whatsapp.net')?jid.split('@')[0].split(':')[0]:''
         if(!order.trial_reservation||!/^[1-9]\d{7,14}$/.test(sender))return 'denied'
-        try{return await freeTrialStore().redeem(order.trial_reservation,order.hash,freeTrialPhoneHash(sender))?'authorized':'denied'}
+        try{return await freeTrialStore().authorizeDelivery(order.trial_reservation,order.hash,freeTrialPhoneHash(sender))?'authorized':'denied'}
         catch{return 'unavailable'}
+      },
+      completeFree:async order=>{
+        const sender=freeTrialSenderPhone(order)
+        if(!order.trial_reservation||!sender)return false
+        return freeTrialStore().completeRedemption(order.trial_reservation,order.hash,freeTrialPhoneHash(sender))
+      },
+      releaseFree:async order=>{
+        const sender=freeTrialSenderPhone(order)
+        if(!order.trial_reservation||!sender)return false
+        return freeTrialStore().releaseDelivery(order.trial_reservation,order.hash,freeTrialPhoneHash(sender))
       },
     },policy)
     soundProtocol()
@@ -97,6 +116,7 @@ export class LocalWhatsApp {
     const link=new URL('https://wa.me/'+this.state.phone);link.searchParams.set('text',code)
     return {code,url:link.href,statusAvailable:true,free:Boolean(freeDelivery)}
   }
+  recoverFreeDeliveryCode(reservationId:string,code:string){return this.orders.recoverFreeDeliveryCode(reservationId,code)}
   async sendText(phone:string,text:string){
     const normalized=phone.replace(/\D/g,'')
     if(!/^[1-9]\d{7,14}$/.test(normalized))throw Error('Número de WhatsApp inválido.')

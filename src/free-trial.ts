@@ -38,7 +38,23 @@ export async function freeTrialRoute(req:IncomingMessage,res:ServerResponse,url:
     if(req.method!=='GET'){json(res,405,{error:'Método inválido.'});return true}
     try{
       const session=/(?:^|;\s*)figuraria_free_trial=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1]||''
-      json(res,200,await freeTrialStore().status(session))
+      const store=freeTrialStore(),status=await store.status(session)
+      let deliveryCode='',whatsappUrl=''
+      if(status.state==='pending'){
+        const hadStoredCode=Boolean(status.deliveryCode)
+        const recovered=await store.recoverPendingDelivery(session)
+        if(recovered){
+          const bot=localWhatsApp()
+          if(!bot||hadStoredCode||bot.recoverFreeDeliveryCode(recovered.reservationId,recovered.code)){
+            deliveryCode=recovered.code
+            const phone=(bot?.state.phone||'').replace(/\D/g,'')
+            if(/^[1-9]\d{7,14}$/.test(phone)){
+              const link=new URL('https://wa.me/'+phone);link.searchParams.set('text',deliveryCode);whatsappUrl=link.href
+            }
+          }
+        }
+      }
+      json(res,200,{state:status.state,credits:status.credits,...(deliveryCode?{deliveryCode}:{}),...(whatsappUrl?{whatsappUrl}:{})})
     }catch{json(res,503,{error:'O crédito grátis está temporariamente indisponível.'})}
     return true
   }

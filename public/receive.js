@@ -24,10 +24,12 @@ window.figurariaWhatsApp={
     }));
     const result=await json(await fetch('/api/whatsapp-transfer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({outputs,duration,generationReceipt:window.figurariaGenerationReceipt})}));
     const url=new URL(result.url);
-    if(url.origin!=='https://wa.me'||!/^\/\d{8,15}$/.test(url.pathname)||!/^FIG-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(result.code)||url.searchParams.get('text')!==result.code){
+    const free=result.free===true;
+    const codeValid=free?/^[A-HJ-NP-Z0-9]{3}-[A-HJ-NP-Z0-9]{3}$/.test(result.code):/^FIG-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(result.code);
+    if(url.origin!=='https://wa.me'||!/^\/\d{8,15}$/.test(url.pathname)||!codeValid||url.searchParams.get('text')!==result.code){
       throw Error('Não foi possível validar o destino da entrega. Tente novamente.');
     }
-    return {url:url.href,code:result.code,statusAvailable:result.statusAvailable===true};
+    return {url:url.href,code:result.code,statusAvailable:result.statusAvailable===true,free};
   },
 };
 

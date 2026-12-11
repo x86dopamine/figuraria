@@ -31,6 +31,11 @@
       </div>
     <section class="upload-card" id="upload-section" aria-labelledby="upload-title">
       <div class="studio-topline"><span>Seu criador de figurinhas</span><span class="file-limit">Até 16 MB</span></div>
+      <aside class="first-sticker-offer" id="first-sticker-offer" aria-label="Primeira figurinha grátis">
+        <span class="first-sticker-icon" aria-hidden="true">✦</span>
+        <div><strong>Sua primeira figurinha é 100% grátis</strong><p>Sem plano e sem pagamento. Confirme seu WhatsApp no primeiro uso.</p></div>
+        <span class="first-sticker-limit">1 por número</span>
+      </aside>
       <ol class="studio-steps" aria-label="Etapas"><li class="current"><span>1</span> Escolher</li><li><span>2</span> Editar</li><li><span>3</span> Receber no Zap</li></ol>
       <div class="section-heading">
         <div><h2 id="upload-title">O que vai virar figurinha?</h2></div>
@@ -153,6 +158,7 @@
           </section>
 
           <div class="editor-actions">
+            <p class="editor-free-offer" id="editor-free-offer"><span aria-hidden="true">✦</span><span><strong>Primeira figurinha grátis</strong> — sem plano ou pagamento; basta confirmar seu WhatsApp.</span></p>
             <button class="create-button" id="create" type="button" disabled>Criar figurinha <span aria-hidden="true">↗</span></button>
             <p class="privacy-note">A mídia temporária é apagada após a conversão.</p>
           </div>
@@ -196,6 +202,11 @@
     <div class="account-dock-row">
       <div class="account-plan" aria-live="polite" aria-atomic="true"><span class="account-plan-dot" aria-hidden="true"></span><span id="account-plan-label">Consultando acesso…</span><span id="account-plan-crown" class="account-plan-crown" aria-hidden="true" hidden>👑</span></div>
       <button class="account-action" id="account-action" type="button" disabled>Consultando…</button>
+    </div>
+    <div class="free-trial-recovery" id="free-trial-recovery" hidden aria-live="polite">
+      <div class="free-trial-recovery-copy"><span>Seu código grátis está salvo</span><code id="free-trial-recovery-code"></code><p>O crédito só é usado depois que a figurinha chega pelo WhatsApp.</p></div>
+      <div class="free-trial-recovery-actions"><button id="free-trial-recovery-copy" type="button">Copiar código</button><a id="free-trial-recovery-open" href="#" target="_blank" rel="noopener noreferrer" hidden>Abrir WhatsApp</a></div>
+      <p class="free-trial-recovery-status" id="free-trial-recovery-status" role="status"></p>
     </div>
     <p class="account-message" id="billing-status" role="status" aria-live="polite" hidden></p>
   </aside>

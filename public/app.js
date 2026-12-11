@@ -5,6 +5,7 @@ const dropzone=document.getElementById('dropzone');
 const editor=document.getElementById('editor');
 const createButton=document.getElementById('create');
 const feedback=document.getElementById('feedback');
+const uploadFeedback=document.getElementById('upload-feedback');
 const results=document.getElementById('results');
 const photoPreview=document.getElementById('photo-preview');
 const videoPreview=document.getElementById('video-preview');
@@ -44,6 +45,11 @@ function message(text,state='') {
   feedback.textContent=text;
   feedback.className='feedback '+state;
   feedback.hidden=!text;
+}
+
+function uploadMessage(text) {
+  uploadFeedback.textContent=text;
+  uploadFeedback.hidden=!text;
 }
 
 function updateStep(step){
@@ -340,13 +346,22 @@ function updatePreview() {
 
 function setFile(file) {
   if(!file) return;
+  uploadMessage('');
   if(file.size>16*1024*1024) {
+    const video=file.type.startsWith('video/');
+    const kind=video?'vídeo':'arquivo';
+    const size=(file.size/1024/1024).toFixed(1);
+    const remedy=video?'Escolha um vídeo menor ou reduza o tamanho do arquivo antes de enviar.':'Escolha um arquivo menor.';
+    uploadMessage(file.name+': este '+kind+' tem '+size+' MB e não foi adicionado. O limite é 16 MB. '+remedy);
     message('O limite é 16 MB. Escolha um arquivo menor.','error');
+    mediaInput.value='';
     return;
   }
   const accepted=file.type.startsWith('image/')||file.type.startsWith('video/');
   if(!accepted) {
+    uploadMessage('Este formato não é compatível. Escolha uma foto, GIF ou vídeo suportado.');
     message('Escolha uma foto, GIF ou vídeo compatível.','error');
+    mediaInput.value='';
     return;
   }
   clearPreview();

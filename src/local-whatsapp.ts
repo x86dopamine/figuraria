@@ -19,7 +19,7 @@ export class WhatsAppRecipientNotFoundError extends Error{
     super(message);this.name='WhatsAppRecipientNotFoundError'
   }
 }
-type ChannelPublishingStatus={canPublish:boolean,role:string,state:string,target?:{jid:string,role:string,name?:string}}
+type ChannelPublishingStatus={canPublish:boolean,canAttempt:boolean,role:string,state:string,target?:{jid:string,role:string,name?:string}}
 type AuthState=Awaited<ReturnType<typeof useMultiFileAuthState>>
 
 // The current library does not encode the experimental audio-sticker envelope on its own.
@@ -184,21 +184,28 @@ export class LocalWhatsApp {
   }
   async channelStatus():Promise<ChannelPublishingStatus>{
     const invite=channelInviteCode()
-    if(!invite)return {canPublish:false,role:'UNKNOWN',state:'misconfigured'}
-    if(!this.socket||this.state.state!=='connected'||this.state.paused)return {canPublish:false,role:'UNKNOWN',state:'disconnected'}
+    if(!invite)return {canPublish:false,canAttempt:false,role:'UNKNOWN',state:'misconfigured'}
+    if(!this.socket||this.state.state!=='connected'||this.state.paused)return {canPublish:false,canAttempt:false,role:'UNKNOWN',state:'disconnected'}
     if(this.channelCache&&this.channelCache.until>Date.now())return this.channelCache.status
     let status:ChannelPublishingStatus
     try{
       const metadata=await this.socket.newsletterMetadata('invite',invite) as any
-      const role=typeof metadata?.viewer_metadata?.role==='string'?metadata.viewer_metadata.role:'UNKNOWN'
+      const reportedRole=metadata?.viewer_metadata?.role
+      const normalizedRole=typeof reportedRole==='string'?reportedRole.trim().toUpperCase():''
+      const recognizedRole=['OWNER','ADMIN','SUBSCRIBER','GUEST'].includes(normalizedRole)
+      const role=recognizedRole?normalizedRole:'UNKNOWN'
       const jid=typeof metadata?.id==='string'?metadata.id:''
-      const canPublish=channelCanPublish(role)&&jid.endsWith('@newsletter')
-      status={canPublish,role,state:canPublish?'ready':role==='SUBSCRIBER'||role==='GUEST'?'admin-required':'unavailable',
-        ...(canPublish?{target:{jid,role,name:typeof metadata?.name==='string'?metadata.name:undefined}}:{})}
-      if(canPublish&&this.socket)await this.ensureChannelUpdates(this.socket,jid)
+      const validTarget=jid.endsWith('@newsletter')
+      const canPublish=channelCanPublish(role)&&validTarget
+      const canAttempt=validTarget&&(canPublish||!recognizedRole)
+      const state=canPublish?'ready':recognizedRole?'admin-required':validTarget?'unverified':'unavailable'
+      status={canPublish,canAttempt,role,state,
+        ...(canAttempt?{target:{jid,role,name:typeof metadata?.name==='string'?metadata.name:undefined}}:{})}
+      if(canAttempt&&this.socket)await this.ensureChannelUpdates(this.socket,jid)
+      if(!canPublish)console.info(`[canal] Permissão da API não reconhecida (cargo=${role}, destino=${validTarget?'válido':'inválido'}, tentativa=${canAttempt?'permitida':'bloqueada'}).`)
     }catch(error){
       console.warn(`[canal] Não foi possível consultar as permissões: ${describeChannelError(error)}`)
-      status={canPublish:false,role:'UNKNOWN',state:'unavailable'}
+      status={canPublish:false,canAttempt:false,role:'UNKNOWN',state:'unavailable'}
     }
     this.channelCache={until:Date.now()+15_000,status}
     return status
@@ -226,8 +233,8 @@ export class LocalWhatsApp {
   }
   private async queueChannelPromo(jid:string,messageId:string){
     const status=await this.channelStatus()
-    if(!status.canPublish||status.target?.jid!==jid){
-      console.warn(`[canal] Figurinha detectada, mas sem permissão para responder neste destino (${status.state}).`)
+    if(!status.canAttempt||status.target?.jid!==jid){
+      console.warn(`[canal] Figurinha detectada, mas não foi possível tentar a resposta neste destino (${status.state}).`)
       return false
     }
     const text='👻 Quer criar sua própria figurinha com áudio, tão divertida quanto essa?\n\nAcesse a *Figuraria* e solte a criatividade! 💚\n\n🎁 Sua primeira figurinha com áudio é grátis!\n\n👉 https://figuraria.onrender.com/'
@@ -553,10 +560,10 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
     if(path==='/operator/api/status'&&req.method==='GET'){
       const bot=getBot()
       let delivery:any[]=[],channelPosts={queued:0,attempted:0,published:0,uncertain:0,interrupted:0}
-      let channelPublishing:ChannelPublishingStatus={canPublish:false,role:'UNKNOWN',state:'disconnected'}
+      let channelPublishing:ChannelPublishingStatus={canPublish:false,canAttempt:false,role:'UNKNOWN',state:'disconnected'}
       try{delivery=await getStore().deliverySummary()}catch{}
       try{channelPosts=await getStore().channelPostSummary()}catch{}
-      try{if(bot)channelPublishing=await bot.channelStatus()}catch{channelPublishing={canPublish:false,role:'UNKNOWN',state:'unavailable'}}
+      try{if(bot)channelPublishing=await bot.channelStatus()}catch{channelPublishing={canPublish:false,canAttempt:false,role:'UNKNOWN',state:'unavailable'}}
       json(res,200,{...(bot?.state||{state:'disconnected',message:'WhatsApp ainda não iniciou neste servidor.',code:'',phone:'',paused:false}),
         archive:bot?.flow.policy.archive??true,today:bot?.orders.today()??0,daily:bot?.flow.policy.daily??0,
         perFiveMinutes:bot?.flow.policy.perFiveMinutes??0,orders:bot?.orders.list()??[],

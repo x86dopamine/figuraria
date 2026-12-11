@@ -68,7 +68,7 @@ export async function freeTrialRoute(req:IncomingMessage,res:ServerResponse,url:
   try{data=await body(req)}catch(error){json(res,400,{error:error instanceof Error?error.message:'Confira os dados enviados.'});return true}
   const phone=phoneNumber(data.phone)
   if(!phone){json(res,400,{error:'Digite o DDD e o número do país selecionado.'});return true}
-  const countryCallingCode=typeof data.countryCallingCode==='string'&&/^[1-9]\\d{0,2}$/.test(data.countryCallingCode)?data.countryCallingCode:'55'
+  const countryCallingCode=typeof data.countryCallingCode==='string'&&/^[1-9]\d{0,2}$/.test(data.countryCallingCode)?data.countryCallingCode:'55'
   if(!phone.startsWith(countryCallingCode)){json(res,400,{error:'O número não corresponde ao DDI selecionado. Confira o país e tente novamente.'});return true}
   const phoneHash=freeTrialPhoneHash(phone)
   try{

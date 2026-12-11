@@ -7,6 +7,11 @@ const createButton=document.getElementById('create');
 const feedback=document.getElementById('feedback');
 const creationProgress=document.getElementById('creation-progress');
 const creationProgressTrack=document.getElementById('creation-progress-track');
+const creationProgressLabel=document.getElementById('creation-progress-label');
+const creationProgressPercent=document.getElementById('creation-progress-percent');
+const creationProgressEstimate=document.getElementById('creation-progress-estimate');
+const creationProgressIndicator=document.getElementById('creation-progress-indicator');
+const creationProgressReducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches===true;
 const uploadFeedback=document.getElementById('upload-feedback');
 const results=document.getElementById('results');
 const photoPreview=document.getElementById('photo-preview');
@@ -49,13 +54,70 @@ function message(text,state='') {
   feedback.hidden=!text;
 }
 
-function setCreationProgress(text) {
+let creationProgressMode='idle';
+let creationProgressFrame=0;
+let creationProgressValue=0;
+let creationProgressStartedAt=0;
+let creationProgressPhaseAt=0;
+let creationProgressPhaseBase=0;
+
+function paintCreationProgress(value,complete=false) {
+  creationProgressValue=Math.max(0,Math.min(100,value));
+  const percent=complete?100:Math.floor(creationProgressValue);
+  creationProgressIndicator.style.width=`${creationProgressValue.toFixed(2)}%`;
+  creationProgressPercent.textContent=`${percent}%`;
+  creationProgressTrack.setAttribute('aria-valuenow',String(percent));
+  creationProgressTrack.setAttribute('aria-valuetext',complete?'100%, concluído':`${percent}% estimado`);
+  creationProgressEstimate.hidden=complete;
+}
+
+function animateCreationProgress(now) {
+  if(creationProgressMode==='preparing') {
+    const elapsed=Math.max(0,now-creationProgressStartedAt);
+    creationProgressValue=16*(1-Math.exp(-elapsed/850));
+  } else if(creationProgressMode==='processing') {
+    const elapsed=Math.max(0,now-creationProgressPhaseAt);
+    creationProgressValue=creationProgressPhaseBase+(94-creationProgressPhaseBase)*(1-Math.exp(-elapsed/9000));
+  } else {
+    creationProgressFrame=0;
+    return;
+  }
+  paintCreationProgress(creationProgressValue);
+  creationProgressFrame=requestAnimationFrame(animateCreationProgress);
+}
+
+function setCreationProgress(text,phase='preparing') {
   creationProgress.hidden=false;
-  creationProgressTrack.setAttribute('aria-valuetext',text);
-  message(text,'loading');
+  creationProgressLabel.textContent=text;
+  message('');
+  if(phase==='preparing'&&creationProgressMode==='idle') {
+    creationProgressMode='preparing';
+    creationProgressValue=0;
+    creationProgressStartedAt=performance.now();
+    paintCreationProgress(0);
+  } else if(phase==='processing'&&creationProgressMode!=='processing') {
+    creationProgressMode='processing';
+    creationProgressPhaseAt=performance.now();
+    creationProgressPhaseBase=creationProgressValue;
+  }
+  if(creationProgressReducedMotion) {
+    if(phase==='processing')paintCreationProgress(94);
+  } else if(!creationProgressFrame)creationProgressFrame=requestAnimationFrame(animateCreationProgress);
+}
+
+function finishCreationProgress(text) {
+  creationProgressLabel.textContent=text;
+  if(creationProgressFrame)cancelAnimationFrame(creationProgressFrame);
+  creationProgressFrame=0;
+  creationProgressMode='done';
+  paintCreationProgress(100,true);
 }
 
 function clearCreationProgress() {
+  if(creationProgressFrame)cancelAnimationFrame(creationProgressFrame);
+  creationProgressFrame=0;
+  creationProgressMode='idle';
+  creationProgressValue=0;
   creationProgress.hidden=true;
 }
 
@@ -863,12 +925,14 @@ createButton.addEventListener('click',async()=>{
       body=form;
       delete headers['Content-Type'];
     }
-    setCreationProgress('Enviando sua mídia para conversão. Isso pode levar alguns instantes.');
+    setCreationProgress('Enviando sua mídia e criando a figurinha.','processing');
     const response=await fetch('/api/create?'+params.toString(),{method:'POST',headers,body});
     const data=await readJsonResponse(response,'Não foi possível criar a figurinha.');
     if(!response.ok) throw Error(data.error||'Não foi possível criar a figurinha.');
     if(!Array.isArray(data.outputs)||!data.outputs.length) throw Error('Não foi possível criar os arquivos.');
     setCreationProgress('Conversão concluída. Preparando a prévia.');
+    finishCreationProgress('Figurinha pronta. Abrindo a prévia…');
+    await new Promise(resolve=>setTimeout(resolve,320));
     window.figurariaGenerationReceipt=data.generationReceipt;
     window.dispatchEvent(new Event('figuraria:created'));
     displayFiles(data.outputs);

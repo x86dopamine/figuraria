@@ -35,9 +35,10 @@ async function refresh(){
     const channel=current.channelPublishing||{};
     const channelState=channel.state==='ready'?'Número conectado com permissão para publicar.'
       :channel.state==='admin-required'?'Adicione o número conectado como administrador do Canal.'
-        :channel.state==='disconnected'?'Conecte o número do serviço para publicar.'
-          :channel.state==='misconfigured'?'O link do Canal está inválido no ambiente do serviço.'
-            :'Não foi possível confirmar as permissões do Canal.';
+        :channel.state==='unverified'?'Canal identificado; o WhatsApp confirmará a permissão ao publicar.'
+          :channel.state==='disconnected'?'Conecte o número do serviço para publicar.'
+            :channel.state==='misconfigured'?'O link do Canal está inválido no ambiente do serviço.'
+              :'Não foi possível confirmar as permissões do Canal.';
     el('channel-status').textContent=`Conta proprietária ${current.channelOwnerConfigured?'configurada':'não configurada'} · ${channelState}`;
     const posts=current.channelPosts||{};
     el('channel-queue').textContent=`Publicações: ${posts.queued||0} na fila · ${posts.attempted||0} em envio · ${posts.published||0} concluídas · ${posts.uncertain||0} incertas · ${posts.interrupted||0} interrompidas.${posts.lastError?' Último erro: '+posts.lastError:''}`;

@@ -4,7 +4,7 @@ Criador responsivo de figurinhas para celular e computador. O editor de fotos pe
 
 ## Rodar o editor
 
-Requisitos do editor local: Node.js 24 ou superior, FFmpeg e FFprobe. O editor de mídia funciona sem conta e sem banco de dados.
+Requisitos do editor local: Node.js 24 ou superior, FFmpeg e FFprobe. Para importar links do TikTok fora do Docker, instale Python 3.11+ e execute `python -m pip install "yt-dlp[default]==2026.12.06"`; configure `YT_DLP_BIN` se o executável não estiver no `PATH`. O editor de mídia funciona sem conta e sem banco de dados.
 
 1. Execute `pnpm install --frozen-lockfile`.
 2. Execute `pnpm build:whatsapp` para gerar o módulo de conexão do navegador. Se FFmpeg e FFprobe não estiverem no `PATH`, configure `FFMPEG_PATH` e `FFPROBE_PATH` no `.env`.

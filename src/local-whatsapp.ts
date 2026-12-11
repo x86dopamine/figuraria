@@ -10,7 +10,6 @@ import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
 import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
-import {normalizeStickerAudio} from './media.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 const mirrorSourceChannelInvites=['0029VbE0ZAv23n3dyNsfrD30','0029Vb9YXh14SpkDTAStY50P'] as const
@@ -666,15 +665,20 @@ export class LocalWhatsApp {
     try{
       originalSticker=await downloadChannelMedia(sock,message,stickerMessage,'sticker',16*1024*1024)
       originalAudio=await downloadChannelMedia(sock,message,stickerMessage.audioMessage,'audio',16*1024*1024)
-      const normalized=await normalizeStickerAudio(originalAudio)
-      audio=normalized.bytes
+      const expectedAudioHash=channelBytes(stickerMessage.audioMessage.fileSha256)
+      if(expectedAudioHash?.length===32&&!createHash('sha256').update(originalAudio).digest().equals(expectedAudioHash))
+        throw Error('O áudio original do canal não confere com o SHA-256 informado pelo WhatsApp.')
+      const duration=Number(stickerMessage.audioMessage.seconds)
+      if(!Number.isFinite(duration)||duration<1||duration>10)
+        throw Error('A duração original do áudio precisa estar entre 1 e 10 segundos.')
+      audio=originalAudio
       if(sock!==this.socket||this.state.paused)return false
       const queued=await caktoStore().queueChannelAutomation({
-        source:'channel-mirror',eventId,sticker:originalSticker,audio,duration:normalized.duration
+        source:'channel-mirror',eventId,sticker:originalSticker,audio,duration
       })
       if(queued){
         this.mirrorFailureLogs.delete(jid)
-        console.info(`[espelhamento] Figurinha sonora original adicionada à fila (imagem=${originalSticker.length} bytes; áudio Ogg/Opus=${audio.length} bytes; duração=${normalized.duration} s).`)
+        console.info(`[espelhamento] Figurinha sonora original adicionada à fila (imagem=${originalSticker.length} bytes; áudio original=${audio.length} bytes; duração=${duration} s).`)
       }
       return queued
     }finally{

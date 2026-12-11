@@ -133,6 +133,84 @@ function keepAnimation(bytes: Buffer, seconds: number): Buffer {
     chunk('ANIM', Buffer.alloc(6)), first, second]))
 }
 
+export async function normalizeStickerAudio(input:Buffer):Promise<{bytes:Buffer,duration:number}>{
+  if(!Buffer.isBuffer(input)||!input.length||input.length>8*1024*1024)
+    throw new MediaError('O áudio de origem excede 8 MiB.')
+  const directory=await mkdtemp(join(tmpdir(),'wa-sticker-audio-'))
+  try{
+    const source=join(directory,'source.media')
+    const stereo=join(directory,'stereo.ogg')
+    const output=join(directory,'sticker.ogg')
+    await writeFile(source,input)
+    const deadline=Date.now()+30_000
+    const ffmpeg=process.env.FFMPEG_PATH||'ffmpeg'
+    const inputArgs=['-nostdin','-y','-v','error','-filter_threads','1','-xerror',
+      '-protocol_whitelist','file','-i',source,'-map','0:a:0','-vn','-sn','-dn','-t','9.9',
+      '-map_metadata','-1','-map_chapters','-1']
+    await run(ffmpeg,[...inputArgs,'-ac','2','-ar','48000','-c:a','libopus','-b:a','64k',
+      '-application','audio','-f','ogg',stereo],deadline)
+    await run(ffmpeg,['-nostdin','-y','-v','error','-filter_threads','1','-xerror',
+      '-protocol_whitelist','file','-i',stereo,'-map','0:a:0','-vn','-sn','-dn','-t','9.9',
+      '-map_metadata','-1','-map_chapters','-1','-ac','1','-ar','48000','-c:a','libopus',
+      '-b:a','32k','-application','audio','-f','ogg',output],deadline)
+    const bytes=await readFile(output)
+    if(!bytes.length||bytes.length>maxAudio||bytes.toString('ascii',0,4)!=='OggS'||
+      !bytes.includes(Buffer.from('OpusHead')))
+      throw new MediaError('O áudio não pôde ser convertido para Opus/Ogg válido.')
+    const json=await run(process.env.FFPROBE_PATH||'ffprobe',[
+      '-v','error','-protocol_whitelist','file','-i',output,
+      '-show_entries','format=duration:stream=codec_name,sample_rate,channels','-of','json'
+    ],deadline)
+    const metadata=JSON.parse(json) as {format?:{duration?:string},streams?:Array<{codec_name?:string,sample_rate?:string,channels?:number}>}
+    const stream=metadata.streams?.find(item=>item.codec_name==='opus')
+    const seconds=Number(metadata.format?.duration)
+    if(!stream||Number(stream.sample_rate)!==48_000||Number(stream.channels)!==1||
+      !Number.isFinite(seconds)||seconds<=0||seconds>10.1)
+      throw new MediaError('O áudio convertido não atende ao formato de figurinha do WhatsApp.')
+    return {bytes,duration:Math.max(1,Math.min(10,Math.ceil(seconds)))}
+  }catch(error){
+    if(error instanceof MediaError)throw error
+    if((error as NodeJS.ErrnoException).code==='ENOENT')
+      throw new MediaError('FFmpeg/FFprobe não está disponível para normalizar o áudio.')
+    throw new MediaError('Não foi possível normalizar o áudio para Opus/Ogg.')
+  }finally{
+    await rm(directory,{recursive:true,force:true,maxRetries:2,retryDelay:80})
+  }
+}
+
+export async function optimizeChannelSticker(input:Buffer,limit:number):Promise<Buffer>{
+  if(!Buffer.isBuffer(input)||!input.length||input.length>maxInput)
+    throw new MediaError('A imagem do canal excede 16 MiB.')
+  if(!Number.isSafeInteger(limit)||limit<1||limit>500_000)
+    throw new MediaError('Limite de imagem inválido.')
+  if(input.length<=limit)return input
+  if(input.toString('ascii',0,4)!=='RIFF'||input.toString('ascii',8,12)!=='WEBP')
+    throw new MediaError('A figurinha de origem não está em WebP.')
+  const directory=await mkdtemp(join(tmpdir(),'wa-channel-sticker-'))
+  try{
+    const source=join(directory,'source.webp')
+    const output=join(directory,'sticker.webp')
+    await writeFile(source,input)
+    await run(process.env.PYTHON_PATH||'/usr/bin/python3',[
+      join(process.cwd(),'scripts','optimize-webp-sticker.py'),source,output,String(limit)
+    ],Date.now()+30_000)
+    const sticker=await readFile(output)
+    if(!sticker.length||sticker.length>limit||sticker.toString('ascii',0,4)!=='RIFF'||
+      sticker.toString('ascii',8,12)!=='WEBP')
+      throw new MediaError('A imagem otimizada não atende ao limite do WhatsApp.')
+    if(input.includes(Buffer.from('ANMF'))&&!sticker.includes(Buffer.from('ANMF')))
+      throw new MediaError('A conversão não preservou a animação da figurinha.')
+    return sticker
+  }catch(error){
+    if(error instanceof MediaError)throw error
+    if((error as NodeJS.ErrnoException).code==='ENOENT')
+      throw new MediaError('Pillow não está disponível para otimizar a animação WebP.')
+    throw new MediaError('Não foi possível otimizar a imagem WebP do canal.')
+  }finally{
+    await rm(directory,{recursive:true,force:true,maxRetries:2,retryDelay:80})
+  }
+}
+
 export async function convertMedia(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',

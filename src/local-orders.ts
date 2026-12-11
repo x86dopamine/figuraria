@@ -260,7 +260,7 @@ export class LocalOrderFlow {
     const delay=this.policy.minIntervalMs-(this.orders.now()-this.lastSend)
     if(delay>0)await this.wait(delay)
     this.lastSend=this.orders.now()
-    try{await this.io.relay(jid,{extendedTextMessage:{text:'Este código grátis só funciona uma vez e no número que você confirmou no site.'}},id);return true}catch{return false}
+    try{await this.io.relay(jid,{extendedTextMessage:{text:'Não consegui vincular este código à conversa. No site, toque em “Reconfirmar número”, confirme o mesmo WhatsApp e envie novamente o código salvo.'}},id);return true}catch{return false}
   }
   private async replyFreeRetry(jid:string,ref:MessageRef){
     if(this.orders.recent(jid)>=this.policy.perFiveMinutes||this.orders.today()>=this.policy.daily)return false

@@ -21,7 +21,7 @@ export function describeChannelError(error:unknown){
 type Store=Pick<CaktoStore|PostgresCaktoStore,'claimChannelPost'|'finishChannelPost'|'channelPostSummary'>
 type Target={jid:string,role:string,name?:string}
 type Sender={
-  channelStatus():Promise<{canPublish:boolean,target?:Target,role:string,state:string}>
+  channelStatus():Promise<{canPublish:boolean,canAttempt?:boolean,target?:Target,role:string,state:string}>
   channelMessageId():string
   publishStickerToChannel(sticker:Buffer,jid:string,messageId:string):Promise<void>
   publishTextToChannel(text:string,jid:string,messageId:string):Promise<void>
@@ -29,7 +29,7 @@ type Sender={
 
 export async function processChannelPost(store:Store,sender:Sender){
   const status=await sender.channelStatus()
-  if(!status.canPublish||!status.target)return false
+  if(!(status.canAttempt??status.canPublish)||!status.target)return false
   const job=await store.claimChannelPost(sender.channelMessageId())
   if(!job)return false
   try{
@@ -62,7 +62,7 @@ export function startChannelPublishingWorker(options:{getStore:()=>Store,getSend
 }
 
 const unavailableSender:Sender={
-  async channelStatus(){return {canPublish:false,role:'UNKNOWN',state:'disconnected'}},
+  async channelStatus(){return {canPublish:false,canAttempt:false,role:'UNKNOWN',state:'disconnected'}},
   channelMessageId(){throw Error('WhatsApp desconectado.')},
   async publishStickerToChannel(){throw Error('WhatsApp desconectado.')},
   async publishTextToChannel(){throw Error('WhatsApp desconectado.')},

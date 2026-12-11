@@ -2,8 +2,8 @@ import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import makeWASocket,{Browsers,DisconnectReason,useMultiFileAuthState,prepareWAMessageMedia,proto,
-  generateMessageIDV2,normalizeMessageContent,jidNormalizedUser} from 'baileys'
+import makeWASocket,{Browsers,DisconnectReason,useMultiFileAuthState,prepareWAMessageMedia,downloadMediaMessage,proto,
+  generateMessageIDV2,normalizeMessageContent,jidNormalizedUser,getBinaryNodeChild,getBinaryNodeChildren} from 'baileys'
 import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type MessageRef } from './local-orders.ts'
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
@@ -12,6 +12,9 @@ import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
+const mirrorSourceChannelInvites=['0029VbE0ZAv23n3dyNsfrD30','0029Vb9YXh14SpkDTAStY50P'] as const
+const mirrorHistoryFetchSize=500
+const mirrorQueueHighWatermark=40
 type Socket=ReturnType<typeof makeWASocket>
 type State={state:string,message:string,code:string,phone:string,paused:boolean}
 export class WhatsAppRecipientNotFoundError extends Error{
@@ -47,6 +50,35 @@ function soundProtocol(){
   }
 }
 
+function stickerContentOf(message:any){
+  const content=normalizeMessageContent(message?.message) as any
+  const raw=message?.message as any
+  return content?.stickerMessage||content?.audioStickerMessage?.message?.stickerMessage||
+    raw?.stickerMessage||raw?.audioStickerMessage?.message?.stickerMessage||null
+}
+function channelHistoryRows(result:any,jid:string):any[]{
+  if(Array.isArray(result))return result
+  if(Array.isArray(result?.messages))return result.messages
+  if(Array.isArray(result?.updates))return result.updates
+  const updates=getBinaryNodeChild(result,'message_updates') as any
+  if(!updates)return []
+  return getBinaryNodeChildren(updates,'message').flatMap((node:any)=>{
+    const plaintext=getBinaryNodeChild(node,'plaintext') as any
+    const raw=plaintext?.content
+    if(!raw)return []
+    try{
+      const bytes=Buffer.isBuffer(raw)||raw instanceof Uint8Array?Buffer.from(raw):Buffer.from(String(raw),'binary')
+      const message=proto.Message.decode(bytes).toJSON()
+      const id=String(node.attrs?.message_id||node.attrs?.server_id||'')
+      if(!id)return []
+      const timestamp=Number(node.attrs?.t||0)
+      const full=proto.WebMessageInfo.fromObject({
+        key:{remoteJid:jid,id,fromMe:false},message,messageTimestamp:timestamp
+      }).toJSON()
+      return [{server_id:id,message:full}]
+    }catch{return []}
+  })
+}
 export class LocalWhatsApp {
   readonly directory:string
   socket:Socket|null=null
@@ -61,8 +93,15 @@ export class LocalWhatsApp {
   private deadline?:ReturnType<typeof setTimeout>
   private lastPairing=0
   private channelCache?:{until:number,status:ChannelPublishingStatus}
-  private channelUpdates?:{jid:string,until:number}
-  private channelUpdateTask?:Promise<void>
+  private channelUpdates=new Map<string,{until:number}>()
+  private channelUpdateTasks=new Map<string,Promise<void>>()
+  private mirrorSourceChannels=new Map<string,string>()
+  private mirrorHistoryImported=new Set<string>()
+  private mirrorHistoryTasks=new Map<string,Promise<boolean>>()
+  private mirrorStartTask?:Promise<void>
+  private mirrorStartSocket?:Socket
+  private mirrorRefresh?:ReturnType<typeof setInterval>
+  private mirrorQueue:Promise<void>=Promise.resolve()
   constructor(directory:string){
     this.directory=directory
     this.orders=new LocalOrders(join(directory,'orders.sqlite'))
@@ -151,6 +190,8 @@ export class LocalWhatsApp {
   ready(){return this.state.state==='connected'&&!this.state.paused&&this.orders.today()<this.flow.policy.daily}
   configure(paused:boolean,archive:boolean){
     this.orders.setSettings(paused,archive);this.state.paused=paused;this.flow.policy.archive=archive
+    if(paused){this.resetChannelMirrorSession()}
+    else if(this.socket)this.startChannelMirror(this.socket).catch(error=>console.warn(`[espelhamento] Não foi possível retomar a sincronização: ${describeChannelError(error)}`))
   }
   create(outputs:OrderFile[],duration:number,freeDelivery?:{code:string,reservationId:string}){
     if(!this.ready()||!this.state.phone)throw Error('Entrega temporariamente indisponível. Tente novamente em instantes.')
@@ -212,24 +253,160 @@ export class LocalWhatsApp {
   }
   channelMessageId(){return generateMessageIDV2(this.requireSocket().user?.id)}
   private async ensureChannelUpdates(sock:Socket,jid:string){
-    if(this.channelUpdates?.jid===jid&&this.channelUpdates.until>Date.now())return
-    if(this.channelUpdateTask){await this.channelUpdateTask;return}
+    const cached=this.channelUpdates.get(jid)
+    if(cached&&cached.until>Date.now())return
+    const pending=this.channelUpdateTasks.get(jid)
+    if(pending){await pending;return}
     const task=(async()=>{
       try{
         const result=await sock.subscribeNewsletterUpdates(jid)
         if(sock!==this.socket)return
         const seconds=Number(result?.duration)
         const ttl=Number.isFinite(seconds)&&seconds>0?Math.max(60_000,Math.min(seconds*1000,86_400_000)):300_000
-        this.channelUpdates={jid,until:Date.now()+ttl}
-        console.info('[canal] Assinatura renovada para a sessão ativa.')
+        this.channelUpdates.set(jid,{until:Date.now()+ttl})
+        console.info(`[canal] Assinatura renovada para ${jid}.`)
       }catch(error){
         if(sock!==this.socket)return
-        console.warn(`[canal] Não foi possível assinar atualizações em tempo real: ${describeChannelError(error)}`)
-        this.channelUpdates={jid,until:Date.now()+15_000}
+        console.warn(`[canal] Não foi possível assinar ${jid}: ${describeChannelError(error)}`)
+        this.channelUpdates.set(jid,{until:Date.now()+15_000})
       }
     })()
-    this.channelUpdateTask=task
-    try{await task}finally{if(this.channelUpdateTask===task)this.channelUpdateTask=undefined}
+    this.channelUpdateTasks.set(jid,task)
+    try{await task}finally{if(this.channelUpdateTasks.get(jid)===task)this.channelUpdateTasks.delete(jid)}
+  }
+  private resetChannelMirrorSession(){
+    clearInterval(this.mirrorRefresh)
+    this.mirrorRefresh=undefined
+    this.channelUpdates.clear()
+    this.channelUpdateTasks.clear()
+    this.mirrorSourceChannels.clear()
+    this.mirrorHistoryImported.clear()
+    this.mirrorHistoryTasks.clear()
+    this.mirrorStartSocket=undefined
+    this.mirrorStartTask=undefined
+    this.mirrorQueue=Promise.resolve()
+  }
+  private startChannelMirror(sock:Socket):Promise<void>{
+    if(this.mirrorStartSocket===sock&&this.mirrorStartTask)return this.mirrorStartTask
+    this.mirrorStartSocket=sock
+    const task=(async()=>{
+      if(sock!==this.socket||this.state.paused)return
+      const targetInvite=channelInviteCode()
+      if(targetInvite){
+        try{
+          const target=await sock.newsletterMetadata('invite',targetInvite) as any
+          if(typeof target?.id==='string'&&target.id.endsWith('@newsletter'))await this.ensureChannelUpdates(sock,target.id)
+        }catch(error){console.warn(`[espelhamento] Não foi possível assinar o canal de destino: ${describeChannelError(error)}`)}
+      }
+      await this.refreshMirrorSources(sock)
+      if(sock!==this.socket||this.state.paused)return
+      clearInterval(this.mirrorRefresh)
+      this.mirrorRefresh=setInterval(()=>void this.refreshMirrorSources(sock).catch(error=>
+        console.warn(`[espelhamento] Falha ao atualizar os canais de origem: ${describeChannelError(error)}`)),120_000)
+      this.mirrorRefresh.unref?.()
+    })()
+    this.mirrorStartTask=task
+    return task
+  }
+  private async refreshMirrorSources(sock:Socket){
+    if(sock!==this.socket||this.state.paused)return
+    for(const invite of mirrorSourceChannelInvites){
+      if(sock!==this.socket||this.state.paused)return
+      try{
+        const metadata=await sock.newsletterMetadata('invite',invite) as any
+        const jid=typeof metadata?.id==='string'?metadata.id:''
+        if(!jid.endsWith('@newsletter'))throw Error('O convite não resolveu para um canal válido.')
+        this.mirrorSourceChannels.set(jid,invite)
+        await this.ensureChannelUpdates(sock,jid)
+        if(!this.mirrorHistoryImported.has(jid))await this.importLatestChannelStickers(sock,jid)
+      }catch(error){
+        console.warn(`[espelhamento] Canal ${invite}: ${describeChannelError(error)}`)
+      }
+    }
+  }
+  private importLatestChannelStickers(sock:Socket,jid:string):Promise<boolean>{
+    if(this.mirrorHistoryImported.has(jid))return Promise.resolve(true)
+    const pending=this.mirrorHistoryTasks.get(jid)
+    if(pending)return pending
+    const task=(async()=>{
+      try{
+        if(sock!==this.socket||this.state.paused)return false
+        const fetchMessages=(sock as any).newsletterFetchMessages
+        if(typeof fetchMessages!=='function')throw Error('Esta versão do Baileys não oferece busca do histórico do canal.')
+        const result=await fetchMessages.call(sock,jid,mirrorHistoryFetchSize,undefined,undefined)
+        const rows=channelHistoryRows(result,jid)
+        if(!rows.length){
+          console.warn(`[espelhamento] O histórico de ${jid} veio vazio; vou tentar novamente na próxima sincronização.`)
+          return false
+        }
+        const messages=rows.map((row,index)=>({row,message:row?.message||row,index}))
+          .filter(entry=>stickerContentOf(entry.message)&&
+            Boolean(entry.message?.key?.id||entry.row?.server_id))
+          .map(entry=>({
+            message:entry.message,
+            eventId:`${jid}:${String(entry.message?.key?.id||entry.row?.server_id)}`,
+            timestamp:Number(entry.message?.messageTimestamp||entry.row?.timestamp||0),
+            index:entry.index,
+          }))
+          .sort((a,b)=>(a.timestamp||a.index)-(b.timestamp||b.index)||a.index-b.index)
+          .slice(-100)
+        for(const entry of messages){
+          if(sock!==this.socket||this.state.paused)return false
+          await this.enqueueMirrorSticker(sock,jid,entry.eventId,entry.message)
+        }
+        this.mirrorHistoryImported.add(jid)
+        console.info(`[espelhamento] Histórico de ${jid}: ${messages.length} figurinha(s) colocada(s) na fila.`)
+        return true
+      }catch(error){
+        console.warn(`[espelhamento] Não foi possível importar o histórico de ${jid}; vou tentar novamente: ${describeChannelError(error)}`)
+        return false
+      }finally{if(this.mirrorHistoryTasks.get(jid)===task)this.mirrorHistoryTasks.delete(jid)}
+    })()
+    this.mirrorHistoryTasks.set(jid,task)
+    return task
+  }
+  private enqueueMirrorSticker(sock:Socket,jid:string,eventId:string,message:any):Promise<void>{
+    const task=this.mirrorQueue.then(()=>this.mirrorSticker(sock,jid,eventId,message))
+    this.mirrorQueue=task.catch(error=>{
+      console.warn(`[espelhamento] Falha ao preparar uma figurinha de ${jid}: ${describeChannelError(error)}`)
+    })
+    return this.mirrorQueue
+  }
+  private async mirrorSticker(sock:Socket,jid:string,eventId:string,message:any){
+    if(sock!==this.socket||this.state.paused)return
+    if(await caktoStore().hasChannelMirrorEvent(eventId))return
+    while(sock===this.socket&&!this.state.paused){
+      const summary=await caktoStore().channelPostSummary()
+      if(summary.queued<mirrorQueueHighWatermark)break
+      await new Promise(resolve=>setTimeout(resolve,1000))
+    }
+    if(sock!==this.socket||this.state.paused)return
+    const stickerMessage=stickerContentOf(message)
+    if(!stickerMessage)return
+    const downloadOptions={logger,reuploadRequest:(value:any)=>sock.updateMediaMessage(value)}
+    const sticker=await downloadMediaMessage(message,'buffer',{},downloadOptions) as Buffer
+    if(!Buffer.isBuffer(sticker)||!sticker.length||sticker.length>500*1024){
+      console.warn(`[espelhamento] Figurinha ignorada em ${jid}: arquivo ausente ou maior que 500 KB.`)
+      return
+    }
+    let audio:Buffer|undefined
+    const audioMessage=stickerMessage.audioMessage
+    if(audioMessage){
+      try{
+        const audioEnvelope={key:message.key,message:{audioMessage},messageTimestamp:message.messageTimestamp}
+        const downloaded=await downloadMediaMessage(audioEnvelope as any,'buffer',{},downloadOptions) as Buffer
+        if(Buffer.isBuffer(downloaded)&&downloaded.length>0&&downloaded.length<=2*1024*1024)audio=downloaded
+        else console.warn(`[espelhamento] O áudio de uma figurinha em ${jid} excedeu o limite e será omitido.`)
+      }catch(error){
+        console.warn(`[espelhamento] Não foi possível baixar o áudio de uma figurinha em ${jid}: ${describeChannelError(error)}`)
+      }
+    }
+    if(sock!==this.socket||this.state.paused)return
+    const queued=await caktoStore().queueChannelAutomation({
+      source:'channel-mirror',eventId,sticker,
+      ...(audio?{audio,duration:Number(audioMessage?.seconds)||0}:{})
+    })
+    if(queued)console.info(`[espelhamento] Figurinha de ${jid} adicionada à fila.`)
   }
   private async queueChannelPromo(jid:string,messageId:string){
     const status=await this.channelStatus()
@@ -250,9 +427,22 @@ export class LocalWhatsApp {
     if(await this.orderSenderPhone(order)!==target)return
     await caktoStore().queueChannelAutomation({source:'whatsapp-redemption',eventId:order.hash,sticker:Buffer.from(order.sticker)})
   }
-  async publishStickerToChannel(sticker:Buffer,jid:string,messageId:string){
+  async publishStickerToChannel(sticker:Buffer,jid:string,messageId:string,audio?:Buffer,audioDuration=0){
     if(!sticker.length||sticker.length>500*1024)throw Error('Figurinha inválida para o Canal.')
-    await this.publishChannelMessage(jid,{sticker,mimetype:'image/webp',isAnimated:sticker.includes(Buffer.from('ANMF'))},messageId)
+    const isAnimated=sticker.includes(Buffer.from('ANMF'))
+    if(!audio){
+      await this.publishChannelMessage(jid,{sticker,mimetype:'image/webp',isAnimated},messageId)
+      return
+    }
+    if(audio.length>2*1024*1024)throw Error('Áudio da figurinha inválido para o Canal.')
+    const sock=this.requireSocket()
+    const upload=(file:any,options:any)=>sock.waUploadToServer(file,{...options,newsletter:true} as any)
+    const mediaOptions={upload,logger,mediaUploadTimeoutMs:25_000}
+    const stickerMedia=await prepareWAMessageMedia({sticker,mimetype:'image/webp',isAnimated},mediaOptions)
+    const audioMedia=await prepareWAMessageMedia({audio,mimetype:'audio/ogg; codecs=opus',ptt:false,seconds:Math.max(0,Math.min(25,Math.round(audioDuration)))},mediaOptions)
+    const stickerMessage=stickerMedia.stickerMessage!
+    Object.assign(stickerMessage,{width:512,height:512,stickerSentTs:Date.now(),audioMessage:audioMedia.audioMessage})
+    await this.publishChannelMessage(jid,{audioStickerMessage:{message:{stickerMessage}}},messageId)
   }
   async publishTextToChannel(text:string,jid:string,messageId:string){
     if(!text.trim()||text.length>4000)throw Error('Texto inválido para o Canal.')
@@ -327,7 +517,8 @@ export class LocalWhatsApp {
       syncFullHistory:false,shouldSyncHistoryMessage:()=>false,generateHighQualityLinkPreview:false,
       getMessage:async()=>undefined,connectTimeoutMs:25_000,defaultQueryTimeoutMs:25_000})
     this.socket=sock;this.requested=false
-    this.channelCache=undefined;this.channelUpdates=undefined;this.channelUpdateTask=undefined
+    this.resetChannelMirrorSession()
+    this.channelCache=undefined
     clearTimeout(this.deadline)
     this.deadline=setTimeout(()=>{
       if(sock===this.socket&&this.state.state!=='connected'){
@@ -350,9 +541,10 @@ export class LocalWhatsApp {
         clearTimeout(this.deadline);this.reconnects=0
         const phone=jidNormalizedUser(sock.user!.id).split('@')[0]
         this.state={...this.state,state:'connected',phone,code:'',message:'Número do serviço conectado. Pedidos válidos serão atendidos.'}
+        void this.startChannelMirror(sock).catch(error=>console.warn(`[espelhamento] Não foi possível iniciar a sincronização dos canais: ${describeChannelError(error)}`))
       }
       if(update.connection==='close'){
-        clearTimeout(this.deadline);this.socket=null
+        clearTimeout(this.deadline);this.socket=null;this.resetChannelMirrorSession()
         const reason=(update.lastDisconnect?.error as any)?.output?.statusCode
         if([DisconnectReason.loggedOut,DisconnectReason.forbidden,DisconnectReason.connectionReplaced,DisconnectReason.badSession].includes(reason)){
           this.stopped=true;this.state={...this.state,state:'error',code:'',message:'Conexão encerrada. Verifique o WhatsApp antes de reconectar.'};return
@@ -371,13 +563,18 @@ export class LocalWhatsApp {
         if(!jid||!message.key.id)continue
         const content=normalizeMessageContent(message.message)
         if(jid.endsWith('@newsletter')){
-          const normalized=content as any
-          const sticker=normalized?.stickerMessage||normalized?.audioStickerMessage?.message?.stickerMessage
+          const sticker=stickerContentOf(message)
           const sentAt=Number(message.messageTimestamp)*1000
           const recent=Number.isFinite(sentAt)&&sentAt>Date.now()-30*60_000&&sentAt<=Date.now()+5*60_000
-          if(recent&&sticker){
-            console.info('[canal] Figurinha recebida em uma atualização do canal.')
-            void this.queueChannelPromo(jid,message.key.id).catch(error=>console.warn(`[canal] Falha ao enfileirar a divulgação: ${describeChannelError(error)}`))
+          if(sticker&&recent&&this.mirrorSourceChannels.has(jid)){
+            void this.enqueueMirrorSticker(sock,jid,`${jid}:${message.key.id}`,message)
+              .catch(error=>console.warn(`[espelhamento] Falha ao enfileirar uma nova figurinha de ${jid}: ${describeChannelError(error)}`))
+          }else if(recent&&sticker){
+            void caktoStore().isChannelMirrorPost(message.key.id).then(mirrored=>{
+              if(mirrored)return
+              console.info('[canal] Figurinha recebida em uma atualização do canal.')
+              return this.queueChannelPromo(jid,message.key.id)
+            }).catch(error=>console.warn(`[canal] Falha ao enfileirar a divulgação: ${describeChannelError(error)}`))
           }
           continue
         }
@@ -398,7 +595,7 @@ export class LocalWhatsApp {
   }
   async disconnect(){
     this.stopped=true;clearTimeout(this.retry);clearTimeout(this.deadline)
-    const sock=this.socket;this.socket=null
+    const sock=this.socket;this.socket=null;this.resetChannelMirrorSession()
     try{if(sock&&this.state.state==='connected')await sock.logout();else sock?.end(undefined)}catch{}
     const auth=join(this.directory,'auth')
     if(process.env.LOCAL_WHATSAPP_REMOTE_ADMIN==='true'){

@@ -1,9 +1,9 @@
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createCipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import makeWASocket,{Browsers,DisconnectReason,useMultiFileAuthState,prepareWAMessageMedia,downloadMediaMessage,proto,
-  generateMessageIDV2,normalizeMessageContent,jidNormalizedUser,getBinaryNodeChild,getBinaryNodeChildren} from 'baileys'
+  generateMessageIDV2,generateWAMessageFromContent,getMediaKeys,normalizeMessageContent,jidNormalizedUser,getBinaryNodeChild,getBinaryNodeChildren} from 'baileys'
 import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type MessageRef } from './local-orders.ts'
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
@@ -96,13 +96,21 @@ function soundProtocol(){
       return result
     }
   }
-  if(!Object.hasOwn(codecs.Message.prototype,'audioStickerMessage')){
-    const encodeMessage=codecs.Message.encode
-    codecs.Message.encode=function(value:any,writer:any){
-      const result=encodeMessage.call(this,value,writer)
-      if(value.audioStickerMessage)codecs.Message.FutureProofMessage.encode(value.audioStickerMessage,result.uint32(1074).fork()).ldelim()
+  const encodeMessage=codecs.Message.encode
+  const hasAudioStickerField=Object.hasOwn(codecs.Message.prototype,'audioStickerMessage')
+  codecs.Message.encode=function(value:any,writer:any){
+    const wrapper=value?.[soundStickerWrapperBytes]
+    if(wrapper){
+      const {stickerMessage:_sticker,...rest}=value
+      const result=encodeMessage.call(this,rest,writer)
+      result.uint32(1074).bytes(wrapper)
       return result
     }
+    const result=encodeMessage.call(this,value,writer)
+    if(!hasAudioStickerField&&value?.audioStickerMessage){
+      codecs.Message.FutureProofMessage.encode(value.audioStickerMessage,result.uint32(1074).fork()).ldelim()
+    }
+    return result
   }
   if(!codecs.Message.decode.__figurariaSoundSticker){
     const decodeMessage=codecs.Message.decode
@@ -153,6 +161,55 @@ function channelProtoJSON(value:any):any{
   }
   return plain
 }
+const soundStickerWrapperBytes=Symbol.for('figuraria.soundStickerWrapperBytes')
+function protobufVarint(value:number):Buffer{
+  const bytes:number[]=[]
+  do{
+    let byte=value%128
+    value=Math.floor(value/128)
+    if(value)byte|=0x80
+    bytes.push(byte)
+  }while(value)
+  return Buffer.from(bytes)
+}
+function protobufBytesField(field:number,payload:Uint8Array):Buffer{
+  return Buffer.concat([protobufVarint(field*8+2),protobufVarint(payload.length),Buffer.from(payload)])
+}
+function buildSoundStickerWrapper(sticker:any,audio:any):Buffer{
+  const stickerBytes=Buffer.concat([
+    proto.Message.StickerMessage.encode(sticker).finish(),
+    protobufVarint(24*8),protobufVarint(0),
+    protobufBytesField(26,proto.Message.AudioMessage.encode(audio).finish())
+  ])
+  return protobufBytesField(1,protobufBytesField(26,stickerBytes))
+}
+async function createAudioStreamingSidecar(audio:Buffer,audioMessage:any):Promise<Buffer>{
+  const mediaKey=channelBytes(audioMessage?.mediaKey)
+  const expectedHash=channelBytes(audioMessage?.fileEncSha256)
+  if(!mediaKey||!mediaKey.length||!expectedHash||expectedHash.length!==32){
+    throw Error('O upload do áudio não retornou as chaves necessárias para reproduzir a figurinha.')
+  }
+  const keys=await getMediaKeys(mediaKey,'audio')
+  if(!keys?.iv||!keys.cipherKey||!keys.macKey)throw Error('Não foi possível preparar o streaming do áudio.')
+  const iv=Buffer.from(keys.iv)
+  const cipherKey=Buffer.from(keys.cipherKey)
+  const macKey=Buffer.from(keys.macKey)
+  const encrypted=Buffer.concat([
+    createCipheriv('aes-256-cbc',cipherKey,iv).update(audio),
+    createCipheriv('aes-256-cbc',cipherKey,iv).final()
+  ])
+  const mac=createHmac('sha256',macKey).update(iv).update(encrypted).digest().subarray(0,10)
+  const actualHash=createHash('sha256').update(encrypted).update(mac).digest()
+  if(!timingSafeEqual(actualHash,expectedHash))throw Error('O áudio enviado não confere com a mídia criptografada.')
+  const chunks:Buffer[]=[]
+  for(let start=0;start<encrypted.length;start+=64*1024){
+    const previous=start===0?iv:encrypted.subarray(start-16,start)
+    const chunk=encrypted.subarray(start,start+64*1024)
+    chunks.push(createHmac('sha256',macKey).update(previous).update(chunk).digest().subarray(0,10))
+  }
+  return Buffer.concat(chunks)
+}
+
 function channelHistoryRows(result:any,jid:string):any[]{
   if(Array.isArray(result))return result
   if(Array.isArray(result?.messages))return result.messages
@@ -662,16 +719,25 @@ export class LocalWhatsApp {
     const stickerOptions={upload:uploadChannelMedia,logger,mediaUploadTimeoutMs:25_000}
     const audioOptions={upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000}
     const stickerMedia=await prepareWAMessageMedia({sticker,mimetype:'image/webp',isAnimated},stickerOptions)
-    const audioMedia=await prepareWAMessageMedia({audio,mimetype:'audio/ogg; codecs=opus',ptt:false,seconds:Math.max(0,Math.min(25,Math.round(audioDuration)))},audioOptions)
+    const audioMedia=await prepareWAMessageMedia({audio,mimetype:'audio/ogg; codecs=opus',ptt:false,seconds:Math.max(1,Math.min(25,Math.ceil(audioDuration)))},audioOptions)
+    const audioMessage=audioMedia.audioMessage
+    if(!audioMessage)throw Error('Não foi possível preparar o áudio da figurinha.')
+    audioMessage.streamingSidecar=await createAudioStreamingSidecar(audio,audioMessage)
     const stickerMessage=stickerMedia.stickerMessage!
-    Object.assign(stickerMessage,{width:512,height:512,stickerSentTs:Date.now(),audioMessage:audioMedia.audioMessage})
-    await this.publishChannelMessage(jid,{audioStickerMessage:{message:{stickerMessage}}},messageId)
+    Object.assign(stickerMessage,{width:512,height:512,isAnimated,stickerSentTs:Date.now()})
+    const generated=generateWAMessageFromContent(jid,stickerMedia as any,{userJid:sock.user?.id})
+    const content=generated.message as any
+    if(!content?.stickerMessage)throw Error('Não foi possível montar a figurinha sonora.')
+    content.stickerMessage.isAnimated=isAnimated
+    content[soundStickerWrapperBytes]=buildSoundStickerWrapper(content.stickerMessage,audioMessage)
+    console.info(`[canal] Preparando figurinha sonora (imagem=${sticker.length} bytes, áudio=${audio.length} bytes, duração=${Math.max(1,Math.ceil(audioDuration))} s, sidecar=${audioMessage.streamingSidecar.length} bytes).`)
+    await this.publishChannelMessage(jid,content,messageId,true)
   }
   async publishTextToChannel(text:string,jid:string,messageId:string){
     if(!text.trim()||text.length>4000)throw Error('Texto inválido para o Canal.')
     await this.publishChannelMessage(jid,{text},messageId)
   }
-  private async publishChannelMessage(jid:string,content:unknown,messageId:string){
+  private async publishChannelMessage(jid:string,content:unknown,messageId:string,useRelay=false){
     if(!jid.endsWith('@newsletter')||!messageId)throw Error('Destino do Canal inválido.')
     const sock=this.requireSocket()
     let removeAck=()=>{}
@@ -699,7 +765,8 @@ export class LocalWhatsApp {
     })
     void acknowledgment.catch(()=>{})
     try{
-      await sock.sendMessage(jid,content as any,{messageId})
+      if(useRelay)await sock.relayMessage(jid,content as any,{messageId})
+      else await sock.sendMessage(jid,content as any,{messageId})
       await acknowledgment
     }catch(error){removeAck();throw error}
   }

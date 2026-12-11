@@ -339,9 +339,10 @@ export class LocalWhatsApp {
         const id=typeof socket.generateMessageTag==='function'?socket.generateMessageTag():randomBytes(12).toString('hex')
         const result=await socket.query({
           tag:'iq',
-          attrs:{id,type:'get',xmlns:'newsletter',to:'@s.whatsapp.net'},
+          attrs:{id,type:'get',xmlns:'newsletter',to:'s.whatsapp.net'},
           content:[{tag:'messages',attrs:{type:'jid',jid,count:String(mirrorHistoryFetchSize)},content:[]}]
         })
+        if(!result)throw Error('A consulta do histórico do canal expirou antes da resposta do WhatsApp.')
         const rows=channelHistoryRows(result,jid)
         if(!rows.length){
           const tags=(node:any)=>Array.isArray(node?.content)?node.content.map((child:any)=>typeof child==='object'&&child?String(child.tag||'node'):'binary').join(','):'nenhum'

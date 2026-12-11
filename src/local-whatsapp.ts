@@ -108,12 +108,12 @@ export class LocalWhatsApp {
       },
       completeFree:async order=>{
         const sender=await this.orderSenderPhone(order)
-        if(!order.trial_reservation||!sender)return false
+        if(!order.trial_reservation)return false
         return freeTrialStore().completeRedemption(order.trial_reservation,order.hash,sender,await this.orderSenderJids(order))
       },
       releaseFree:async order=>{
         const sender=await this.orderSenderPhone(order)
-        if(!order.trial_reservation||!sender)return false
+        if(!order.trial_reservation)return false
         return freeTrialStore().releaseDelivery(order.trial_reservation,order.hash,sender,await this.orderSenderJids(order))
       },
     },policy)

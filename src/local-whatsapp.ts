@@ -392,9 +392,14 @@ export class LocalWhatsApp {
         const messages=[...collected.values()]
           .sort((a,b)=>(a.timestamp||a.index)-(b.timestamp||b.index)||a.index-b.index)
           .slice(-100)
+        let allQueued=true
         for(const entry of messages){
           if(sock!==this.socket||this.state.paused)return false
-          await this.enqueueMirrorSticker(sock,jid,entry.eventId,entry.message)
+          if(!await this.enqueueMirrorSticker(sock,jid,entry.eventId,entry.message))allQueued=false
+        }
+        if(!allQueued){
+          console.warn(`[espelhamento] O histórico de ${jid} teve falhas ao preparar mídia; vou repetir os itens pendentes na próxima sincronização.`)
+          return false
         }
         if(!messages.length){
           console.warn(`[espelhamento] Foram lidas ${totalRows} postagem(ns) de ${jid}, mas nenhuma figurinha com áudio ou imagem foi reconhecida.`)
@@ -411,12 +416,14 @@ export class LocalWhatsApp {
     this.mirrorHistoryTasks.set(jid,task)
     return task
   }
-  private enqueueMirrorSticker(sock:Socket,jid:string,eventId:string,message:any):Promise<void>{
-    const task=this.mirrorQueue.then(()=>this.mirrorSticker(sock,jid,eventId,message))
-    this.mirrorQueue=task.catch(error=>{
+  private enqueueMirrorSticker(sock:Socket,jid:string,eventId:string,message:any):Promise<boolean>{
+    const task=this.mirrorQueue.then(()=>this.mirrorSticker(sock,jid,eventId,message)).then(()=>true)
+    const result=task.catch(error=>{
       console.warn(`[espelhamento] Falha ao preparar uma figurinha de ${jid}: ${describeChannelError(error)}`)
+      return false
     })
-    return this.mirrorQueue
+    this.mirrorQueue=result.then(()=>{})
+    return result
   }
   private async mirrorSticker(sock:Socket,jid:string,eventId:string,message:any){
     if(sock!==this.socket||this.state.paused)return
@@ -430,7 +437,8 @@ export class LocalWhatsApp {
     const stickerMessage=stickerContentOf(message)
     if(!stickerMessage)return
     const downloadOptions={logger,reuploadRequest:(value:any)=>sock.updateMediaMessage(value)}
-    const sticker=await downloadMediaMessage(message,'buffer',{},downloadOptions) as Buffer
+    const stickerEnvelope={key:message.key,message:{stickerMessage},messageTimestamp:message.messageTimestamp}
+    const sticker=await downloadMediaMessage(stickerEnvelope as any,'buffer',{},downloadOptions) as Buffer
     if(!Buffer.isBuffer(sticker)||!sticker.length||sticker.length>500*1024){
       console.warn(`[espelhamento] Figurinha ignorada em ${jid}: arquivo ausente ou maior que 500 KB.`)
       return

@@ -89,7 +89,10 @@ function soundProtocol(){
     const encodeSticker=codecs.Message.StickerMessage.encode
     codecs.Message.StickerMessage.encode=function(value:any,writer:any){
       const result=encodeSticker.call(this,value,writer)
-      if(value.audioMessage)codecs.Message.AudioMessage.encode(value.audioMessage,result.uint32(210).fork()).ldelim()
+      if(value.audioMessage){
+        result.uint32(192).uint32(0)
+        codecs.Message.AudioMessage.encode(value.audioMessage,result.uint32(210).fork()).ldelim()
+      }
       return result
     }
   }
@@ -655,10 +658,11 @@ export class LocalWhatsApp {
     }
     if(audio.length>2*1024*1024)throw Error('Áudio da figurinha inválido para o Canal.')
     const sock=this.requireSocket()
-    const upload=(file:any,options:any)=>sock.waUploadToServer(file,{...options,newsletter:true} as any)
-    const mediaOptions={upload,logger,mediaUploadTimeoutMs:25_000}
-    const stickerMedia=await prepareWAMessageMedia({sticker,mimetype:'image/webp',isAnimated},mediaOptions)
-    const audioMedia=await prepareWAMessageMedia({audio,mimetype:'audio/ogg; codecs=opus',ptt:false,seconds:Math.max(0,Math.min(25,Math.round(audioDuration)))},mediaOptions)
+    const uploadChannelMedia=(file:any,options:any)=>sock.waUploadToServer(file,{...options,newsletter:true} as any)
+    const stickerOptions={upload:uploadChannelMedia,logger,mediaUploadTimeoutMs:25_000}
+    const audioOptions={upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000}
+    const stickerMedia=await prepareWAMessageMedia({sticker,mimetype:'image/webp',isAnimated},stickerOptions)
+    const audioMedia=await prepareWAMessageMedia({audio,mimetype:'audio/ogg; codecs=opus',ptt:false,seconds:Math.max(0,Math.min(25,Math.round(audioDuration)))},audioOptions)
     const stickerMessage=stickerMedia.stickerMessage!
     Object.assign(stickerMessage,{width:512,height:512,stickerSentTs:Date.now(),audioMessage:audioMedia.audioMessage})
     await this.publishChannelMessage(jid,{audioStickerMessage:{message:{stickerMessage}}},messageId)

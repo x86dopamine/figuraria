@@ -21,10 +21,11 @@ function channelAutomationContent(request:ChannelAutomationRequest){
   if(!request.eventId||request.eventId.length>512)throw new CaktoCreditsError('Evento de Canal inválido.')
   const generationReceipt=`automation:${request.source}:${hash(request.eventId)}`
   const sticker=request.source!=='channel-promo'&&request.sticker?Buffer.from(request.sticker):null
+  const stickerLimit=request.source==='channel-mirror'?1_000_000:500_000
   const audio=request.source==='channel-mirror'&&request.audio?Buffer.from(request.audio):null
   const audioDuration=request.source==='channel-mirror'&&Number.isFinite(request.duration)?Math.max(0,Math.min(600,Math.round(Number(request.duration)))):0
   const text=request.source==='channel-promo'&&typeof request.text==='string'?request.text.trim():null
-  if(request.source!=='channel-promo'&&(!sticker||sticker.length<1||sticker.length>500_000))
+  if(request.source!=='channel-promo'&&(!sticker||sticker.length<1||sticker.length>stickerLimit))
     throw new CaktoCreditsError('A figurinha ultrapassa o limite do Canal.')
   if(audio&&(!audio.length||audio.length>1_000_000))
     throw new CaktoCreditsError('O áudio da figurinha ultrapassa o limite de 1 MB do WhatsApp.')

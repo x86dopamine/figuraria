@@ -406,6 +406,7 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
   return async function remoteOperatorRoute(req:IncomingMessage,res:ServerResponse,url:URL){
     const path=url.pathname
     const known=['/operator','/operator/','/operator/api/login','/operator/api/logout','/operator/api/status',
+      '/operator/api/free-trial/renew',
       '/operator/api/connect','/operator/api/disconnect','/operator/api/settings','/operator/api/cakto/simulate','/operator/api/cakto/vip-code','/operator/api/cakto/retry-delivery',
       '/operator-login.js','/operator.js','/operator.css']
     if(!known.includes(path))return false
@@ -484,6 +485,15 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
         json(res,200,{ok:true});return true
       }
       try{
+        if(path==='/operator/api/free-trial/renew'){
+          const rawPhone=typeof data?.phone==='string'?data.phone:''
+          const phone=rawPhone.replace(/\D/g,'')
+          if(!/^[1-9]\d{7,14}$/.test(phone))throw Error('Informe um número válido com DDI e DDD.')
+          const result=await freeTrialStore().renewUsedCredit(freeTrialPhoneHash(phone))
+          if(result==='not-found'){json(res,404,{error:'Este número ainda não tem um crédito grátis registrado.'});return true}
+          if(result==='not-spent'){json(res,409,{error:'Este número ainda não consumiu o crédito grátis ou possui uma criação em andamento.'});return true}
+          json(res,200,{ok:true,credits:1});return true
+        }
         if(path==='/operator/api/cakto/vip-code'){
           const code=await getStore().createLifetimeCode()
           setWalletCookie(req,res,code)

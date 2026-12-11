@@ -78,7 +78,10 @@ export async function freeTrialRoute(req:IncomingMessage,res:ServerResponse,url:
       const result=await freeTrialStore().startChallenge(phoneHash,codeHash,freeTrialHash('ip',clientAddress(req)))
       if(result==='used'){json(res,409,{error:'Esse número já usou a criação grátis. Escolha um plano para continuar.'});return true}
       if(result==='limited'){json(res,429,{error:'Aguarde um pouco antes de pedir outro código.'});return true}
-      try{await bot.sendText(phone,`Confirme seu número na Figuraria com este código: ${code}. Digite-o no site em até 10 minutos para ativar 1 crédito grátis. Não compartilhe este código.`)}
+      try{
+        const recipientJids=await bot.sendText(phone,`Confirme seu número na Figuraria com este código: ${code}. Digite-o no site em até 10 minutos para ativar 1 crédito grátis. Não compartilhe este código.`)
+        await freeTrialStore().recordChallengeJids(phoneHash,codeHash,recipientJids).catch(()=>console.warn('[free-trial] Não foi possível salvar os aliases do WhatsApp.'))
+      }
       catch(error){
         await freeTrialStore().cancelChallenge(phoneHash,codeHash)
         const message=error instanceof WhatsAppRecipientNotFoundError?error.message:'Não foi possível enviar a confirmação pelo WhatsApp. Tente novamente em instantes.'

@@ -10,6 +10,7 @@ export const localCode=(value:string)=>{
   const code=value.trim().toUpperCase()
   return /^FIG-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(code)||/^[A-HJ-NP-Z0-9]{3}-[A-HJ-NP-Z0-9]{3}$/.test(code)?code:null
 }
+const isFreeLocalCode=(code:string)=>/^[A-HJ-NP-Z0-9]{3}-[A-HJ-NP-Z0-9]{3}$/.test(code)
 const hashCode=(code:string)=>createHash('sha256').update(code).digest('hex')
 
 export class LocalOrders {
@@ -78,6 +79,7 @@ export class LocalOrders {
     return this.db.prepare("UPDATE orders SET hash=? WHERE hash=? AND trial_reservation=? AND state='pending'")
       .run(nextHash,current.hash,reservationId).changes>0
   }
+  hasFreeDeliveryOrder(reservationId:string){return Boolean(this.db.prepare('SELECT 1 FROM orders WHERE trial_reservation=? AND sticker IS NOT NULL LIMIT 1').get(reservationId))}
   find(code:string){return this.db.prepare('SELECT * FROM orders WHERE hash=?').get(hashCode(code)) as unknown as Order|undefined}
   publicStatus(code:string){
     const order=this.db.prepare('SELECT state,expires FROM orders WHERE hash=?').get(hashCode(code))
@@ -142,6 +144,7 @@ export type LocalTransport={
   archive(jid:string,refs:MessageRef[]):Promise<void>,
   messageId():string,
   authorizeFree?(order:Order,jid:string,ref:MessageRef):Promise<'authorized'|'denied'|'unavailable'>,
+  recoverFree?(code:string,jid:string,ref:MessageRef):Promise<'recovered'|'missing-media'|'unavailable'>,
   completeFree?(order:Order):Promise<boolean>,
   releaseFree?(order:Order):Promise<boolean>,
 }
@@ -181,15 +184,22 @@ export class LocalOrderFlow {
       this.latestInbound.set(jid,ref)
     }
     const code=localCode(text)
-    const existing=code?this.orders.find(code):undefined
-    if(!existing){
+    if(!code){this.activity(jid,ref.messageTimestamp);return Promise.resolve(false)}
+    if(!this.orders.find(code)&&!isFreeLocalCode(code)){
       this.activity(jid,ref.messageTimestamp);return Promise.resolve(false)
     }
     if(this.queued>=20)return Promise.resolve(false)
     this.queued++
     return this.serial(async()=>{
       try {
-        const current=this.orders.find(code!)
+        let current=this.orders.find(code!)
+        if(!current&&isFreeLocalCode(code!)){
+          let recovery:'recovered'|'missing-media'|'unavailable'='unavailable'
+          try{recovery=await this.io.recoverFree?.(code!,jid,ref)??'unavailable'}catch{}
+          if(recovery==='missing-media')return await this.replyFreeRetry(jid,ref)
+          if(recovery!=='recovered')return false
+          current=this.orders.find(code!)
+        }
         if(!current)return false
         if(current.state!=='pending')return await this.replyUsed(current,jid,ref)
         if(current.expires<=this.orders.now())return false
@@ -251,6 +261,15 @@ export class LocalOrderFlow {
     this.lastSend=this.orders.now()
     try{await this.io.relay(jid,{extendedTextMessage:{text:'Este código grátis só funciona uma vez e no número que você confirmou no site.'}},id);return true}catch{return false}
   }
+  private async replyFreeRetry(jid:string,ref:MessageRef){
+    if(this.orders.recent(jid)>=this.policy.perFiveMinutes||this.orders.today()>=this.policy.daily)return false
+    const id=this.io.messageId()
+    if(!this.orders.recordNotice(jid,ref,id))return false
+    const delay=this.policy.minIntervalMs-(this.orders.now()-this.lastSend)
+    if(delay>0)await this.wait(delay)
+    this.lastSend=this.orders.now()
+    try{await this.io.relay(jid,{extendedTextMessage:{text:'Não consegui recuperar a mídia dessa criação. Seu crédito grátis foi preservado; crie novamente no site e envie o novo código nesta conversa.'}},id);return true}catch{return false}
+  }
   receipt(id:string,status:number){return this.serial(async()=>{
     const order=this.orders.byId(id)
     if(!order||!['waiting','uncertain','attempted'].includes(order.state))return false
@@ -281,3 +300,4 @@ export class LocalOrderFlow {
     }catch{this.orders.state(order,'archive_failed','Figurinha entregue, mas arquivamento não confirmado.');return false}
   })}
 }
+

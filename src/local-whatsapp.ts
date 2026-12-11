@@ -344,7 +344,11 @@ export class LocalWhatsApp {
         })
         const rows=channelHistoryRows(result,jid)
         if(!rows.length){
-          console.warn(`[espelhamento] O histórico de ${jid} veio vazio; vou tentar novamente na próxima sincronização.`)
+          const tags=(node:any)=>Array.isArray(node?.content)?node.content.map((child:any)=>typeof child==='object'&&child?String(child.tag||'node'):'binary').join(','):'nenhum'
+          const updates=getBinaryNodeChild(result,'message_updates') as any
+          const direct=getBinaryNodeChild(result,'messages') as any
+          console.info(`[espelhamento] Resposta do histórico ${jid}: raiz=${String(result?.tag||typeof result)}, filhos=${tags(result)}, messages=${direct?'sim':'não'}, message_updates=${updates?'sim':'não'}, filhos_updates=${tags(updates)}.`)
+          console.warn(`[espelhamento] O histórico de ${jid} veio sem mensagens interpretáveis; vou tentar novamente na próxima sincronização.`)
           return false
         }
         const messages=rows.map((row,index)=>({row,message:row?.message||row,index}))

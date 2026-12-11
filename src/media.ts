@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -131,6 +132,157 @@ function keepAnimation(bytes: Buffer, seconds: number): Buffer {
   const second = chunk('ANMF', frame)
   return chunk('RIFF', Buffer.concat([Buffer.from('WEBP'), chunk('VP8X', canvas),
     chunk('ANIM', Buffer.alloc(6)), first, second]))
+}
+
+type SoundStickerChunk={fourcc:string,data:Buffer}
+type SoundStickerMeta=Record<string,unknown>
+
+function parseSoundStickerChunks(input:Buffer):SoundStickerChunk[]{
+  if(!Buffer.isBuffer(input)||input.length<12||input.toString('ascii',0,4)!=='RIFF'||
+    input.toString('ascii',8,12)!=='WEBP'||input.readUInt32LE(4)+8!==input.length)
+    throw new MediaError('A figurinha sonora não é um WebP válido.')
+  const chunks:SoundStickerChunk[]=[]
+  const end=input.length
+  for(let offset=12;offset+8<=end;){
+    const fourcc=input.toString('ascii',offset,offset+4)
+    const size=input.readUInt32LE(offset+4)
+    const dataStart=offset+8,dataEnd=dataStart+size
+    if(dataEnd>end)throw new MediaError('O WebP da figurinha sonora está incompleto.')
+    chunks.push({fourcc,data:Buffer.from(input.subarray(dataStart,dataEnd))})
+    offset=dataEnd+(size&1)
+  }
+  return chunks
+}
+
+function extractSoundStickerMeta(chunks:SoundStickerChunk[]):SoundStickerMeta{
+  const exif=chunks.find(chunk=>chunk.fourcc==='EXIF')?.data
+  if(!exif||exif.length<27)return {}
+  try{
+    if(exif[0]===0x4d&&exif[1]===0x4d&&exif.readUInt16BE(10)===0x5741){
+      const length=exif.readUInt32BE(14),offset=exif.readUInt32BE(18)
+      if(offset+length<=exif.length){
+        const value=JSON.parse(exif.subarray(offset,offset+length).toString('utf8'))
+        if(value&&typeof value==='object'&&!Array.isArray(value))return value as SoundStickerMeta
+      }
+    }
+    const jsonStart=exif.indexOf(Buffer.from('{'))
+    if(jsonStart>=0){
+      const value=JSON.parse(exif.subarray(jsonStart).toString('utf8'))
+      if(value&&typeof value==='object'&&!Array.isArray(value))return value as SoundStickerMeta
+    }
+  }catch{}
+  return {}
+}
+
+function makeSoundStickerChunk(fourcc:string,data:Buffer):Buffer{
+  const header=Buffer.alloc(8)
+  header.write(fourcc,0,4,'ascii')
+  header.writeUInt32LE(data.length,4)
+  return Buffer.concat([header,data,Buffer.alloc(data.length&1)])
+}
+
+function makeSoundStickerExif(meta:SoundStickerMeta):Buffer{
+  const json=Buffer.from(JSON.stringify(meta),'utf8')
+  const tiff=Buffer.alloc(26)
+  tiff[0]=0x4d;tiff[1]=0x4d;tiff[2]=0;tiff[3]=0x2a
+  tiff.writeUInt32BE(8,4)
+  tiff.writeUInt16BE(1,8);tiff.writeUInt16BE(0x5741,10);tiff.writeUInt16BE(7,12)
+  tiff.writeUInt32BE(json.length,14);tiff.writeUInt32BE(26,18);tiff.writeUInt32BE(0,22)
+  return Buffer.concat([tiff,json])
+}
+
+function withSoundHash(input:Buffer,audioHash:string,sourceMeta?:SoundStickerMeta):Buffer{
+  const chunks=parseSoundStickerChunks(input)
+  const original=sourceMeta||extractSoundStickerMeta(chunks)
+  const meta:SoundStickerMeta={...original}
+  const audioDigest=Buffer.from(audioHash,'base64')
+  const idBytes=Buffer.from(createHash('sha256').update('figuraria:sound-sticker:').update(audioDigest).digest().subarray(0,16))
+  idBytes[6]=(idBytes[6]&0x0f)|0x40
+  idBytes[8]=(idBytes[8]&0x3f)|0x80
+  const idHex=idBytes.toString('hex')
+  if(typeof meta['sticker-pack-id']!=='string'||!meta['sticker-pack-id'])
+    meta['sticker-pack-id']=[idHex.slice(0,8),idHex.slice(8,12),idHex.slice(12,16),idHex.slice(16,20),idHex.slice(20)].join('-')
+  if(typeof meta['sticker-pack-name']!=='string')meta['sticker-pack-name']='Figuraria'
+  if(typeof meta['sticker-pack-publisher']!=='string')meta['sticker-pack-publisher']='Figuraria'
+  meta.emojis=['🔊']
+  meta['sound-sha256']=audioHash
+
+  const oldVp8x=chunks.find(chunk=>chunk.fourcc==='VP8X')
+  const animated=chunks.some(chunk=>chunk.fourcc==='ANIM')&&chunks.some(chunk=>chunk.fourcc==='ANMF')
+  let vp8x=oldVp8x?Buffer.from(oldVp8x.data):Buffer.alloc(10)
+  if(vp8x.length<10)throw new MediaError('O WebP da figurinha tem um cabeçalho inválido.')
+  if(!oldVp8x){
+    vp8x.writeUIntLE(511,4,3)
+    vp8x.writeUIntLE(511,7,3)
+    if(chunks.some(chunk=>chunk.fourcc==='ALPH'))vp8x[0]|=0x10
+  }
+  vp8x[0]|=0x08
+  if(animated)vp8x[0]|=0x02
+  else vp8x[0]&=~0x02
+  const xmp=chunks.filter(chunk=>chunk.fourcc==='XMP ')
+  const rest=chunks.filter(chunk=>chunk.fourcc!=='VP8X'&&chunk.fourcc!=='EXIF'&&chunk.fourcc!=='XMP ')
+  const body=Buffer.concat([
+    makeSoundStickerChunk('VP8X',vp8x),
+    ...rest.map(chunk=>makeSoundStickerChunk(chunk.fourcc,chunk.data)),
+    makeSoundStickerChunk('EXIF',makeSoundStickerExif(meta)),
+    ...xmp.map(chunk=>makeSoundStickerChunk(chunk.fourcc,chunk.data)),
+  ])
+  const header=Buffer.alloc(12)
+  header.write('RIFF',0,4,'ascii')
+  header.writeUInt32LE(4+body.length,4)
+  header.write('WEBP',8,4,'ascii')
+  return Buffer.concat([header,body])
+}
+
+export async function prepareSoundStickerImage(
+  input:Buffer,audio:Buffer,duration:number,maxAnimatedBytes=500_000,
+):Promise<{bytes:Buffer,compressed:boolean,metadataRepaired:boolean}>{
+  if(!Buffer.isBuffer(input)||!input.length||input.length>16*1024*1024)
+    throw new MediaError('A imagem da figurinha sonora excede 16 MiB.')
+  if(!Buffer.isBuffer(audio)||!audio.length||audio.length>1_000_000)
+    throw new MediaError('O áudio original da figurinha sonora é inválido ou excede 1 MB.')
+  const sourceChunks=parseSoundStickerChunks(input)
+  const sourceMeta=extractSoundStickerMeta(sourceChunks)
+  const audioHash=createHash('sha256').update(audio).digest('base64')
+  const metadataRepaired=sourceMeta['sound-sha256']!==audioHash
+  let candidate=metadataRepaired?withSoundHash(input,audioHash,sourceMeta):input
+  const animated=sourceChunks.some(chunk=>chunk.fourcc==='ANIM')&&sourceChunks.some(chunk=>chunk.fourcc==='ANMF')
+  if(candidate.length<=maxAnimatedBytes)
+    return {bytes:candidate,compressed:false,metadataRepaired}
+  const directory=await mkdtemp(join(tmpdir(),'wa-sound-sticker-'))
+  try{
+    const source=join(directory,'source.webp')
+    await writeFile(source,input)
+    const deadline=Date.now()+60_000
+    const ffmpeg=process.env.FFMPEG_PATH||'ffmpeg'
+    const durationSeconds=Math.max(1,Math.min(10,Number(duration)||10))
+    const settings=animated
+      ?[[15,60,512],[12,48,512],[10,35,512],[8,25,384],[6,18,320]]
+      :[[1,55,512],[1,35,384],[1,20,256]]
+    for(let index=0;index<settings.length;index++){
+      const [fps,quality,detail]=settings[index]
+      const output=join(directory,'candidate-'+index+'.webp')
+      const filter=(animated?'fps='+fps+':round=up,':'')+
+        'scale='+detail+':'+detail+':flags=area,scale=512:512:flags=bilinear,format=yuva420p'
+      await run(ffmpeg,['-nostdin','-y','-v','error','-filter_threads','1','-xerror',
+        '-protocol_whitelist','file','-i',source,'-map','0:v:0','-an','-sn','-dn',
+        '-t',String(durationSeconds),'-vf',filter,'-c:v',animated?'libwebp_anim':'libwebp',
+        '-threads','1','-quality',String(quality),'-compression_level','4',
+        ...(animated?['-loop','0']:['-frames:v','1']),'-f','webp',output],deadline)
+      const encoded=await readFile(output)
+      const withMetadata=withSoundHash(encoded,audioHash,sourceMeta)
+      if(withMetadata.length<=maxAnimatedBytes)
+        return {bytes:withMetadata,compressed:true,metadataRepaired:true}
+    }
+    throw new MediaError('Não foi possível reduzir a animação abaixo de 500 KB mantendo o áudio original.')
+  }catch(error){
+    if(error instanceof MediaError)throw error
+    if((error as NodeJS.ErrnoException).code==='ENOENT')
+      throw new MediaError('FFmpeg não está disponível para ajustar a animação ao iPhone.')
+    throw new MediaError('Não foi possível preparar uma versão compatível da figurinha para iPhone.')
+  }finally{
+    await rm(directory,{recursive:true,force:true,maxRetries:2,retryDelay:80})
+  }
 }
 
 export async function normalizeStickerAudio(input:Buffer):Promise<{bytes:Buffer,duration:number}>{

@@ -9,6 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="/figuraria-mark.svg">
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
+  <script src="/country-codes.js" defer></script>
   <script src="/billing.js" defer></script>
   <script src="/receive.js" type="module"></script>
 </head>
@@ -228,8 +229,24 @@
       <h2 id="free-trial-title">Experimente grátis</h2>
       <p class="free-trial-copy">Confirme seu WhatsApp para ativar 1 crédito grátis. Você não precisa comprar um plano.</p>
       <div id="free-trial-phone-step">
-        <label for="free-trial-phone">Número com DDD (Brasil) ou DDI</label>
-        <input id="free-trial-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="85 99999-9999 ou +55 85 99999-9999" required>
+        <label for="free-trial-phone">DDI e número do WhatsApp</label>
+        <div class="free-trial-phone-control">
+          <div class="free-trial-country-wrap">
+            <button class="free-trial-country-button" id="free-trial-country-button" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="free-trial-country-list" aria-label="Brasil, código +55. Escolher país">
+              <span id="free-trial-country-flag" aria-hidden="true">🇧🇷</span>
+              <span id="free-trial-country-dial">+55</span>
+              <span class="free-trial-country-chevron" aria-hidden="true">⌄</span>
+            </button>
+            <div class="free-trial-country-picker" id="free-trial-country-picker" role="dialog" aria-label="Escolher país e DDI" hidden>
+              <div class="free-trial-country-columns"><span>País</span><span>DDI</span></div>
+              <label class="free-trial-country-search-label" for="free-trial-country-search">Buscar país ou DDI</label>
+              <input id="free-trial-country-search" class="free-trial-country-search" type="search" autocomplete="off" placeholder="Ex.: Portugal ou +351">
+              <div class="free-trial-country-list" id="free-trial-country-list" role="listbox" aria-label="País e DDI"></div>
+            </div>
+          </div>
+          <input id="free-trial-phone" name="phone" type="tel" autocomplete="tel-national" inputmode="tel" placeholder="DDD + número" aria-describedby="free-trial-phone-help" required>
+        </div>
+        <p class="free-trial-phone-help" id="free-trial-phone-help">Escolha o país e digite apenas o DDD ou código de área + número.</p>
         <button class="free-trial-submit" id="free-trial-send" type="submit">Enviar código pelo WhatsApp</button>
       </div>
       <div id="free-trial-code-step" hidden>

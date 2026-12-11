@@ -95,6 +95,82 @@ function channelHistoryRows(result:any,jid:string):any[]{
     }catch{return []}
   })
 }
+function channelBytes(value:any):Buffer|undefined{
+  if(Buffer.isBuffer(value))return value
+  if(value instanceof Uint8Array)return Buffer.from(value)
+  if(typeof value==='string'&&value){
+    const encoded=value.replace(/^data:[^,]*;base64,/i,'')
+    const bytes=Buffer.from(encoded,'base64')
+    return bytes.length?bytes:undefined
+  }
+  return undefined
+}
+function safeNewsletterMediaURL(media:any):URL{
+  const isAllowed=(url:URL)=>url.protocol==='https:'&&!url.username&&!url.password&&
+    (!url.port||url.port==='443')&&(url.hostname==='whatsapp.net'||url.hostname.endsWith('.whatsapp.net'))
+  const mediaUrl=typeof media?.url==='string'?media.url:''
+  if(mediaUrl){
+    try{
+      const parsed=new URL(mediaUrl)
+      if(isAllowed(parsed)&&parsed.hostname!=='a.whatsapp.net'&&parsed.pathname!=='/')return parsed
+    }catch{}
+  }
+  const directPath=typeof media?.directPath==='string'?media.directPath:''
+  if(!directPath.startsWith('/')||directPath.startsWith('//')||directPath.includes('\\')){
+    throw Error('A mídia do canal não tem um caminho seguro para download.')
+  }
+  return new URL(directPath,'https://mmg.whatsapp.net')
+}
+async function downloadNewsletterMedia(media:any,maxBytes:number):Promise<Buffer>{
+  const expectedHash=channelBytes(media?.fileSha256)
+  if(!expectedHash||expectedHash.length!==32)throw Error('A mídia do canal não tem um SHA-256 válido.')
+  const knownLength=Number(media?.fileLength)
+  if(Number.isFinite(knownLength)&&knownLength>maxBytes)throw Error('A mídia do canal excede o limite permitido.')
+  let url=safeNewsletterMediaURL(media)
+  let response:Response|undefined
+  for(let redirects=0;redirects<=5;redirects++){
+    if(url.protocol!=='https:'||!url.hostname.endsWith('.whatsapp.net')||url.hostname==='a.whatsapp.net'||
+      url.username||url.password||(url.port&&url.port!=='443'))throw Error('O servidor de mídia do canal não é permitido.')
+    response=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(20_000)})
+    if([301,302,303,307,308].includes(response.status)){
+      if(redirects===5)throw Error('A mídia do canal excedeu o limite de redirecionamentos.')
+      const location=response.headers.get('location')
+      if(!location)throw Error('O servidor de mídia retornou um redirecionamento inválido.')
+      url=new URL(location,url)
+      continue
+    }
+    break
+  }
+  if(!response?.ok)throw Error(`Falha ao baixar mídia do canal (HTTP ${response?.status||0}).`)
+  const contentLength=Number(response.headers.get('content-length')||0)
+  if(Number.isFinite(contentLength)&&contentLength>maxBytes)throw Error('A mídia do canal excede o limite permitido.')
+  const chunks:Buffer[]=[]
+  let size=0
+  if(response.body){
+    for await(const chunk of response.body as any){
+      const bytes=Buffer.from(chunk as Uint8Array)
+      size+=bytes.length
+      if(size>maxBytes)throw Error('A mídia do canal excede o limite permitido.')
+      chunks.push(bytes)
+    }
+  }
+  const mediaBuffer=Buffer.concat(chunks,size)
+  if(!mediaBuffer.length)throw Error('O servidor do canal retornou mídia vazia.')
+  const actualHash=createHash('sha256').update(mediaBuffer).digest()
+  if(!actualHash.equals(expectedHash))throw Error('O SHA-256 da mídia do canal não confere.')
+  return mediaBuffer
+}
+async function downloadChannelMedia(sock:Socket,message:any,media:any,type:'sticker'|'audio',maxBytes:number):Promise<Buffer>{
+  const mediaKey=channelBytes(media?.mediaKey)
+  if(!mediaKey?.length)return downloadNewsletterMedia(media,maxBytes)
+  const mediaContent={...media,mediaKey,url:typeof media.url==='string'&&media.url?media.url:'https://mmg.whatsapp.net'}
+  const envelope={key:message.key,message:{[`${type}Message`]:mediaContent},messageTimestamp:message.messageTimestamp}
+  const downloaded=await downloadMediaMessage(envelope as any,'buffer',{},{
+    logger,reuploadRequest:(value:any)=>sock.updateMediaMessage(value)
+  }) as Buffer
+  return Buffer.isBuffer(downloaded)?downloaded:Buffer.from(downloaded)
+}
+
 export class LocalWhatsApp {
   readonly directory:string
   socket:Socket|null=null
@@ -118,6 +194,7 @@ export class LocalWhatsApp {
   private mirrorStartSocket?:Socket
   private mirrorRefresh?:ReturnType<typeof setInterval>
   private mirrorQueue:Promise<void>=Promise.resolve()
+  private mirrorFailureLogs=new Map<string,{startedAt:number,count:number}>()
   constructor(directory:string){
     this.directory=directory
     this.orders=new LocalOrders(join(directory,'orders.sqlite'))
@@ -298,6 +375,7 @@ export class LocalWhatsApp {
     this.mirrorSourceChannels.clear()
     this.mirrorHistoryImported.clear()
     this.mirrorHistoryTasks.clear()
+    this.mirrorFailureLogs.clear()
     this.mirrorStartSocket=undefined
     this.mirrorStartTask=undefined
     this.mirrorQueue=Promise.resolve()
@@ -417,50 +495,52 @@ export class LocalWhatsApp {
     return task
   }
   private enqueueMirrorSticker(sock:Socket,jid:string,eventId:string,message:any):Promise<boolean>{
-    const task=this.mirrorQueue.then(()=>this.mirrorSticker(sock,jid,eventId,message)).then(()=>true)
+    const task=this.mirrorQueue.then(()=>this.mirrorSticker(sock,jid,eventId,message))
     const result=task.catch(error=>{
-      console.warn(`[espelhamento] Falha ao preparar uma figurinha de ${jid}: ${describeChannelError(error)}`)
+      const now=Date.now()
+      const current=this.mirrorFailureLogs.get(jid)
+      const window=current&&now-current.startedAt<120_000?current:{startedAt:now,count:0}
+      if(window.count<3)console.warn(`[espelhamento] Falha ao preparar uma figurinha de ${jid}: ${describeChannelError(error)}`)
+      window.count++
+      this.mirrorFailureLogs.set(jid,window)
       return false
     })
     this.mirrorQueue=result.then(()=>{})
     return result
   }
-  private async mirrorSticker(sock:Socket,jid:string,eventId:string,message:any){
-    if(sock!==this.socket||this.state.paused)return
-    if(await caktoStore().hasChannelMirrorEvent(eventId))return
+  private async mirrorSticker(sock:Socket,jid:string,eventId:string,message:any):Promise<boolean>{
+    if(sock!==this.socket||this.state.paused)return false
+    if(await caktoStore().hasChannelMirrorEvent(eventId))return true
     while(sock===this.socket&&!this.state.paused){
       const summary=await caktoStore().channelPostSummary()
       if(summary.queued<mirrorQueueHighWatermark)break
       await new Promise(resolve=>setTimeout(resolve,1000))
     }
-    if(sock!==this.socket||this.state.paused)return
+    if(sock!==this.socket||this.state.paused)return false
     const stickerMessage=stickerContentOf(message)
-    if(!stickerMessage)return
-    const downloadOptions={logger,reuploadRequest:(value:any)=>sock.updateMediaMessage(value)}
-    const stickerEnvelope={key:message.key,message:{stickerMessage},messageTimestamp:message.messageTimestamp}
-    const sticker=await downloadMediaMessage(stickerEnvelope as any,'buffer',{},downloadOptions) as Buffer
+    if(!stickerMessage)return false
+    const sticker=await downloadChannelMedia(sock,message,stickerMessage,'sticker',500*1024)
     if(!Buffer.isBuffer(sticker)||!sticker.length||sticker.length>500*1024){
-      console.warn(`[espelhamento] Figurinha ignorada em ${jid}: arquivo ausente ou maior que 500 KB.`)
-      return
+      throw Error('Figurinha ausente ou maior que 500 KB.')
     }
     let audio:Buffer|undefined
     const audioMessage=stickerMessage.audioMessage
     if(audioMessage){
-      try{
-        const audioEnvelope={key:message.key,message:{audioMessage},messageTimestamp:message.messageTimestamp}
-        const downloaded=await downloadMediaMessage(audioEnvelope as any,'buffer',{},downloadOptions) as Buffer
-        if(Buffer.isBuffer(downloaded)&&downloaded.length>0&&downloaded.length<=2*1024*1024)audio=downloaded
-        else console.warn(`[espelhamento] O áudio de uma figurinha em ${jid} excedeu o limite e será omitido.`)
-      }catch(error){
-        console.warn(`[espelhamento] Não foi possível baixar o áudio de uma figurinha em ${jid}: ${describeChannelError(error)}`)
+      audio=await downloadChannelMedia(sock,message,audioMessage,'audio',2*1024*1024)
+      if(!Buffer.isBuffer(audio)||!audio.length||audio.length>2*1024*1024){
+        throw Error('Áudio ausente ou maior que 2 MB; a figurinha não foi enfileirada sem áudio.')
       }
     }
-    if(sock!==this.socket||this.state.paused)return
+    if(sock!==this.socket||this.state.paused)return false
     const queued=await caktoStore().queueChannelAutomation({
       source:'channel-mirror',eventId,sticker,
       ...(audio?{audio,duration:Number(audioMessage?.seconds)||0}:{})
     })
-    if(queued)console.info(`[espelhamento] Figurinha de ${jid} adicionada à fila.`)
+    if(queued){
+      this.mirrorFailureLogs.delete(jid)
+      console.info(`[espelhamento] Figurinha${audio?' com áudio':''} de ${jid} adicionada à fila.`)
+    }
+    return queued
   }
   private async queueChannelPromo(jid:string,messageId:string){
     const status=await this.channelStatus()

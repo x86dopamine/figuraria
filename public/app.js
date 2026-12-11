@@ -930,7 +930,6 @@ createButton.addEventListener('click',async()=>{
     const data=await readJsonResponse(response,'Não foi possível criar a figurinha.');
     if(!response.ok) throw Error(data.error||'Não foi possível criar a figurinha.');
     if(!Array.isArray(data.outputs)||!data.outputs.length) throw Error('Não foi possível criar os arquivos.');
-    setCreationProgress('Conversão concluída. Preparando a prévia.');
     finishCreationProgress('Figurinha pronta. Abrindo a prévia…');
     await new Promise(resolve=>setTimeout(resolve,320));
     window.figurariaGenerationReceipt=data.generationReceipt;

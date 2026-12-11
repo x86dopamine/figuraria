@@ -8,6 +8,7 @@ import {pool,transaction} from './db.ts'
 
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
 const token=()=>randomBytes(32).toString('hex')
+const permanentTestExpiry=Number.MAX_SAFE_INTEGER
 const same=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y)}
 type DeliveryPayload={code:string,plan:string,test:boolean,phone?:string,email?:string}
 type DeliveryChannel='whatsapp'|'email'
@@ -133,10 +134,10 @@ export class CaktoStore{
   simulatePurchase(plan:'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}){
     this.db.exec('BEGIN IMMEDIATE')
     try{
-      const raw=this.createWallet(),expiresAt=this.now()+30*60_000,wallet=hash(raw),id=`simulation:${token()}`
+      const raw=this.createWallet(),expiresAt=permanentTestExpiry,wallet=hash(raw),id=`simulation:${token()}`
       this.db.prepare('INSERT INTO cakto_test_entitlements(wallet,plan,expires_at,used) VALUES(?,?,?,0)').run(wallet,plan,expiresAt)
-      this.queueDelivery(id,contactPayload(raw,plan,true,contacts))
-      this.db.exec('COMMIT');return {code:raw,expiresAt}
+      this.queueDelivery(id,contactPayload(raw,plan,false,contacts))
+      this.db.exec('COMMIT');return {code:raw,expiresAt:null}
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
   simulateUpgrade(raw:string,contacts:{phone?:string,email?:string}){
@@ -146,18 +147,19 @@ export class CaktoStore{
       const wallet=hash(raw),row=this.db.prepare("SELECT plan,expires_at FROM cakto_test_entitlements WHERE wallet=? AND expires_at>? AND plan='pack_15'").get(wallet,this.now()) as any
       if(!row)throw Error('É necessário um pacote simulado ativo para simular o upgrade.')
       this.db.prepare("UPDATE cakto_test_entitlements SET plan='vip_lifetime' WHERE wallet=?").run(wallet)
-      this.queueDelivery(`simulation-upgrade:${token()}`,contactPayload(raw,'vip_upgrade',true,contacts))
-      this.db.exec('COMMIT');return {code:raw,expiresAt:Number(row.expires_at)}
+      this.queueDelivery(`simulation-upgrade:${token()}`,contactPayload(raw,'vip_upgrade',false,contacts))
+      this.db.exec('COMMIT');return {code:raw,expiresAt:null}
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
   upgradeEligible(raw:string){
     if(!this.hasWallet(raw))return false
     const wallet=hash(raw)
     const paidPack=this.db.prepare("SELECT 1 FROM purchases WHERE wallet=? AND plan='pack_15' AND state='paid' LIMIT 1").get(wallet)
+    const testPack=this.db.prepare("SELECT 1 FROM cakto_test_entitlements WHERE wallet=? AND plan='pack_15' AND expires_at>? LIMIT 1").get(wallet,this.now())
     const vip=this.db.prepare("SELECT 1 FROM purchases WHERE wallet=? AND plan='vip_lifetime' AND state='paid' LIMIT 1").get(wallet)||
       this.db.prepare('SELECT 1 FROM cakto_lifetime_grants WHERE wallet=?').get(wallet)||
       this.db.prepare("SELECT 1 FROM cakto_test_entitlements WHERE wallet=? AND plan='vip_lifetime' AND expires_at>?").get(wallet,this.now())
-    return Boolean(paidPack&&!vip)
+    return Boolean((paidPack||testPack)&&!vip)
   }
   private queueDelivery(orderId:string,payload:DeliveryPayload){
     const now=this.now()
@@ -247,7 +249,7 @@ export class CaktoStore{
     const credits=rows.filter(x=>x.plan==='pack_15').reduce((n,x)=>n+Math.max(0,15-Number(x.used)-Number(x.reserved)),0)
     const testCredits=simulation?.plan==='pack_15'?Math.max(0,15-Number(simulation.used)-Number(simulation.reserved)):0
     const totalCredits=credits+testCredits
-    return {active:lifetime||totalCredits>0,lifetime,credits:lifetime?null:totalCredits,simulated:Boolean(simulation),testExpiresAt:simulation?Number(simulation.expires_at):null,upgradeEligible:this.upgradeEligible(raw)}
+    return {active:lifetime||totalCredits>0,lifetime,credits:lifetime?null:totalCredits,simulated:false,testExpiresAt:null,upgradeEligible:this.upgradeEligible(raw)}
   }
   reserve(raw:string){
     if(!this.hasWallet(raw))throw new CaktoCreditsError('Escolha um plano para criar sua figurinha.')
@@ -359,14 +361,14 @@ export class PostgresCaktoStore{
   async simulatePurchase(plan:'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}){
     return this.persist(async()=>{
       await this.ready
-      const raw=token(),wallet=hash(raw),now=Date.now(),expiresAt=now+30*60_000,id=`simulation:${token()}`
-      const payload=contactPayload(raw,plan,true,contacts)
+      const raw=token(),wallet=hash(raw),now=Date.now(),expiresAt=permanentTestExpiry,id=`simulation:${token()}`
+      const payload=contactPayload(raw,plan,false,contacts)
       await transaction(async client=>{
         await client.query('INSERT INTO cakto_wallets(id,created) VALUES($1,$2)',[wallet,now])
         await client.query('INSERT INTO cakto_test_entitlements(wallet,plan,expires_at,used) VALUES($1,$2,$3,0)',[wallet,plan,expiresAt])
         await this.enqueueDelivery(client,id,payload,now)
       })
-      return {code:raw,expiresAt}
+      return {code:raw,expiresAt:null}
     })
   }
   async simulateUpgrade(raw:string,contacts:{phone?:string,email?:string}){
@@ -374,13 +376,13 @@ export class PostgresCaktoStore{
       await this.ready
       if(!await this.hasWallet(raw))throw new CaktoCreditsError('Código de acesso inválido.')
       const wallet=hash(raw),now=Date.now(),id=`simulation-upgrade:${token()}`
-      const payload=contactPayload(raw,'vip_upgrade',true,contacts)
+      const payload=contactPayload(raw,'vip_upgrade',false,contacts)
       return transaction(async client=>{
         const result=await client.query<{expires_at:number}>("UPDATE cakto_test_entitlements SET plan='vip_lifetime' WHERE wallet=$1 AND plan='pack_15' AND expires_at>$2 RETURNING expires_at",[wallet,now])
         const row=result.rows[0]
         if(!row)throw new CaktoCreditsError('É necessário um pacote simulado ativo para simular o upgrade.')
         await this.enqueueDelivery(client,id,payload,now)
-        return {code:raw,expiresAt:Number(row.expires_at)}
+        return {code:raw,expiresAt:null}
       })
     })
   }
@@ -397,7 +399,7 @@ export class PostgresCaktoStore{
     return this.persist(async()=>{
       await this.ready
       const wallet=hash(raw),now=Date.now()
-      const result=await pool.query("SELECT EXISTS(SELECT 1 FROM cakto_purchases WHERE wallet=$1 AND plan='pack_15' AND state='paid') AS pack, (EXISTS(SELECT 1 FROM cakto_purchases WHERE wallet=$1 AND plan='vip_lifetime' AND state='paid') OR EXISTS(SELECT 1 FROM cakto_lifetime_grants WHERE wallet=$1) OR EXISTS(SELECT 1 FROM cakto_test_entitlements WHERE wallet=$1 AND plan='vip_lifetime' AND expires_at>$2)) AS vip",[wallet,now])
+      const result=await pool.query("SELECT (EXISTS(SELECT 1 FROM cakto_purchases WHERE wallet=$1 AND plan='pack_15' AND state='paid') OR EXISTS(SELECT 1 FROM cakto_test_entitlements WHERE wallet=$1 AND plan='pack_15' AND expires_at>$2)) AS pack, (EXISTS(SELECT 1 FROM cakto_purchases WHERE wallet=$1 AND plan='vip_lifetime' AND state='paid') OR EXISTS(SELECT 1 FROM cakto_lifetime_grants WHERE wallet=$1) OR EXISTS(SELECT 1 FROM cakto_test_entitlements WHERE wallet=$1 AND plan='vip_lifetime' AND expires_at>$2)) AS vip",[wallet,now])
       return Boolean(result.rows[0]?.pack&&!result.rows[0]?.vip)
     })
   }
@@ -508,7 +510,7 @@ export class PostgresCaktoStore{
       const credits=rows.filter(x=>x.plan==='pack_15').reduce((n,x)=>n+Math.max(0,15-Number(x.used)-Number(x.reserved)),0)
       const testCredits=simulationRow?.plan==='pack_15'?Math.max(0,15-Number(simulationRow.used)-Number(simulationRow.reserved)):0
       const totalCredits=credits+testCredits
-      return {active:lifetime||totalCredits>0,lifetime,credits:lifetime?null:totalCredits,simulated:Boolean(simulationRow),testExpiresAt:simulationRow?Number(simulationRow.expires_at):null,upgradeEligible:await this.upgradeEligible(raw)}
+      return {active:lifetime||totalCredits>0,lifetime,credits:lifetime?null:totalCredits,simulated:false,testExpiresAt:null,upgradeEligible:await this.upgradeEligible(raw)}
     })
   }
   async reserve(raw:string){
@@ -659,3 +661,4 @@ export async function caktoRoute(req:IncomingMessage,res:ServerResponse,url:URL)
   }
   return true
 }
+

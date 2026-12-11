@@ -10,22 +10,18 @@ export async function sendAccessEmail(message:AccessEmail,fetcher:Fetcher=fetch)
   const apiKey=process.env.BREVO_API_KEY||'',senderEmail=process.env.BREVO_SENDER_EMAIL||''
   if(!apiKey||!/^\S+@\S+\.\S+$/.test(senderEmail))throw Error('Brevo não configurado.')
   const code=message.code
-  const text=message.test
-    ?`Simulação gratuita da Figuraria: nenhuma cobrança foi realizada.\n\nCódigo temporário de acesso: ${code}\nPlano simulado: ${planName(message.plan)}\nEste acesso expira em 30 minutos.`
-    :`Pagamento confirmado na Figuraria.\n\nSeu código privado de acesso: ${code}\nPlano: ${planName(message.plan)}\n\nGuarde este código. Ele restaura seu acesso em outro aparelho.`
+  const text=`Seu acesso à Figuraria está ativo.\n\nCódigo de acesso: ${code}\nPlano: ${planName(message.plan)}\n\nGuarde este código. Ele restaura seu acesso em outro aparelho.`
   const response=await fetcher('https://api.brevo.com/v3/smtp/email',{
     method:'POST',headers:{'accept':'application/json','api-key':apiKey,'content-type':'application/json'},
     body:JSON.stringify({sender:{name:'Figuraria',email:senderEmail},to:[{email:message.email}],
-      subject:message.test?'Simulação gratuita da Figuraria':'Seu acesso à Figuraria',textContent:text}),
+      subject:'Seu acesso à Figuraria',textContent:text}),
     signal:AbortSignal.timeout(15_000),
   })
   if(!response.ok)throw Error(`Brevo respondeu HTTP ${response.status}.`)
 }
 
 function accessMessage(message:Pick<AccessEmail,'code'|'plan'|'test'>){
-  return message.test
-    ?`Simulação gratuita da Figuraria. Nenhuma cobrança foi feita. Código temporário (${planName(message.plan)}): ${message.code}. O acesso expira em 30 minutos.`
-    :`Pagamento confirmado na Figuraria. Seu código privado de acesso para ${planName(message.plan)} é ${message.code}. Guarde-o para restaurar o acesso em outro aparelho.`
+  return `Seu acesso à Figuraria está ativo. Código de acesso para ${planName(message.plan)}: ${message.code}. Guarde-o para restaurar o acesso em outro aparelho.`
 }
 
 export function startCaktoDeliveryWorker(options:{getStore:()=>Store,getWhatsApp:()=>Sender|undefined,sendEmail?:(message:AccessEmail)=>Promise<void>}){
@@ -63,3 +59,4 @@ export function startCaktoDeliveryWorker(options:{getStore:()=>Store,getWhatsApp
   schedule(2_500)
   return ()=>{stopped=true;if(timer)clearTimeout(timer)}
 }
+

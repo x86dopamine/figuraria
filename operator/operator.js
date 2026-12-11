@@ -70,7 +70,7 @@ el('purchase-simulation').addEventListener('submit',async event=>{
   try{
     const result=await request('/api/cakto/simulate',data);
     const plan=planSelect.options[planSelect.selectedIndex].text;
-    showPrivateCode(el('simulation-result'),`${plan}: simulação gratuita, sem cobrança. Código:`,result.code,result.expiresAt);
+    showPrivateCode(el('simulation-result'),`${plan}: código de acesso:`,result.code,result.expiresAt);
     await refresh();
   }catch(error){el('simulation-result').hidden=false;el('simulation-result').textContent=error.message;}
   finally{button.disabled=false;}
@@ -82,3 +82,4 @@ el('retry-deliveries').addEventListener('click',async event=>{
   finally{button.disabled=false;}
 });
 refresh();setInterval(refresh,2500);
+

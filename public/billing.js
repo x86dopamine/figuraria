@@ -1,11 +1,9 @@
 (()=>{
   const status=document.getElementById('billing-status');if(!status)return;
-  let pending=false,simulated=false,upgradePending=false;
+  let pending=false,upgradePending=false;
   async function refresh(){
     try{const response=await fetch('/api/cakto/access');const data=await response.json();if(!response.ok)return;
-      simulated=Boolean(data.simulated);
-      status.textContent=data.simulated?`Simulação gratuita ativa até ${new Date(data.testExpiresAt).toLocaleTimeString('pt-BR')}. Nenhuma cobrança foi feita.`:
-        data.lifetime?'VIP vitalício ativo. Crie quantas figurinhas quiser.':data.active?`${data.credits} crédito(s) disponível(is).`:pending?'Aguardando a confirmação do pagamento. O código será enviado ao WhatsApp e ao e-mail do checkout quando os canais estiverem configurados.':'Escolha seu plano para começar.';
+      status.textContent=data.lifetime?'VIP vitalício ativo. Crie quantas figurinhas quiser.':data.active?`${data.credits} crédito(s) disponível(is).`:data.upgradeEligible?'Seus créditos do Pacote 15 acabaram. Faça upgrade para continuar como VIP.':pending?'Aguardando a confirmação do pagamento. O código será enviado ao WhatsApp e ao e-mail do checkout quando os canais estiverem configurados.':'Escolha seu plano para começar.';
       if(data.active){pending=false;document.getElementById('billing-checkout-link')?.remove();}
       const upgrade=document.getElementById('billing-upgrade');if(upgrade)upgrade.hidden=!data.upgradeEligible||upgradePending;
       window.dispatchEvent(new CustomEvent('figuraria:billing',{detail:data}));
@@ -48,6 +46,7 @@
   window.addEventListener('focus',refresh);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
   window.addEventListener('figuraria:created',refresh);
-  setInterval(()=>{if(!document.hidden&&(pending||simulated))refresh();},5000);
+  setInterval(()=>{if(!document.hidden&&pending)refresh();},5000);
   refresh();
 })();
+

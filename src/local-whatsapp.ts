@@ -278,8 +278,8 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
 type OperatorBot=Pick<LocalWhatsApp,'state'|'orders'|'flow'|'connect'|'disconnect'|'configure'|'sendText'>
 type OperatorCaktoStore={
   createLifetimeCode():string|Promise<string>
-  simulatePurchase(plan:'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}):{code:string,expiresAt:number}|Promise<{code:string,expiresAt:number}>
-  simulateUpgrade(code:string,contacts:{phone?:string,email?:string}):{code:string,expiresAt:number}|Promise<{code:string,expiresAt:number}>
+  simulatePurchase(plan:'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}):{code:string,expiresAt:number|null}|Promise<{code:string,expiresAt:number|null}>
+  simulateUpgrade(code:string,contacts:{phone?:string,email?:string}):{code:string,expiresAt:number|null}|Promise<{code:string,expiresAt:number|null}>
   deliverySummary():any[]|Promise<any[]>
   retryFailedDeliveries():number|Promise<number>
 }
@@ -378,7 +378,7 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
         if(path==='/operator/api/cakto/simulate'){
           const contacts={phone:typeof data?.phone==='string'?data.phone:'',email:typeof data?.email==='string'?data.email:''}
           if(!contacts.phone&&!contacts.email)throw Error('Informe o telefone, o e-mail ou os dois para receber o código.')
-          let result:{code:string,expiresAt:number}
+          let result:{code:string,expiresAt:number|null}
           if(data?.plan==='vip_upgrade'){
             if(typeof data?.code!=='string')throw Error('Informe o código de um Pacote 15 simulado ativo para testar o upgrade.')
             result=await getStore().simulateUpgrade(data.code,contacts)
@@ -419,3 +419,4 @@ export async function operatorRoute(req:IncomingMessage,res:ServerResponse,url:U
   if(process.env.LOCAL_WHATSAPP_REMOTE_ADMIN!=='true')return false
   return remoteOperatorRoute(req,res,url)
 }
+

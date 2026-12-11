@@ -57,6 +57,21 @@ test('Brevo: envio transacional usa API key do ambiente e texto simples',async()
   }finally{delete process.env.BREVO_API_KEY;delete process.env.BREVO_SENDER_EMAIL}
 })
 
+test('Brevo: acesso de avaliação usa a mesma mensagem de acesso, sem rótulo de simulação ou falsa confirmação',async()=>{
+  process.env.BREVO_API_KEY='brevo-test-key'
+  process.env.BREVO_SENDER_EMAIL='no-reply@example.test'
+  let request:any
+  const send=async(_url:string,options:any)=>{request={options};return new Response(null,{status:201})}
+  try{
+    await sendAccessEmail({email:'buyer@example.test',code:'b'.repeat(64),plan:'pack_15',test:true},send as any)
+    const body=JSON.parse(request.options.body)
+    assert.equal(body.subject,'Seu acesso à Figuraria')
+    assert.match(body.textContent,/b{64}/)
+    assert.match(body.textContent,/Pacote 15/)
+    assert.doesNotMatch(body.textContent,/simula|pagamento confirmado|nenhuma cobrança/i)
+  }finally{delete process.env.BREVO_API_KEY;delete process.env.BREVO_SENDER_EMAIL}
+})
+
 test('entrega: WhatsApp e e-mail têm fila independente para repetição',()=>{
   process.env.LOCAL_WHATSAPP_ADMIN_SECRET='delivery-test-secret-'.padEnd(48,'x')
   const store=new CaktoStore(':memory:')
@@ -64,6 +79,7 @@ test('entrega: WhatsApp e e-mail têm fila independente para repetição',()=>{
     const result=store.simulatePurchase('vip_lifetime',{phone:'5585999999999',email:'buyer@example.test'})
     const jobs=[store.claimDelivery()!,store.claimDelivery()!]
     assert.equal(jobs.length,2)
+    assert.ok(jobs.every(job=>job.payload.test===false))
     store.finishDelivery(jobs[0].id,false,'temporarily unavailable')
     store.finishDelivery(jobs[1].id,true)
     const states=store.db.prepare('SELECT status,encrypted_payload FROM delivery_outbox ORDER BY channel').all()
@@ -91,3 +107,4 @@ test('entrega: envios esgotados podem ser reenfileirados sem perder payload cifr
     assert.equal(row.status,'pending');assert.equal(row.attempts,0);assert.ok(row.encrypted_payload)
   }finally{store.db.close();delete process.env.LOCAL_WHATSAPP_ADMIN_SECRET}
 })
+

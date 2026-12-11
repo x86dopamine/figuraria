@@ -4,7 +4,7 @@ import {Readable} from 'node:stream'
 import {createRemoteOperatorRoute} from '../src/local-whatsapp.ts'
 import {CaktoStore} from '../src/cakto.ts'
 
-test('painel: simulação autenticada emite acesso temporário sem iniciar checkout Cakto',async()=>{
+test('painel: acesso gratuito de avaliação espelha o Pacote 15 sem iniciar checkout Cakto',async()=>{
   const secret='operator-simulation-secret-'.padEnd(48,'x')
   const store=new CaktoStore(':memory:')
   const route=createRemoteOperatorRoute(()=>({
@@ -33,16 +33,20 @@ test('painel: simulação autenticada emite acesso temporário sem iniciar check
     const data=response.json()
     assert.match(data.code,/^[a-f0-9]{64}$/)
     assert.match(response.headers['set-cookie']!,/Max-Age=31536000; Secure/)
-    assert.equal(data.expiresAt-Date.now()>29*60_000,true)
+    assert.equal(data.expiresAt,null)
     assert.equal(store.status(data.code).credits,15)
+    assert.equal(store.status(data.code).simulated,false)
+    assert.equal(store.upgradeEligible(data.code),true)
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM purchases').get()!.n,0)
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM delivery_outbox').get()!.n,2)
     const upgrade=await request('/operator/api/cakto/simulate',{plan:'vip_upgrade',code:data.code,email:'buyer@example.test'},cookie)
     assert.equal(upgrade.status,200)
     assert.equal(store.status(data.code).lifetime,true)
+    assert.equal(store.status(data.code).simulated,false)
     const owner=await request('/operator/api/cakto/vip-code',{},cookie)
     assert.equal(owner.status,200)
     assert.equal(store.status(owner.json().code).lifetime,true)
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM purchases').get()!.n,0)
   }finally{store.db.close()}
 })
+

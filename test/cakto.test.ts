@@ -82,32 +82,35 @@ test('Cakto: VIP vitalício do operador não cria venda paga',()=>{
   }finally{store.db.close()}
 })
 
-test('Cakto: pacote de teste libera créditos por 30 minutos, depois expira e não vira venda',()=>{
+test('Cakto: compra de avaliação mantém o Pacote 15, permite upgrade e não vira venda',()=>{
   let now=1_800_000_000_000
   const store=new CaktoStore(':memory:',()=>now)
   try{
     const simulation=store.simulatePurchase('pack_15',{phone:'5585999999999',email:'buyer@example.test'})
     assert.equal(store.status(simulation.code).credits,15)
-    assert.equal(store.status(simulation.code).simulated,true)
-    assert.equal(simulation.expiresAt,now+30*60_000)
+    assert.equal(store.status(simulation.code).simulated,false)
+    assert.equal(simulation.expiresAt,null)
+    assert.equal(store.upgradeEligible(simulation.code),true)
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM purchases').get()!.n,0)
     const reservation=store.reserve(simulation.code);store.finish(reservation,true)
     assert.equal(store.status(simulation.code).credits,14)
     now+=30*60_000+1
-    assert.equal(store.status(simulation.code).active,false)
-    assert.throws(()=>store.reserve(simulation.code),/créditos/)
+    assert.equal(store.status(simulation.code).active,true)
+    assert.equal(store.status(simulation.code).credits,14)
+    assert.equal(store.upgradeEligible(simulation.code),true)
   }finally{store.db.close()}
 })
 
-test('Cakto: upgrade simulado transforma apenas o pacote temporário em VIP temporário',()=>{
+test('Cakto: upgrade de avaliação transforma apenas o Pacote 15 de teste em VIP sem venda paga',()=>{
   const store=new CaktoStore(':memory:')
   try{
     const pack=store.simulatePurchase('pack_15',{})
     const upgrade=store.simulateUpgrade(pack.code,{phone:'5585999999999'})
     assert.equal(upgrade.code,pack.code)
-    assert.equal(upgrade.expiresAt,pack.expiresAt)
+    assert.equal(upgrade.expiresAt,null)
     assert.equal(store.status(pack.code).lifetime,true)
-    assert.equal(store.status(pack.code).simulated,true)
+    assert.equal(store.status(pack.code).simulated,false)
+    assert.equal(store.upgradeEligible(pack.code),false)
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM purchases').get()!.n,0)
     assert.throws(()=>store.simulateUpgrade(store.createWallet(),{}),/pacote simulado ativo/)
   }finally{store.db.close()}
@@ -138,3 +141,4 @@ test('Cakto: elegibilidade e webhook do upgrade preservam compra e créditos do 
     delete process.env.CAKTO_PACK_OFFER_ID;delete process.env.CAKTO_VIP_OFFER_ID;delete process.env.CAKTO_UPGRADE_OFFER_ID
   }
 })
+

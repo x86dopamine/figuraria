@@ -28,6 +28,8 @@ function channelAutomationContent(request:ChannelAutomationRequest){
     throw new CaktoCreditsError('A figurinha ultrapassa o limite do Canal.')
   if(audio&&(!audio.length||audio.length>2*1024*1024))
     throw new CaktoCreditsError('O áudio da figurinha ultrapassa o limite do Canal.')
+  if(request.source==='channel-mirror'&&!audio)
+    throw new CaktoCreditsError('A figurinha do Canal precisa manter o áudio original.')
   if(request.source==='channel-promo'&&(!text||text.length>4000))
     throw new CaktoCreditsError('Texto de divulgação inválido para o Canal.')
   return {generationReceipt,sticker,audio,audioDuration,text}
@@ -764,6 +766,7 @@ export class PostgresCaktoStore{
     return this.persist(async()=>{
       await this.ready
       return transaction(async client=>{
+        await client.query("UPDATE cakto_channel_posts SET status='interrupted',sticker=NULL,audio=NULL,audio_duration=NULL,text_content=NULL,updated=$1,error='Publicação de figurinha sem áudio cancelada.' WHERE status='queued' AND source='channel-mirror' AND audio IS NULL",[Date.now()])
         const result=await client.query<{id:string,sticker:Buffer|null,audio:Buffer|null,audio_duration:number|null,text_content:string|null}>("SELECT id,sticker,audio,audio_duration,text_content FROM cakto_channel_posts WHERE status='queued' ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1")
         const row=result.rows[0]
         if(!row)return undefined

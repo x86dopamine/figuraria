@@ -1,11 +1,11 @@
 (()=>{
   const status=document.getElementById('billing-status');if(!status)return;
-  let pending=false,upgradePending=false;
+  let pending=false;
   async function refresh(){
     try{const response=await fetch('/api/cakto/access');const data=await response.json();if(!response.ok)return;
       status.textContent=data.lifetime?'VIP vitalício ativo. Crie quantas figurinhas quiser.':data.active?`${data.credits} crédito(s) disponível(is).`:data.upgradeEligible?'Seus créditos do Pacote 15 acabaram. Faça upgrade para continuar como VIP.':pending?'Aguardando a confirmação do pagamento. O código será enviado ao WhatsApp e ao e-mail do checkout quando os canais estiverem configurados.':'Escolha seu plano para começar.';
       if(data.active){pending=false;document.getElementById('billing-checkout-link')?.remove();}
-      const upgrade=document.getElementById('billing-upgrade');if(upgrade)upgrade.hidden=!data.upgradeEligible||upgradePending;
+      const upgrade=document.getElementById('billing-upgrade');if(upgrade)upgrade.hidden=!data.upgradeEligible;
       window.dispatchEvent(new CustomEvent('figuraria:billing',{detail:data}));
     }catch{status.textContent='Não foi possível consultar seu acesso. Atualize a página.';}
   }
@@ -15,14 +15,9 @@
       const response=await fetch('/api/cakto/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan:button.dataset.plan})});
       const data=await response.json();if(!response.ok)throw Error(data.error);
       const link=new URL(data.url);if(link.origin!=='https://pay.cakto.com.br')throw Error('Checkout inválido.');
-      document.getElementById('billing-code').textContent=data.accessCode;
-      document.getElementById('billing-recovery').hidden=false;
       pending=true;
-      status.textContent='Abra o checkout e, depois de pagar, volte aqui.';
       document.getElementById('billing-checkout-link')?.remove();
-      const a=document.createElement('a');a.id='billing-checkout-link';a.href=link.href;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Continuar para o pagamento';status.insertAdjacentElement('afterend',a);
-      // The deliberate second tap works reliably on iOS without async-popup blocking.
-      a.className='hero-cta';
+      window.location.assign(link.href);
     }catch(error){status.textContent=error.message||'Não foi possível abrir o pagamento.';}
     finally{button.disabled=false;}
   }));
@@ -32,9 +27,9 @@
       const response=await fetch('/api/cakto/upgrade',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
       const data=await response.json();if(!response.ok)throw Error(data.error);
       const link=new URL(data.url);if(link.origin!=='https://pay.cakto.com.br')throw Error('Checkout inválido.');
-      upgradePending=true;pending=true;status.textContent='Abra o checkout para concluir o upgrade. O VIP ativa depois da confirmação.';
+      pending=true;
       document.getElementById('billing-checkout-link')?.remove();
-      const a=document.createElement('a');a.id='billing-checkout-link';a.href=link.href;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Continuar para o upgrade';a.className='hero-cta';status.insertAdjacentElement('afterend',a);
+      window.location.assign(link.href);
     }catch(error){status.textContent=error.message||'Não foi possível abrir o upgrade.';button.disabled=false;}
   });
   document.getElementById('billing-restore').addEventListener('submit',async event=>{

@@ -1,6 +1,7 @@
 import { randomInt, randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { clientAddress } from './client-address.ts'
+import { normalizePhoneNumber } from './phone-number.ts'
 import { freeTrialCodeHash,freeTrialHash, freeTrialPhoneHash, freeTrialStore } from './free-trial-store.ts'
 import { localWhatsApp, localWhatsAppEnabled, WhatsAppRecipientNotFoundError } from './local-whatsapp.ts'
 
@@ -22,17 +23,7 @@ async function body(req:IncomingMessage){
   catch{}
   throw Error('Confira os dados enviados.')
 }
-function phoneNumber(value:unknown){
-  if(typeof value!=='string')return ''
-  const input=value.trim()
-  if(!/^\+?[\d .()-]{7,28}$/.test(input))return ''
-  let digits=input.replace(/\D/g,'')
-  const explicitCountry=input.startsWith('+')||digits.startsWith('00')||digits.startsWith('55')
-  if(digits.startsWith('00'))digits=digits.slice(2)
-  // The site is Brazilian: accept local numbers with DDD and add +55 automatically.
-  if(!explicitCountry&&/^\d{10,11}$/.test(digits))digits='55'+digits
-  return /^[1-9]\d{7,14}$/.test(digits)?digits:''
-}
+function phoneNumber(value:unknown){return normalizePhoneNumber(value)}
 function setTrialCookie(req:IncomingMessage,res:ServerResponse,session:string){
   const secure=process.env.NODE_ENV==='production'||Boolean((req.socket as any).encrypted)||req.headers['x-forwarded-proto']==='https'
   res.setHeader('Set-Cookie',`figuraria_free_trial=${session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure?'; Secure':''}`)
@@ -76,7 +67,9 @@ export async function freeTrialRoute(req:IncomingMessage,res:ServerResponse,url:
   let data:Record<string,unknown>
   try{data=await body(req)}catch(error){json(res,400,{error:error instanceof Error?error.message:'Confira os dados enviados.'});return true}
   const phone=phoneNumber(data.phone)
-  if(!phone){json(res,400,{error:'Digite um número válido com DDD. No Brasil, pode informar o DDD e o telefone ou incluir +55.'});return true}
+  if(!phone){json(res,400,{error:'Digite o DDD e o número do país selecionado.'});return true}
+  const countryCallingCode=typeof data.countryCallingCode==='string'&&/^[1-9]\\d{0,2}$/.test(data.countryCallingCode)?data.countryCallingCode:'55'
+  if(!phone.startsWith(countryCallingCode)){json(res,400,{error:'O número não corresponde ao DDI selecionado. Confira o país e tente novamente.'});return true}
   const phoneHash=freeTrialPhoneHash(phone)
   try{
     if(url.pathname==='/api/free-trial/start'){
@@ -95,7 +88,7 @@ export async function freeTrialRoute(req:IncomingMessage,res:ServerResponse,url:
     }
     if(typeof data.code!=='string'||!/^\d{8}$/.test(data.code)){json(res,400,{error:'Digite os 8 números recebidos no WhatsApp.'});return true}
     const session=randomBytes(32).toString('hex')
-    const result=await freeTrialStore().verifyChallenge(phoneHash,freeTrialHash(`otp:${phoneHash}`,data.code),session)
+    const result=await freeTrialStore().verifyChallenge(phoneHash,freeTrialHash(`otp:${phoneHash}`,data.code),session,countryCallingCode)
     if(result!=='verified'){
       const message=result==='invalid'?'Código incorreto. Confira a mensagem e tente novamente.':result==='limited'?'Limite de tentativas atingido. Peça um novo código mais tarde.':result==='used'?'Esse número já usou a criação grátis. Escolha um plano para continuar.':'Código expirado. Peça outro pelo WhatsApp.'
       json(res,result==='used'?409:400,{error:message});return true

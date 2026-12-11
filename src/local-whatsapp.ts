@@ -86,17 +86,17 @@ export class LocalWhatsApp {
       authorizeFree:async(order,jid,ref)=>{
         const sender=await this.senderPhone(jid,ref.key.remoteJidAlt||'')
         if(!order.trial_reservation||!sender)return 'denied'
-        try{return await freeTrialStore().authorizeDelivery(order.trial_reservation,order.hash,freeTrialPhoneHash(sender))?'authorized':'denied'}
+        try{return await freeTrialStore().authorizeDelivery(order.trial_reservation,order.hash,sender)?'authorized':'denied'}
         catch{return 'unavailable'}
       },
       recoverFree:async(code,jid,ref)=>{
         const sender=await this.senderPhone(jid,ref.key.remoteJidAlt||'')
         if(!sender)return 'unavailable'
-        const codeHash=freeTrialCodeHash(code),phoneHash=freeTrialPhoneHash(sender)
-        const delivery=await freeTrialStore().pendingDelivery(codeHash,phoneHash)
+        const codeHash=freeTrialCodeHash(code)
+        const delivery=await freeTrialStore().pendingDelivery(codeHash,sender)
         if(!delivery)return 'unavailable'
         if(!delivery.sticker){
-          await freeTrialStore().restoreCreditForMissingMedia(codeHash,phoneHash)
+          await freeTrialStore().restoreCreditForMissingMedia(codeHash,sender)
           return 'missing-media'
         }
         const outputs:OrderFile[]=[{type:'sticker',mime:'image/webp',bytes:delivery.sticker}]
@@ -107,12 +107,12 @@ export class LocalWhatsApp {
       completeFree:async order=>{
         const sender=await this.orderSenderPhone(order)
         if(!order.trial_reservation||!sender)return false
-        return freeTrialStore().completeRedemption(order.trial_reservation,order.hash,freeTrialPhoneHash(sender))
+        return freeTrialStore().completeRedemption(order.trial_reservation,order.hash,sender)
       },
       releaseFree:async order=>{
         const sender=await this.orderSenderPhone(order)
         if(!order.trial_reservation||!sender)return false
-        return freeTrialStore().releaseDelivery(order.trial_reservation,order.hash,freeTrialPhoneHash(sender))
+        return freeTrialStore().releaseDelivery(order.trial_reservation,order.hash,sender)
       },
     },policy)
     soundProtocol()

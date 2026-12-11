@@ -600,7 +600,16 @@ export function setWalletCookie(req:IncomingMessage,res:ServerResponse,raw:strin
 }
 const attempts=new Map<string,{count:number,until:number}>()
 export async function caktoRoute(req:IncomingMessage,res:ServerResponse,url:URL){
-  if(!['/webhooks/cakto','/api/cakto/checkout','/api/cakto/upgrade','/api/cakto/access','/api/cakto/restore'].includes(url.pathname))return false
+  if(!['/webhooks/cakto','/api/cakto/checkout','/api/cakto/upgrade','/api/cakto/access','/api/cakto/restore','/api/cakto/logout'].includes(url.pathname))return false
+  if(url.pathname==='/api/cakto/logout'){
+    if(req.method!=='POST'){json(res,405,{error:'Método inválido.'});return true}
+    let originHost=''
+    try{originHost=new URL(String(req.headers.origin||'')).host}catch{}
+    if(!originHost||originHost!==req.headers.host){json(res,403,{error:'Atualize a página.'});return true}
+    const secure=process.env.NODE_ENV==='production'||Boolean((req.socket as any).encrypted)||req.headers['x-forwarded-proto']==='https'
+    res.setHeader('Set-Cookie',`figuraria_wallet=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secure?'; Secure':''}`)
+    json(res,200,{loggedOut:true});return true
+  }
   if(!caktoReady()){json(res,503,{error:'O checkout ainda está sendo configurado.'});return true}
   if(url.pathname==='/webhooks/cakto'){
     if(req.method!=='POST'){json(res,405,{error:'Método inválido.'});return true}

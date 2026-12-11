@@ -90,3 +90,23 @@
   .billing-upgrade{align-items:stretch;flex-direction:column;padding:16px}
   .billing-upgrade button{width:100%}
 }
+.account-dock{position:fixed;z-index:20;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));width:min(660px,calc(100% - 32px));transform:translateX(-50%);padding:9px;border:1px solid #365342;border-radius:17px;background:linear-gradient(135deg,#18221cfa,#101713f7);box-shadow:0 12px 38px #0009,0 0 0 1px #39df8310;backdrop-filter:blur(14px)}
+.account-dock-row{display:flex;align-items:center;gap:9px}
+.account-plan{display:flex;align-items:center;gap:9px;flex:1;min-width:0;min-height:46px;padding:9px 14px;border:1px solid #34483a;border-radius:13px;background:#1b2a20;color:#e0eee4;font-size:14px;font-weight:750;letter-spacing:.05px}
+.account-plan-dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:var(--green);box-shadow:0 0 12px #39df8370}
+.account-plan-crown{font-size:17px;line-height:1}
+.account-action{flex:0 0 auto;max-width:48%;min-height:46px;padding:9px 15px;border:1px solid #62e994;border-radius:13px;background:var(--green);color:#092314;font-size:13px;font-weight:800;line-height:1.25;text-align:center;transition:background .16s ease,transform .16s ease,border-color .16s ease}
+.account-action:hover:not(:disabled){background:#63ec9d;border-color:#8df5b2;transform:translateY(-1px)}
+.account-action.account-action-logout{border-color:#52675a;background:#223128;color:#dbe8df}
+.account-action.account-action-logout:hover:not(:disabled){border-color:#82c496;background:#2b4032}
+.account-action:disabled{opacity:.65;cursor:wait}
+.account-message{padding:8px 11px 2px;color:#bdd0c3;font-size:12px;line-height:1.45}
+body{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+@media(max-width:680px){
+  body{padding-bottom:calc(108px + env(safe-area-inset-bottom))}
+  .account-dock{bottom:calc(9px + env(safe-area-inset-bottom));width:calc(100% - 24px);padding:7px;border-radius:15px}
+  .account-dock-row{gap:7px}
+  .account-plan{gap:7px;min-height:46px;padding:8px 10px;font-size:12px;line-height:1.35}
+  .account-plan-dot{width:7px;height:7px;flex-basis:7px}
+  .account-action{max-width:46%;min-height:46px;padding:7px 10px;font-size:12px}
+}

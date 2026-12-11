@@ -49,6 +49,16 @@
         <span class="drop-hint">Toque para abrir a galeria ou arraste aqui</span>
         <span class="selected-file" id="selected-file" hidden></span>
       </label>
+      <form class="tiktok-import" id="tiktok-import-form">
+        <label for="tiktok-url">Ou cole um link do TikTok</label>
+        <div class="tiktok-import-row">
+          <input id="tiktok-url" type="url" inputmode="url" autocomplete="url" placeholder="https://www.tiktok.com/@.../video/..." aria-describedby="tiktok-help tiktok-status">
+          <button id="tiktok-import-button" type="submit">Abrir no editor <span aria-hidden="true">↗</span></button>
+        </div>
+        <p class="tiktok-help" id="tiktok-help">Vídeos públicos de até 1 minuto. Ao colar, o editor abre automaticamente.</p>
+        <p class="tiktok-status" id="tiktok-status" role="status" aria-live="polite" hidden></p>
+      </form>
+
       <div class="upload-formats"><span>Foto estática</span><span>GIF ou vídeo animado</span><span>Vídeo com som</span></div>
       <p class="connection-status" id="delivery-status" role="status" aria-live="polite">Consultando disponibilidade da entrega…</p>
     </section>

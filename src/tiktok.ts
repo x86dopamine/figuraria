@@ -1,0 +1,246 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { spawn } from 'node:child_process'
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { extname, join } from 'node:path'
+import { clientAddress } from './client-address.ts'
+
+const MAX_FILE_BYTES = 16 * 1024 * 1024
+const MAX_BODY_BYTES = 8 * 1024
+const MAX_DURATION_SECONDS = 60
+const MAX_IMPORTS = 2
+const activeClients = new Set<string>()
+const recentImports = new Map<string, number[]>()
+const mimeByExtension: Record<string, string> = {
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+}
+let activeImports = 0
+
+function reply(res: ServerResponse, status: number, value: unknown) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+  res.end(JSON.stringify(value))
+}
+
+function normalizeTikTokUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 2048) return
+  let url: URL
+  try { url = new URL(value.trim()) } catch { return }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return
+  const host = url.hostname.toLowerCase()
+  const shortHosts = new Set(['vm.tiktok.com', 'vt.tiktok.com'])
+  const normalHosts = new Set(['tiktok.com', 'www.tiktok.com', 'm.tiktok.com'])
+  if (!shortHosts.has(host) && !normalHosts.has(host)) return
+
+  const path = url.pathname
+  const directVideo = /^\/@[^/]+\/video\/\d+\/?$/.test(path)
+  const shortPath = /^\/t\/[\w-]+\/?$/.test(path)
+  const shortHostPath = /^\/[\w-]+\/?$/.test(path)
+  if (shortHosts.has(host) ? !shortHostPath : !(directVideo || shortPath)) return
+  url.search = ''
+  url.hash = ''
+  return url.href
+}
+
+async function readUrl(req: IncomingMessage): Promise<string | undefined> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const part of req.iterator({ destroyOnReturn: false })) {
+    const chunk = Buffer.from(part)
+    size += chunk.length
+    if (size > MAX_BODY_BYTES) throw new Error('body-too-large')
+    chunks.push(chunk)
+  }
+  if (!size) return
+  try {
+    const value = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { url?: unknown }
+    return normalizeTikTokUrl(value.url)
+  } catch {
+    return
+  }
+}
+
+type CommandOptions = {
+  cwd: string
+  timeoutMs: number
+  maxOutputBytes?: number
+  maxDirectoryBytes?: number
+}
+
+async function directoryBytes(directory: string) {
+  let total = 0
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    try { total += (await stat(join(directory, entry.name))).size } catch { /* file may be in transition */ }
+  }
+  return total
+}
+
+function runCommand(command: string, args: string[], options: CommandOptions): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd: options.cwd, stdio: ['ignore', 'pipe', 'ignore'] })
+    const output: Buffer[] = []
+    let outputBytes = 0
+    let failure: 'timeout' | 'too-large' | 'output-too-large' | 'unavailable' | undefined
+    let checkingSize = false
+    const timeout = setTimeout(() => {
+      failure = 'timeout'
+      child.kill('SIGKILL')
+    }, options.timeoutMs)
+    const sizeMonitor = options.maxDirectoryBytes === undefined ? undefined : setInterval(async () => {
+      if (checkingSize) return
+      checkingSize = true
+      try {
+        if (await directoryBytes(options.cwd) > options.maxDirectoryBytes!) {
+          failure = 'too-large'
+          child.kill('SIGKILL')
+        }
+      } catch { /* cleanup follows process completion */ }
+      finally { checkingSize = false }
+    }, 250)
+    timeout.unref?.()
+    sizeMonitor?.unref?.()
+
+    child.stdout.on('data', (part: Buffer) => {
+      outputBytes += part.length
+      if (options.maxOutputBytes !== undefined && outputBytes > options.maxOutputBytes) {
+        failure = 'output-too-large'
+        child.kill('SIGKILL')
+        return
+      }
+      output.push(Buffer.from(part))
+    })
+    child.on('error', () => { failure = 'unavailable' })
+    child.on('close', code => {
+      clearTimeout(timeout)
+      if (sizeMonitor) clearInterval(sizeMonitor)
+      if (failure) reject(new Error(failure))
+      else if (code !== 0) reject(new Error('unavailable'))
+      else resolve(Buffer.concat(output).toString('utf8'))
+    })
+  })
+}
+
+async function probeDuration(file: string, directory: string): Promise<number> {
+  const output = await runCommand(process.env.FFPROBE_PATH || 'ffprobe', [
+    '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', file,
+  ], { cwd: directory, timeoutMs: 10_000, maxOutputBytes: 1024 })
+  const duration = Number(output.trim())
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error('duration-unknown')
+  return duration
+}
+
+async function importTikTok(url: string, res: ServerResponse, directory: string) {
+  const ytdlp = process.env.YT_DLP_BIN || 'yt-dlp'
+  const common = ['--no-config', '--no-update', '--no-playlist', '--no-warnings', '--no-progress', '--socket-timeout', '10', '--no-cache-dir']
+  let metadata: { duration?: unknown; filesize?: unknown; filesize_approx?: unknown; _type?: unknown }
+  try {
+    const output = await runCommand(ytdlp, [...common, '--dump-single-json', '--skip-download', url], {
+      cwd: directory, timeoutMs: 25_000, maxOutputBytes: 2 * 1024 * 1024,
+    })
+    metadata = JSON.parse(output) as typeof metadata
+  } catch (error) {
+    if (error instanceof Error && error.message === 'timeout') throw error
+    throw new Error('unavailable')
+  }
+  if (metadata._type === 'playlist') throw new Error('invalid-url')
+  const reportedDuration = Number(metadata.duration)
+  if (!Number.isFinite(reportedDuration) || reportedDuration <= 0) throw new Error('duration-unknown')
+  if (reportedDuration > MAX_DURATION_SECONDS) throw new Error('duration-too-long')
+  const estimatedSize = Number(metadata.filesize ?? metadata.filesize_approx)
+  if (Number.isFinite(estimatedSize) && estimatedSize > MAX_FILE_BYTES) throw new Error('too-large')
+
+  const outputTemplate = join(directory, 'video.%(ext)s')
+  try {
+    await runCommand(ytdlp, [
+      ...common, '--format', 'best[ext=mp4]/best', '--merge-output-format', 'mp4',
+      '--max-filesize', '16M', '--no-write-info-json', '--no-write-thumbnail', '--no-write-subs',
+      '--no-write-comments', '--output', outputTemplate, url,
+    ], { cwd: directory, timeoutMs: 45_000, maxDirectoryBytes: MAX_FILE_BYTES })
+  } catch (error) {
+    if (error instanceof Error && ['timeout', 'too-large', 'unavailable'].includes(error.message)) throw error
+    throw new Error('unavailable')
+  }
+
+  const files = await readdir(directory, { withFileTypes: true })
+  const candidate = files.find(entry => entry.isFile() && mimeByExtension[extname(entry.name).toLowerCase()] && !entry.name.endsWith('.part'))
+  if (!candidate) throw new Error('unavailable')
+  const file = join(directory, candidate.name)
+  const details = await stat(file)
+  if (!details.size || details.size > MAX_FILE_BYTES) throw new Error('too-large')
+  const duration = await probeDuration(file, directory)
+  if (duration > MAX_DURATION_SECONDS) throw new Error('duration-too-long')
+
+  const bytes = await readFile(file)
+  res.writeHead(200, {
+    'Content-Type': mimeByExtension[extname(candidate.name).toLowerCase()],
+    'Content-Length': String(bytes.length),
+    'X-Content-Type-Options': 'nosniff',
+    'X-Video-Duration': String(duration),
+    'Cache-Control': 'no-store',
+  })
+  res.end(bytes)
+}
+
+export async function tiktokRoute(req: IncomingMessage, res: ServerResponse, url: URL) {
+  if (url.pathname !== '/api/tiktok/import') return false
+  if (req.method !== 'POST') { reply(res, 405, { error: 'Use o formulário para importar um link do TikTok.' }); return true }
+  const origin = req.headers.origin
+  try {
+    if (!origin || new URL(origin).host !== req.headers.host) {
+      reply(res, 403, { error: 'Atualize a página antes de importar um vídeo.' }); return true
+    }
+  } catch {
+    reply(res, 403, { error: 'Atualize a página antes de importar um vídeo.' }); return true
+  }
+  if (!String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) {
+    reply(res, 415, { error: 'Envie o link do TikTok pelo formulário da Figuraria.' }); return true
+  }
+  let tiktokUrl: string | undefined
+  try { tiktokUrl = await readUrl(req) }
+  catch (error) {
+    reply(res, error instanceof Error && error.message === 'body-too-large' ? 413 : 400,
+      { error: 'O link enviado não pôde ser lido.' })
+    return true
+  }
+  if (!tiktokUrl) {
+    reply(res, 400, { error: 'Cole um link direto de vídeo do TikTok.' }); return true
+  }
+
+  const address = clientAddress(req)
+  const now = Date.now()
+  const recent = (recentImports.get(address) || []).filter(time => now - time < 60_000)
+  if (recent.length >= 4) { reply(res, 429, { error: 'Aguarde um minuto antes de importar outro vídeo.' }); return true }
+  if (activeClients.has(address) || activeImports >= MAX_IMPORTS) {
+    reply(res, 503, { error: 'O importador está ocupado. Tente novamente em alguns segundos.' }); return true
+  }
+  recent.push(now)
+  if (recentImports.size >= 2000) recentImports.delete(recentImports.keys().next().value!)
+  recentImports.set(address, recent)
+  activeClients.add(address)
+  activeImports++
+  let directory: string | undefined
+  try {
+    directory = await mkdtemp(join(tmpdir(), 'figuraria-tiktok-'))
+    await importTikTok(tiktokUrl, res, directory)
+  } catch (error) {
+    if (res.headersSent) { res.destroy(); return true }
+    const code = error instanceof Error ? error.message : 'unavailable'
+    if (code === 'duration-too-long') reply(res, 422, { error: 'Esse vídeo do TikTok passa de 1 minuto. Escolha um vídeo de até 60 segundos.' })
+    else if (code === 'duration-unknown') reply(res, 422, { error: 'Não foi possível confirmar a duração deste vídeo do TikTok.' })
+    else if (code === 'too-large') reply(res, 413, { error: 'O vídeo do TikTok ultrapassa o limite de 16 MB.' })
+    else if (code === 'invalid-url') reply(res, 400, { error: 'Cole um link de um vídeo individual do TikTok.' })
+    else if (code === 'timeout') reply(res, 504, { error: 'A importação demorou demais. Tente novamente ou escolha o vídeo da galeria.' })
+    else if (code === 'unavailable') reply(res, 422, { error: 'Não foi possível importar este vídeo. Confirme que ele é público e tente novamente ou envie o arquivo da galeria.' })
+    else {
+      console.error('Falha ao importar vídeo do TikTok.')
+      reply(res, 503, { error: 'A importação está temporariamente indisponível.' })
+    }
+  } finally {
+    if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined)
+    activeClients.delete(address)
+    activeImports = Math.max(0, activeImports - 1)
+  }
+  return true
+}
+

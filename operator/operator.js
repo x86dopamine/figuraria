@@ -69,6 +69,16 @@ el('vip-code-button').addEventListener('click',async()=>{
   catch(error){el('vip-code-result').hidden=false;el('vip-code-result').textContent=error.message;}
   finally{button.disabled=false;}
 });
+el('free-trial-renewal').addEventListener('submit',async event=>{
+  event.preventDefault();const button=el('free-trial-renew-button'),result=el('free-trial-renew-result');button.disabled=true;
+  result.hidden=true;result.textContent='';
+  try{
+    await request('/api/free-trial/renew',{phone:el('free-trial-phone').value});
+    result.textContent='Crédito renovado: este número tem 1 crédito grátis. Confirme o número novamente no WhatsApp para criar a figurinha.';result.hidden=false;
+    el('free-trial-renewal').reset();
+  }catch(error){result.textContent=error.message;result.hidden=false;}
+  finally{button.disabled=false;}
+});
 const planSelect=el('simulation-plan'),upgradeCode=el('simulation-code'),upgradeLabel=el('upgrade-code-label');
 const updateSimulationFields=()=>{const upgrade=planSelect.value==='vip_upgrade';upgradeLabel.hidden=!upgrade;upgradeCode.required=upgrade;};
 planSelect.addEventListener('change',updateSimulationFields);updateSimulationFields();

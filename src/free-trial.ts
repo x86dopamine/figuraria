@@ -27,9 +27,11 @@ function phoneNumber(value:unknown){
   const input=value.trim()
   if(!/^\+?[\d .()-]{7,28}$/.test(input))return ''
   let digits=input.replace(/\D/g,'')
-  const hasCountryCode=input.startsWith('+')||digits.startsWith('00')||digits.startsWith('55')
+  const explicitCountry=input.startsWith('+')||digits.startsWith('00')||digits.startsWith('55')
   if(digits.startsWith('00'))digits=digits.slice(2)
-  return hasCountryCode&&/^[1-9]\d{7,14}$/.test(digits)?digits:''
+  // The site is Brazilian: accept local numbers with DDD and add +55 automatically.
+  if(!explicitCountry&&/^\d{10,11}$/.test(digits))digits='55'+digits
+  return /^[1-9]\d{7,14}$/.test(digits)?digits:''
 }
 function setTrialCookie(req:IncomingMessage,res:ServerResponse,session:string){
   const secure=process.env.NODE_ENV==='production'||Boolean((req.socket as any).encrypted)||req.headers['x-forwarded-proto']==='https'
@@ -74,7 +76,7 @@ export async function freeTrialRoute(req:IncomingMessage,res:ServerResponse,url:
   let data:Record<string,unknown>
   try{data=await body(req)}catch(error){json(res,400,{error:error instanceof Error?error.message:'Confira os dados enviados.'});return true}
   const phone=phoneNumber(data.phone)
-  if(!phone){json(res,400,{error:'Digite o número com DDI e DDD. No Brasil, informe 55 antes do DDD.'});return true}
+  if(!phone){json(res,400,{error:'Digite um número válido com DDD. No Brasil, pode informar o DDD e o telefone ou incluir +55.'});return true}
   const phoneHash=freeTrialPhoneHash(phone)
   try{
     if(url.pathname==='/api/free-trial/start'){

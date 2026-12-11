@@ -352,6 +352,13 @@ export class LocalWhatsApp {
           console.warn(`[espelhamento] O histórico de ${jid} veio sem mensagens interpretáveis; vou tentar novamente na próxima sincronização.`)
           return false
         }
+        const typeCounts=new Map<string,number>()
+        for(const row of rows){
+          const body=row?.message?.message||row?.message||{}
+          const type=Object.keys(body).filter(key=>body[key]!=null).sort().join('+')||'empty'
+          typeCounts.set(type,(typeCounts.get(type)||0)+1)
+        }
+        console.info(`[espelhamento] Formatos do histórico ${jid}: ${rows.length} mensagem(ns); ${[...typeCounts].map(([type,count])=>`${type}=${count}`).join(', ')||'nenhum'}.`)
         const messages=rows.map((row,index)=>({row,message:row?.message||row,index}))
           .filter(entry=>stickerContentOf(entry.message)&&
             Boolean(entry.message?.key?.id||entry.row?.server_id))

@@ -245,7 +245,7 @@ export function prepareStickerAttribution(input:Buffer):Buffer{
   const id=packIdBytes.toString('hex')
   meta['sticker-pack-id']=[id.slice(0,8),id.slice(8,12),id.slice(12,16),id.slice(16,20),id.slice(20)].join('-')
   meta['sticker-pack-name']='Figuraria'
-  meta['sticker-pack-publisher']='ghost bot - figuraria'
+  meta['sticker-pack-publisher']='produzida por ghost bot - figuraria'
   if(!Array.isArray(meta.emojis))meta.emojis=[]
   const oldVp8x=chunks.find(chunk=>chunk.fourcc==='VP8X')
   const animated=chunks.some(chunk=>chunk.fourcc==='ANIM')&&chunks.some(chunk=>chunk.fourcc==='ANMF')

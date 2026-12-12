@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { convertMedia } from './media.ts'
 import type {CropRegion} from './media.ts'
@@ -17,6 +18,10 @@ const audioTypes = new Set(['audio/aac','audio/flac','audio/mp4','audio/m4a','au
 const uploads = new Map<string,number[]>()
 const previews = new Map<string,number[]>()
 let activeConversions=0
+type CreationJob={expires:number,state:'processing'|'ready'|'failed',stage:string,status?:number,result?:unknown}
+const creationJobs=new Map<string,CreationJob>()
+const cleanupJobs=setInterval(()=>{for(const [id,job] of creationJobs)if(job.expires<Date.now())creationJobs.delete(id)},60_000)
+cleanupJobs.unref()
 
 function reply(res:ServerResponse,status:number,value:unknown) {
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'})
@@ -66,6 +71,14 @@ function parseMultipart(payload:Buffer,contentType:string) {
 }
 
 export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:URL) {
+  if(url.pathname.startsWith('/api/creation-jobs/')){
+    if(req.method!=='GET'){reply(res,405,{error:'Método inválido.'});return true}
+    const job=creationJobs.get(url.pathname.slice('/api/creation-jobs/'.length))
+    if(!job||job.expires<Date.now()){reply(res,404,{error:'Esta criação expirou ou o servidor reiniciou. Seu crédito é devolvido se a conversão falhar.'});return true}
+    if(job.state==='processing')reply(res,202,{state:job.state,stage:job.stage})
+    else reply(res,job.status||200,job.result)
+    return true
+  }
   if(await transferRoute(req,res,url)) return true
   const preview=url.pathname==='/api/preview'
   if(url.pathname!=='/api/create'&&!preview) return false
@@ -157,20 +170,34 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     }
   }
   activeConversions++
+  let job:CreationJob|undefined
+  const respond=(status:number,value:unknown)=>{
+    if(job){job.state=status===200?'ready':'failed';job.status=status;job.result=value;job.expires=Date.now()+600_000}
+    else reply(res,status,value)
+  }
+  const creationStarted=Date.now()
   try {
     const bytes=mediaBytes??await readBody(req)
     if(bytes.length>16*1024*1024) throw Error('O vídeo ou a foto precisa ter até 16 MB.')
-    const conversionDeadline=Date.now()+90_000
+    if(url.searchParams.get('async')==='1'){
+      if(creationJobs.size>=8){const oldest=[...creationJobs].find(([,entry])=>entry.state!=='processing');if(oldest)creationJobs.delete(oldest[0])}
+      const id=randomBytes(32).toString('hex')
+      job={expires:Date.now()+1_200_000,state:'processing',stage:'Preparando sua mídia.'}
+      creationJobs.set(id,job)
+      reply(res,202,{job:id,state:'processing',stage:job.stage})
+    }
+    const conversionDeadline=Date.now()+(job?600_000:90_000)
+    const onProgress=(stage:string)=>{if(job)job.stage=stage}
     let outputs
     if(preview){
-      outputs=await convertMedia(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,preview:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline})
+      outputs=await convertMedia(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,preview:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
     }else if(mode==='sound') {
-      const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline})
-      const video=await convertMedia(bytes,mediaMime,'video','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline})
+      const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+      const video=await convertMedia(bytes,mediaMime,'video','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
       outputs=[...sticker,...video]
       if(!outputs.some(item=>item.type==='audio')) throw Error('Não encontramos som no vídeo. Escolha uma faixa de áudio para continuar.')
     } else {
-      outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline})
+      outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
     }
     const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs)
       :freeReservation?await freeTrialStore().receipt(freeSession,freeReservation,outputs):undefined
@@ -179,7 +206,8 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
       reservation=undefined
     }
     if(freeReservation){await freeTrialStore().finishReservation(freeReservation.id,true);freeReservation=undefined}
-    reply(res,200,{generationReceipt,outputs:outputs.map(item=>({
+    console.info('[criador] Concluído',{mode,duration,bytes:bytes.length,ms:Date.now()-creationStarted})
+    respond(200,{generationReceipt,outputs:outputs.map(item=>({
       type:item.type,mime:item.mime,filename:preview?'previa.mp4':item.type==='sticker'?'figuraria.webp':
         item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4',
       bytes:item.bytes.toString('base64'),
@@ -187,8 +215,8 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
   } catch(error) {
     if(error instanceof CaktoStorageError){
       console.error('Falha ao registrar crédito Cakto.')
-      reply(res,503,{error:'A compra não pôde ser validada agora. Tente novamente.'})
-    }else reply(res,400,{error:error instanceof Error?error.message:'Não foi possível converter o arquivo.'})
+      respond(503,{error:'A compra não pôde ser validada agora. Tente novamente.'})
+    }else{console.warn('[criador] Falhou',{mode,duration,ms:Date.now()-creationStarted,error:error instanceof Error?error.message:'desconhecido'});respond(400,{error:error instanceof Error?error.message:'Não foi possível converter o arquivo.'})}
   }finally{
     try{if(reservation)await caktoStore().finish(reservation,false)}
     catch{console.error('Falha ao liberar reserva de crédito Cakto.')}

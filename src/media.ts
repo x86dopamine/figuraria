@@ -381,7 +381,7 @@ export async function convertMedia(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',
   externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
-  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,deadlineAt?:number}={},
+  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
 ): Promise<MediaOutput[]> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > maxInput) {
     throw new MediaError('Envie um arquivo de mídia de até 16 MiB.')
@@ -451,10 +451,10 @@ export async function convertMedia(
     }
     const hasAudio = Boolean(externalAudio) || streams.some(s => s.codec_type === 'audio')
     const audioMap = externalAudio ? ['-map', '1:a:0'] : ['-map', '0:a:0']
-    const encode = (args: string[]) => run(process.env.FFMPEG_PATH || 'ffmpeg', [
+    const encode = (args: string[], attemptDeadline=deadline) => run(process.env.FFMPEG_PATH || 'ffmpeg', [
       '-nostdin', '-y', '-filter_threads', '1', '-xerror', ...inputOptions, ...audioInput,
       '-t', String(renderedDuration), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', ...args,
-    ], deadline)
+    ], attemptDeadline)
     const frameFit = crop?cropFilter(crop,width,height):framing === 'cover' ? cover : contain
     const timing=modifier.speed===1?'':`setpts=(PTS-STARTPTS)/${modifier.speed},`
     const audioFilter=modifier.audio+',apad'
@@ -501,19 +501,21 @@ export async function convertMedia(
     let sticker: Buffer | undefined
     let conversionTimedOut=false
     for (const [fps, quality, detail] of settings) {
-      const fastFrameFit=fastProfile&&animatedSticker
-        ? crop?cropFilter(crop,width,height,detail,'bilinear')
+      options.onProgress?.(`Codificando a animação: tentativa ${settings.findIndex(s=>s[0]===fps&&s[1]===quality)+1} de ${settings.length}.`)
+      const attemptStarted=Date.now()
+      const fastFrameFit=animatedSticker
+        ? crop?cropFilter(crop,width,height,detail,fastProfile?'bilinear':'lanczos')
           : framing==='cover'
-            ? `scale=${detail}:${detail}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=bilinear,crop=${detail}:${detail},setsar=1`
-            : `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bilinear,setsar=1`
+            ? `scale=${detail}:${detail}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=${fastProfile?'bilinear':'lanczos'},crop=${detail}:${detail},setsar=1`
+            : `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=${fastProfile?'bilinear':'lanczos'},setsar=1`
         : frameFit
       const filter = (animatedSticker ? timing+'fps=' + fps + ':round=up:eof_action=pass,' : '') + fastFrameFit +
         ',format=yuva420p,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0' +
-        (!fastProfile&&detail < 512 ? ',scale=' + detail + ':' + detail + ':flags=area,scale=512:512:flags=lanczos' : '')
+        (detail < 512 ? (animatedSticker?'':',scale='+detail+':'+detail+':flags=area')+',scale=512:512:flags='+ (fastProfile?'bilinear':'lanczos') : '')
       try{
         await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
-          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : animatedSticker ? '4' : '1',
-          ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file])
+          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : '1',
+          ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file], Math.min(deadline,Date.now()+35_000))
       }catch(error){
         if(isMediaTimeout(error)){
           conversionTimedOut=true
@@ -525,6 +527,7 @@ export async function convertMedia(
         }
         throw error
       }
+      console.info('[mídia] Tentativa concluída', {fps,quality,detail,bytes:(await stat(file)).size,ms:Date.now()-attemptStarted})
       if ((await stat(file)).size > limit) continue
       const encoded = await readFile(file)
       const candidate = animatedSticker ? keepAnimation(encoded, renderedDuration) : encoded

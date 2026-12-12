@@ -926,9 +926,28 @@ createButton.addEventListener('click',async()=>{
       delete headers['Content-Type'];
     }
     setCreationProgress('Enviando sua mídia e criando a figurinha.','processing');
-    const response=await fetch('/api/create?'+params.toString(),{method:'POST',headers,body});
-    const data=await readJsonResponse(response,'Não foi possível criar a figurinha.');
+    params.set('async','1');
+    let response=await fetch('/api/create?'+params.toString(),{method:'POST',headers,body});
+    let data=await readJsonResponse(response,'Não foi possível criar a figurinha.');
     if(!response.ok) throw Error(data.error||'Não foi possível criar a figurinha.');
+    if(response.status===202&&data.job){
+      const job=data.job;
+      let failures=0;
+      while(response.status===202){
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        try{
+          response=await fetch('/api/creation-jobs/'+encodeURIComponent(job),{cache:'no-store',signal:AbortSignal.timeout(15000)});
+          data=await readJsonResponse(response,'Não foi possível consultar sua criação.');
+          failures=0;
+        }catch(error){
+          if(++failures>=15)throw Error('A conexão foi interrompida. Confira sua internet e tente novamente.');
+          response={status:202,ok:true};
+          continue;
+        }
+        if(!response.ok)throw Error(data.error||'Não foi possível criar a figurinha.');
+        if(data.stage)message(data.stage,'loading');
+      }
+    }
     if(!Array.isArray(data.outputs)||!data.outputs.length) throw Error('Não foi possível criar os arquivos.');
     finishCreationProgress('Figurinha pronta. Abrindo a prévia…');
     await new Promise(resolve=>setTimeout(resolve,320));

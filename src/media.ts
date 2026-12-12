@@ -381,7 +381,7 @@ export async function convertMedia(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',
   externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
-  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean}={},
+  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,deadlineAt?:number}={},
 ): Promise<MediaOutput[]> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > maxInput) {
     throw new MediaError('Envie um arquivo de mídia de até 16 MiB.')
@@ -391,7 +391,7 @@ export async function convertMedia(
   if(!isMediaEffect(effect))throw new MediaError('Escolha um efeito de vídeo válido.')
   const modifier=mediaEffects[effect]
   const fastProfile=options.fast===true
-  const deadline = Date.now() + 300_000
+  const deadline = options.deadlineAt ?? Date.now() + (fastProfile ? 65_000 : 90_000)
   let directory: string | undefined
   try {
     directory = await mkdtemp(join(tmpdir(), 'wa-media-'))
@@ -496,8 +496,7 @@ export async function convertMedia(
     const settings = animatedSticker
       ? fastProfile
         ? [[8,50,384],[5,32,256],[3,20,128]]
-        : [[rate(20),62,512],[rate(18),52,512],[rate(15),42,512],[rate(12),32,384],[rate(12),22,256],
-          [rate(10),16,320],[rate(8),10,256],[rate(6),5,192]]
+        : [[rate(20),62,512],[rate(15),42,384],[rate(12),22,256],[rate(8),6,192]]
       : [[1,80,512],[1,45,512],[1,20,384]]
     let sticker: Buffer | undefined
     let conversionTimedOut=false
@@ -513,7 +512,7 @@ export async function convertMedia(
         (!fastProfile&&detail < 512 ? ',scale=' + detail + ':' + detail + ':flags=area,scale=512:512:flags=lanczos' : '')
       try{
         await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
-          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : animatedSticker ? '6' : '1',
+          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : animatedSticker ? '4' : '1',
           ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file])
       }catch(error){
         if(isMediaTimeout(error)){

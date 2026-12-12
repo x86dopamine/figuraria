@@ -377,7 +377,18 @@ export async function normalizeStickerAudio(input:Buffer):Promise<{bytes:Buffer,
   }
 }
 
-export async function convertMedia(
+let conversionTail:Promise<void>=Promise.resolve()
+
+export async function convertMedia(...args:Parameters<typeof convertMediaImpl>):Promise<MediaOutput[]>{
+  const previous=conversionTail
+  let release!:()=>void
+  conversionTail=new Promise<void>(resolve=>{release=resolve})
+  args[8]?.onProgress?.('Aguardando o conversor ficar disponível.')
+  await previous
+  try{return await convertMediaImpl(...args)}finally{release()}
+}
+
+async function convertMediaImpl(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',
   externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
@@ -398,7 +409,7 @@ export async function convertMedia(
     const source = join(directory, 'input')
     await writeFile(source, input)
     const clipStart = Math.max(0, Math.min(3600, Number(startSeconds) || 0))
-    const clipDuration = Math.max(1, Math.min(Math.max(1,Math.min(20,options.maxDurationSeconds??10)), Number(durationSeconds) || 10))
+    const clipDuration = Math.max(1, Math.min(Math.max(1,Math.min(10,options.maxDurationSeconds??10)), Number(durationSeconds) || 10))
     const probeOptions = ['-v', 'error', '-max_alloc', '134217728', '-protocol_whitelist', 'file',
       '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', '1', '-max_pixels', String(maxPixels),
       '-f', format.demuxer, '-i', source]
@@ -496,7 +507,7 @@ export async function convertMedia(
     const settings = animatedSticker
       ? fastProfile
         ? [[8,50,384],[5,32,256],[3,20,128]]
-        : [[rate(20),62,512],[rate(15),42,384],[rate(12),22,256],[rate(8),6,192]]
+        : [[rate(15),62,512],[rate(12),50,384],[rate(10),40,320],[rate(8),32,256],[rate(6),32,256]]
       : [[1,80,512],[1,45,512],[1,20,384]]
     let sticker: Buffer | undefined
     let conversionTimedOut=false
@@ -510,11 +521,22 @@ export async function convertMedia(
             : `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=${fastProfile?'bilinear':'lanczos'},setsar=1`
         : frameFit
       const filter = (animatedSticker ? timing+'fps=' + fps + ':round=up:eof_action=pass,' : '') + fastFrameFit +
-        ',format=yuva420p,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0' +
+        `,format=yuva420p,pad=${animatedSticker?detail:512}:${animatedSticker?detail:512}:(ow-iw)/2:(oh-ih)/2:color=black@0` +
+        (!fastProfile&&animatedSticker&&detail===256&&fps===rate(6)?',hqdn3d=12:12:18:18':'') +
         (detail < 512 ? (animatedSticker?'':',scale='+detail+':'+detail+':flags=area')+',scale=512:512:flags='+ (fastProfile?'bilinear':'lanczos') : '')
       try{
+        // Measure a short sample before paying for a full animation at this setting.
+        if(animatedSticker&&!fastProfile&&renderedDuration>2){
+          const sample=join(directory,'sample.webp')
+          await encode(['-map','0:'+index,'-an','-vf',filter,'-c:v','libwebp_anim',
+            '-threads','1','-quality',String(quality),'-compression_level','3','-loop','0',
+            '-t','1',sample],Math.min(deadline,Date.now()+20_000))
+          const sampleSize=(await stat(sample)).size
+          console.info('[mídia] Amostra',{fps,quality,detail,bytes:sampleSize})
+          if(sampleSize*renderedDuration>limit*0.9&&detail>256)continue
+        }
         await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
-          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : '1',
+          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : animatedSticker ? '3' : '1',
           ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file], Math.min(deadline,Date.now()+35_000))
       }catch(error){
         if(isMediaTimeout(error)){

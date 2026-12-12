@@ -15,6 +15,8 @@ import {WhatsAppStickerCommands} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
+// Automatic channel processing was disabled by the owner; keep it off across redeploys.
+const channelAutomationEnabled=false
 const mirrorSourceChannelInvites=['0029VbE0ZAv23n3dyNsfrD30','0029Vb9YXh14SpkDTAStY50P'] as const
 const mirrorHistoryFetchSize=100
 const mirrorQueueHighWatermark=40
@@ -487,6 +489,7 @@ export class LocalWhatsApp {
     return [...new Set([pnJid,recipient.jid||'',jid].filter((value):value is string=>Boolean(value)))]
   }
   async channelStatus():Promise<ChannelPublishingStatus>{
+    if(!channelAutomationEnabled)return {canPublish:false,canAttempt:false,role:'DISABLED',state:'disabled'}
     const invite=channelInviteCode()
     if(!invite)return {canPublish:false,canAttempt:false,role:'UNKNOWN',state:'misconfigured'}
     if(!this.socket||this.state.state!=='connected'||this.state.paused)return {canPublish:false,canAttempt:false,role:'UNKNOWN',state:'disconnected'}
@@ -551,6 +554,7 @@ export class LocalWhatsApp {
     this.mirrorQueue=Promise.resolve()
   }
   private startChannelMirror(sock:Socket):Promise<void>{
+    if(!channelAutomationEnabled)return Promise.resolve()
     if(this.mirrorStartSocket===sock&&this.mirrorStartTask)return this.mirrorStartTask
     this.mirrorStartSocket=sock
     const task=(async()=>{
@@ -573,6 +577,7 @@ export class LocalWhatsApp {
     return task
   }
   private async refreshMirrorSources(sock:Socket){
+    if(!channelAutomationEnabled)return
     if(sock!==this.socket||this.state.paused)return
     for(const invite of mirrorSourceChannelInvites){
       if(sock!==this.socket||this.state.paused)return
@@ -665,6 +670,7 @@ export class LocalWhatsApp {
     return task
   }
   private enqueueMirrorSticker(sock:Socket,jid:string,eventId:string,message:any):Promise<boolean>{
+    if(!channelAutomationEnabled)return Promise.resolve(false)
     const task=this.mirrorQueue.then(()=>this.mirrorSticker(sock,jid,eventId,message))
     const result=task.catch(error=>{
       const now=Date.now()
@@ -719,6 +725,7 @@ export class LocalWhatsApp {
     }
   }
   private async queueChannelPromo(jid:string,messageId:string){
+    if(!channelAutomationEnabled)return false
     const status=await this.channelStatus()
     if(!status.canAttempt||status.target?.jid!==jid){
       console.warn(`[canal] Figurinha detectada, mas não foi possível tentar a resposta neste destino (${status.state}).`)
@@ -732,6 +739,7 @@ export class LocalWhatsApp {
     return record.promotionQueued
   }
   private async queueTargetRedemption(order:Order){
+    if(!channelAutomationEnabled)return
     const target=(process.env.FIGURARIA_CHANNEL_STICKER_REDEMPTION_PHONE||'').replace(/\D/g,'')
     if(!target||!order.sticker)return
     if(await this.orderSenderPhone(order)!==target)return

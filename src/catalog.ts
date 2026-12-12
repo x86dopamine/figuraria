@@ -8,14 +8,14 @@ export const catalog = {
     {
       id:'pack_10',name:'Pacote 10',priceCents:899,offerPriceCents:800,billing:'one_time',
       credits:10,creditsExpire:false,lifetime:false,
-      formats:['static','animated','sound'],maxAudioSeconds:15,
+      formats:['static','animated','sound'],maxAudioSeconds:10,
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,
       description:'Dez criações para guardar suas melhores reações.',
       features:[
         '10 figurinhas: estáticas, animadas ou com som',
         'Créditos não expiram — use quando quiser',
         'Criação pelo site para Android e iPhone',
-        'Áudio de até 15 segundos',
+        'Áudio de até 10 segundos',
         'Efeitos: Esquilo, Estourado, Grave e 1.4x',
         '512 × 512 e áudio Opus',
         'Liberação automática após confirmação do pagamento',
@@ -24,7 +24,7 @@ export const catalog = {
     {
       id:'vip_lifetime',name:'VIP vitalício',priceCents:2000,offerPriceCents:1901,billing:'one_time',
       credits:null,creditsExpire:false,lifetime:true,
-      formats:['static','animated','sound'],maxAudioSeconds:20,
+      formats:['static','animated','sound'],maxAudioSeconds:10,
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,
       description:'Um pagamento para criar quantas figurinhas quiser.',
       features:[
@@ -32,7 +32,7 @@ export const catalog = {
         'Acesso vitalício — sem mensalidade',
         'Criação pelo site para Android e iPhone',
         'Efeitos: Esquilo, Estourado, Grave e 1.4x',
-        'Áudio de até 20 segundos, 512 × 512 e Opus',
+        'Áudio de até 10 segundos, 512 × 512 e Opus',
         'Atendimento no privado',
         'Liberação automática após confirmação do pagamento',
       ],

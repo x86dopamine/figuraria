@@ -998,5 +998,5 @@ document.getElementById('share').addEventListener('click',async event=>{
   await openShare(artifacts);
 });
 
-window.addEventListener("figuraria:billing",event=>{window.figurariaClipLimit=event.detail.active?(event.detail.lifetime?20:15):10;updateClipControls();});
+window.addEventListener("figuraria:billing",event=>{window.figurariaClipLimit=10;updateClipControls();});
 

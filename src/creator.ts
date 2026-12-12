@@ -116,7 +116,7 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     try{access=await caktoStore().status(wallet)}
     catch(error){if(caktoReady())throw error}
   }
-  const maxClip=access?.active?(access.lifetime?20:15):10
+  const maxClip=10
   const duration=Number(url.searchParams.get('duration')||10)
   if(!Number.isFinite(start)||start<0||start>3600||!Number.isFinite(duration)||duration<1||duration>maxClip) {
     reply(res,400,{error:`Escolha um trecho de vídeo entre 1 e ${maxClip} segundos.`}); return true

@@ -83,7 +83,7 @@ export class WhatsAppStickerCommands{
     }
     if(active&&!match){
       const duration=Number(text)
-      const max=active.command==='som'?10:15
+      const max=10
       if(!/^\d+$/.test(text)||!Number.isInteger(duration)||duration<1||duration>max){
         await this.safeText(jid,`Digite um número inteiro de 1 a ${max} segundos. Para cancelar, envie .cancelar.`);return true
       }
@@ -117,7 +117,7 @@ export class WhatsAppStickerCommands{
       pending.timer.unref?.()
       const previous=this.pending.get(key);if(previous)clearTimeout(previous.timer)
       this.pending.set(key,pending)
-      const max=selected==='som'?10:15
+      const max=10
       await this.safeText(jid,`Digite um tempo de 1 a ${max} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.`)
       return true
     }catch(error){
@@ -136,7 +136,7 @@ export class WhatsAppStickerCommands{
       await this.safeText(jid, `👻 *FIGURARIA · 𝙂𝙝𝙤𝙨𝙩 𝘽𝙤𝙩* ✨\n\n⏳ _Produzindo sua ${label}..._\n🎨 Ajustando o recorte e preparando o arquivo.\n💚 Já te envio!`)
       const audioMode=command==='som'?'separate':'silent'
       const staticMode=command==='estatica'?'static':'source'
-      const maxDurationSeconds=command==='estatica'?1:command==='som'?10:15
+      const maxDurationSeconds=command==='estatica'?1:10
       const outputs=await convertMedia(media.bytes,media.mime,audioMode,staticMode,'contain',undefined,0,seconds,{maxDurationSeconds,fast:command!=='estatica'})
       if(!outputs.some(output=>output.type==='sticker'))throw Error('Não foi possível produzir a figurinha.')
       if(command==='som'&&!outputs.some(output=>output.type==='audio'))throw Error('O vídeo não tem faixa de áudio. Use .animada ou envie outro vídeo.')

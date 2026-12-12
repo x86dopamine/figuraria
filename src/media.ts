@@ -20,6 +20,13 @@ type Stream = { codec_type: string, width?: number, height?: number, avg_frame_r
 type Format = { demuxer: string, animated: boolean, duration?: number }
 class MediaError extends Error {}
 
+function isMediaTimeout(error:unknown):boolean{
+  if(error instanceof MediaError)return error.message.includes('muito tempo')
+  if(!error||typeof error!=='object')return false
+  const failure=error as NodeJS.ErrnoException & {killed?:boolean,signal?:string}
+  return failure.code==='ETIMEDOUT'||(failure.killed===true&&failure.signal==='SIGKILL')
+}
+
 function identify(bytes: Buffer, mime: string): Format {
   const label = mime.split(';')[0].trim().toLowerCase()
   const signature = (offset: number, size: number) => bytes.toString('latin1', offset, offset + size)
@@ -419,6 +426,7 @@ export async function convertMedia(
     }
     const sourceFrameRate=parseFrameRate(streams[index]?.avg_frame_rate)||parseFrameRate(streams[index]?.r_frame_rate)
     const targetFrameRate=Math.max(1,Math.floor(Math.min(20,sourceFrameRate||20)))
+    const frameRateFor=(cap:number)=>Math.max(1,Math.floor(Math.min(sourceFrameRate||cap,cap)))
     if (!width || !height || width > maxSide || height > maxSide || width * height > maxPixels) {
       throw new MediaError('O arquivo precisa ter uma imagem ou vídeo com dimensões válidas.')
     }
@@ -455,12 +463,29 @@ export async function convertMedia(
     if (format.animated && (options.preview || (hasAudio && audioMode === 'video' && stickerMode === 'source'))) {
       const file = join(directory, 'video.mp4')
       const includeAudio=hasAudio&&audioMode!=='silent'
-      await encode(['-map', '0:' + index, ...(includeAudio?audioMap:['-an']), '-vf', timing+'fps='+(sourceFrameRate?Math.min(25,sourceFrameRate):25)+',' + frameFit, '-c:v', 'libx264',
-        '-threads', '2', '-preset', 'veryfast', '-profile:v', 'baseline', '-bf', '0',
-        '-pix_fmt', 'yuv420p', '-crf', '24', '-maxrate', '1800k',
-        '-bufsize', '3600k', ...(includeAudio?['-c:a','aac','-ac','1','-ar','48000','-b:a','64k','-af',audioFilter]:[]),
-        '-movflags', '+faststart', '-fs', String(maxVideo), file])
-      return [await artifact(file, 'video', 'video/mp4', maxVideo)]
+      const videoSettings:[[number,number,string],[number,number,string],[number,number,string]]=[
+        [frameRateFor(25),24,'veryfast'],[frameRateFor(20),27,'superfast'],[frameRateFor(15),30,'ultrafast'],
+      ]
+      let videoOutput:MediaOutput|undefined
+      let videoTimedOut=false
+      for(const [fps,crf,preset] of videoSettings){
+        try{
+          await encode(['-map', '0:' + index, ...(includeAudio?audioMap:['-an']), '-vf', timing+'fps='+fps+',' + frameFit, '-c:v', 'libx264',
+            '-threads', '2', '-preset', preset, '-profile:v', 'baseline', '-bf', '0',
+            '-pix_fmt', 'yuv420p', '-crf', String(crf), '-maxrate', '1800k',
+            '-bufsize', '3600k', ...(includeAudio?['-c:a','aac','-ac','1','-ar','48000','-b:a','64k','-af',audioFilter]:[]),
+            '-movflags', '+faststart', '-fs', String(maxVideo), file])
+          videoOutput=await artifact(file,'video','video/mp4',maxVideo)
+          break
+        }catch(error){
+          if(isMediaTimeout(error)){videoTimedOut=true;continue}
+          if(error instanceof MediaError&&error.message.includes('tamanho permitido'))continue
+          throw error
+        }
+      }
+      if(videoOutput)return [videoOutput]
+      if(videoTimedOut)throw new MediaError('A conversão do vídeo demorou mais do que o servidor permite. Tente um trecho menor.')
+      throw new MediaError('Não foi possível ajustar o vídeo. Tente um trecho menor.')
     }
 
     const file = join(directory, 'sticker.webp')
@@ -481,7 +506,7 @@ export async function convertMedia(
           '-threads', '1', '-quality', String(quality), '-compression_level', '1',
           ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file])
       }catch(error){
-        if((error as NodeJS.ErrnoException).code==='ETIMEDOUT'||((error as NodeJS.ErrnoException & {killed?:boolean,signal?:string}).killed&&((error as NodeJS.ErrnoException & {signal?:string}).signal==='SIGKILL'))){
+        if(isMediaTimeout(error)){
           conversionTimedOut=true
           continue
         }

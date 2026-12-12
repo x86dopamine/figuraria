@@ -91,7 +91,7 @@ async function artifact(file: string, type: MediaOutput['type'], mime: string, l
 }
 
 // Preserve the full image by default; the editor can instead fill the square and crop its edges.
-const contain = "scale=w='max(2,2*round(512*min(1,dar)))':h='max(2,2*round(512*min(1,1/dar)))':flags=lanczos,setsar=1"
+const contain = 'scale=512:512:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1'
 const cover = 'scale=512:512:force_original_aspect_ratio=increase:force_divisible_by=2,crop=512:512,setsar=1'
 
 function cropFilter(crop:CropRegion,width:number,height:number){

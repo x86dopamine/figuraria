@@ -132,6 +132,8 @@ export class WhatsAppStickerCommands{
   }
   private async create(jid:string,command:StickerCommand,media:CommandMedia,seconds:number){
     try{
+      const label=command==='som'?'figurinha com som':command==='animada'?'figurinha animada':'figurinha estática'
+      await this.safeText(jid, `👻 *FIGURARIA · 𝙂𝙝𝙤𝙨𝙩 𝘽𝙤𝙩* ✨\n\n⏳ _Produzindo sua ${label}..._\n🎨 Ajustando o recorte e preparando o arquivo.\n💚 Já te envio!`)
       const audioMode=command==='som'?'separate':'silent'
       const staticMode=command==='estatica'?'static':'source'
       const maxDurationSeconds=command==='estatica'?1:command==='som'?10:15

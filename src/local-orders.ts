@@ -27,6 +27,8 @@ export class LocalOrders {
     const orderColumns=new Set(this.db.prepare('PRAGMA table_info(orders)').all().map((x:any)=>x.name))
     if(!orderColumns.has('trial_reservation'))this.db.exec('ALTER TABLE orders ADD COLUMN trial_reservation TEXT')
     this.db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
+    this.db.exec("CREATE TABLE IF NOT EXISTS whatsapp_command_phones(phone TEXT PRIMARY KEY,created INTEGER NOT NULL)")
+    this.db.prepare("INSERT OR IGNORE INTO whatsapp_command_phones(phone,created) VALUES('5584921769767',?)").run(this.now())
     this.db.exec(`CREATE TABLE IF NOT EXISTS order_notices(event_hash TEXT PRIMARY KEY,requester TEXT NOT NULL,
       outbound TEXT NOT NULL UNIQUE,created INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS order_notices_requester ON order_notices(requester,created);`)
@@ -130,6 +132,18 @@ export class LocalOrders {
     try{const value=JSON.parse(String(row.value));return typeof value.paused==='boolean'&&typeof value.archive==='boolean'?value as {paused:boolean,archive:boolean}:undefined}catch{return undefined}
   }
   setSettings(paused:boolean,archive:boolean){this.db.prepare("INSERT INTO settings(key,value) VALUES('operator',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({paused,archive}))}
+  commandPhones(){return this.db.prepare('SELECT phone FROM whatsapp_command_phones ORDER BY phone').all().map((row:any)=>String(row.phone))}
+  setCommandPhones(value:unknown){
+    if(!Array.isArray(value)||!value.length||value.length>20||value.some(phone=>typeof phone!=='string'))throw Error('Informe de 1 a 20 números autorizados.')
+    const phones=[...new Set((value as string[]).map(phone=>phone.replace(/\D/g,'')))].sort()
+    if(phones.some(phone=>!/^[1-9]\d{7,14}$/.test(phone)))throw Error('Confira os números: use DDI, DDD e telefone, somente dígitos.')
+    this.db.exec('BEGIN IMMEDIATE')
+    try{
+      this.db.prepare('DELETE FROM whatsapp_command_phones').run()
+      for(const phone of phones)this.db.prepare('INSERT INTO whatsapp_command_phones(phone,created) VALUES(?,?)').run(phone,this.now())
+      this.db.exec('COMMIT');return phones
+    }catch(error){this.db.exec('ROLLBACK');throw error}
+  }
   list(){
     // Metadata only: never return media, codes, auth keys, or personal message contents to the dashboard.
     return this.db.prepare('SELECT state,created,requester,error FROM orders ORDER BY created DESC LIMIT 30').all()

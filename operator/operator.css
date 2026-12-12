@@ -15,3 +15,5 @@ form#purchase-simulation input:focus-visible,form#purchase-simulation select:foc
 #simulation-result code,#vip-code-result code{display:block;margin:8px 0;font-size:14px}
 .copy-code{margin-top:8px;background:#293a30;color:#f5fff8}
 @media(max-width:550px){.delivery-status{padding:12px}}
+
+.command-phone-list{display:grid;gap:8px;margin:14px 0}.command-phone-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid #e3e0f0;border-radius:10px;background:#faf9ff}.command-phone-row code{font-size:14px;font-weight:700}.remove-command-phone{padding:8px 12px;background:#eeeaff;color:#493ba8}#command-phones-feedback{color:#235d38}

@@ -237,6 +237,47 @@ export class FreeTrialStore{
       db.exec('COMMIT');return {id,phoneHash:row.phone_hash}
     }catch(error){db.exec('ROLLBACK');throw error}
   }
+  async reserveForPhone(phoneHash:string):Promise<FreeTrialReservation|null>{
+    if(!/^[a-f0-9]{64}$/.test(phoneHash))return null
+    const now=this.now(),id=opaque()
+    if(this.postgres){
+      return transaction(async client=>{
+        await client.query(`UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,
+          delivery_code_hash=NULL,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL
+          WHERE phone_hash=$1 AND ((state='reserved' AND reservation_expires<=$2) OR (state='pending' AND delivery_expires<=$2))`,[phoneHash,now])
+        const result=await client.query<{state:string}>('SELECT state FROM figuraria_free_trials WHERE phone_hash=$1 FOR UPDATE',[phoneHash])
+        if(result.rows[0]?.state!=='available')return null
+        const updated=await client.query("UPDATE figuraria_free_trials SET state='reserved',reservation_id=$1,reservation_expires=$2 WHERE phone_hash=$3 AND state='available' RETURNING phone_hash",[id,now+900_000,phoneHash])
+        return updated.rowCount?{id,phoneHash}:null
+      })
+    }
+    const db=this.db!;db.exec('BEGIN IMMEDIATE')
+    try{
+      db.prepare(`UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL,delivery_code_hash=NULL,
+        delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL
+        WHERE phone_hash=? AND ((state='reserved' AND reservation_expires<=?) OR (state='pending' AND delivery_expires<=?))`).run(phoneHash,now,now)
+      const row=db.prepare('SELECT state FROM free_trials WHERE phone_hash=?').get(phoneHash) as any
+      if(row?.state!=='available'){db.exec('COMMIT');return null}
+      const updated=db.prepare("UPDATE free_trials SET state='reserved',reservation_id=?,reservation_expires=? WHERE phone_hash=? AND state='available'").run(id,now+900_000,phoneHash)
+      db.exec('COMMIT');return updated.changes?{id,phoneHash}:null
+    }catch(error){db.exec('ROLLBACK');throw error}
+  }
+  async finishPhoneReservation(id:string,phoneHash:string,success:boolean){
+    const now=this.now(),directHash=sha('direct-command:'+id)
+    if(this.postgres){
+      if(success)await pool.query(`UPDATE figuraria_free_trials SET state='spent',used_at=$1,reservation_expires=NULL,
+        delivery_code_hash=$2,delivery_code=NULL,delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL
+        WHERE reservation_id=$3 AND phone_hash=$4 AND state='reserved'`,[now,directHash,id,phoneHash])
+      else await pool.query(`UPDATE figuraria_free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL
+        WHERE reservation_id=$1 AND phone_hash=$2 AND state='reserved'`,[id,phoneHash])
+      return
+    }
+    if(success)this.db!.prepare(`UPDATE free_trials SET state='spent',used_at=?,reservation_expires=NULL,delivery_code_hash=?,delivery_code=NULL,
+      delivery_expires=NULL,delivery_sticker=NULL,delivery_audio=NULL,delivery_duration=NULL WHERE reservation_id=? AND phone_hash=? AND state='reserved'`)
+      .run(now,directHash,id,phoneHash)
+    else this.db!.prepare("UPDATE free_trials SET state='available',reservation_id=NULL,reservation_expires=NULL WHERE reservation_id=? AND phone_hash=? AND state='reserved'")
+      .run(id,phoneHash)
+  }
   async finishReservation(id:string,success:boolean){
     const now=this.now()
     if(this.postgres){

@@ -9,7 +9,9 @@ import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsap
 import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
 import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
-import {prepareSoundStickerImage} from './media.ts'
+import {convertMedia,prepareSoundStickerImage,type MediaOutput} from './media.ts'
+import {listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
+import {WhatsAppStickerCommands} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
@@ -321,6 +323,7 @@ export class LocalWhatsApp {
   state:State={state:'disconnected',message:'Conecte o número do serviço neste painel.',code:'',phone:'',paused:false}
   orders:LocalOrders
   flow:LocalOrderFlow
+  private stickerCommands:WhatsAppStickerCommands
   private stopped=true
   private reconnects=0
   private requested=false
@@ -394,6 +397,31 @@ export class LocalWhatsApp {
       },
     },policy)
     soundProtocol()
+    this.stickerCommands=new WhatsAppStickerCommands({
+      allowed:async phone=>(await this.getCommandPhones()).includes(phone),
+      download:async(envelope,media)=>{
+        const sock=this.requireSocket()
+        const bytes=await downloadMediaMessage(envelope as any,'buffer',{},{
+          logger,reuploadRequest:(value:any)=>sock.updateMediaMessage(value)
+        }) as Uint8Array
+        return {...media,bytes:Buffer.from(bytes)}
+      },
+      reserve:async phone=>{
+        const trial=await freeTrialStore().reserveForPhone(freeTrialPhoneHash(phone))
+        if(trial)return {kind:'trial',id:trial.id,phoneHash:trial.phoneHash}
+        return {kind:'paid',id:await caktoStore().reserveByPhone(phone)}
+      },
+      finish:async(credit,success)=>{
+        if(credit.kind==='trial')await freeTrialStore().finishPhoneReservation(credit.id,credit.phoneHash,success)
+        else await caktoStore().finish(credit.id,success)
+      },
+      send:async(jid,outputs,seconds)=>{
+        const sock=this.requireSocket(),content=await this.prepareCommand(outputs,seconds)
+        await sock.relayMessage(jid,content as any,{messageId:generateMessageIDV2(sock.user?.id)})
+      },
+      sendText:async(jid,text)=>{await this.requireSocket().sendMessage(jid,{text})},
+      report:error=>console.warn('[comandos] Falha ao criar figurinha:',error instanceof Error?error.message:'erro desconhecido')
+    })
   }
   private async senderPhone(jid:string,alternate=''){
     for(const candidate of [alternate,jid]){
@@ -422,6 +450,13 @@ export class LocalWhatsApp {
     let key:any={}
     try{key=JSON.parse(order.inbound||'{}')}catch{}
     return [order.requester||key.remoteJid||'',typeof key.remoteJidAlt==='string'?key.remoteJidAlt:'']
+  }
+  async getCommandPhones(){
+    return remoteAdminEnabled()?listCommandPhones():Promise.resolve(this.orders.commandPhones())
+  }
+  async setCommandPhones(value:unknown){
+    const phones=normalizeCommandPhones(value)
+    return remoteAdminEnabled()?replaceCommandPhones(phones):Promise.resolve(this.orders.setCommandPhones(phones))
   }
   private requireSocket(){if(!this.socket||this.state.state!=='connected'||this.state.paused)throw Error('Entrega pausada ou desconectada.');return this.socket}
   ready(){return this.state.state==='connected'&&!this.state.paused&&this.orders.today()<this.flow.policy.daily}
@@ -782,6 +817,21 @@ export class LocalWhatsApp {
       await acknowledgment
     }catch(error){removeAck();throw error}
   }
+  private async prepareCommand(outputs:MediaOutput[],seconds:number){
+    const sock=this.requireSocket()
+    const sticker=outputs.find(output=>output.type==='sticker')
+    if(!sticker)throw Error('A conversão não produziu uma figurinha.')
+    const content=await prepareWAMessageMedia({sticker:Buffer.from(sticker.bytes),mimetype:'image/webp',
+      isAnimated:sticker.bytes.includes(Buffer.from('ANMF'))},
+      {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
+    Object.assign(content.stickerMessage!,{width:512,height:512,stickerSentTs:Date.now()})
+    const audio=outputs.find(output=>output.type==='audio')
+    if(!audio)return content
+    const preparedAudio=await prepareWAMessageMedia({audio:Buffer.from(audio.bytes),mimetype:'audio/ogg; codecs=opus',
+      ptt:false,seconds:Math.round(seconds)},
+      {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
+    return {audioStickerMessage:{message:{stickerMessage:{...content.stickerMessage,audioMessage:preparedAudio.audioMessage}}}}
+  }
   private async prepare(order:Order){
     const sock=this.requireSocket()
     if(!order.sticker)throw Error('Figurinha expirada.')
@@ -884,6 +934,12 @@ export class LocalWhatsApp {
           if(!self.includes(jid)&&!this.orders.isServiceMessage(message.key.id))this.flow.activity(jid,Number(message.messageTimestamp))
           continue
         }
+        if(this.stickerCommands.shouldInspect(message,jid,event.type==='notify')){
+          void this.senderPhone(jid,message.key.remoteJidAlt||'').then(phone=>
+            this.stickerCommands.handle(message,jid,phone,event.type==='notify',self)
+          ).catch(error=>console.warn('[comandos] Falha ao processar uma mensagem:',error instanceof Error?error.message:'erro desconhecido'))
+          continue
+        }
         const text=content?.conversation||content?.extendedTextMessage?.text||''
         const ref:MessageRef={key:{id:message.key.id,remoteJid:jid,remoteJidAlt:message.key.remoteJidAlt,fromMe:!!message.key.fromMe},messageTimestamp:Number(message.messageTimestamp)}
         void this.flow.incoming(jid,text,ref).catch(()=>{this.state.message='Um pedido não foi processado. Consulte o painel; a mensagem não será reenviada automaticamente.'})
@@ -965,7 +1021,7 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
   if(cookie.length!==session.length||!timingSafeEqual(Buffer.from(cookie),Buffer.from(session))){json(res,401,{error:'Abra o painel local para iniciar uma sessão.'});return}
   if(req.method==='GET'&&path==='/api/status'){
     json(res,200,{...bot.state,archive:bot.flow.policy.archive,today:bot.orders.today(),daily:bot.flow.policy.daily,
-      perFiveMinutes:bot.flow.policy.perFiveMinutes,orders:bot.orders.list()});return
+      perFiveMinutes:bot.flow.policy.perFiveMinutes,orders:bot.orders.list(),commandPhones:await bot.getCommandPhones()});return
   }
   if(req.method!=='POST'||req.headers.origin!==`http://${host}`||req.headers['content-type']!=='application/json'){
     json(res,403,{error:'Atualize o painel e tente novamente.'});return
@@ -977,6 +1033,7 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
   try{
     if(path==='/api/connect')await bot.connect(String(body.phone||'').replace(/\D/g,''))
     else if(path==='/api/disconnect')await bot.disconnect()
+    else if(path==='/api/command-phones')await bot.setCommandPhones(body.phones)
     else if(path==='/api/settings'){
       if(typeof body.paused!=='boolean'||typeof body.archive!=='boolean')throw Error('Confira as opções do painel.')
       bot.configure(body.paused,body.archive)
@@ -1003,7 +1060,7 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
   return async function remoteOperatorRoute(req:IncomingMessage,res:ServerResponse,url:URL){
     const path=url.pathname
     const known=['/operator','/operator/','/operator/api/login','/operator/api/logout','/operator/api/status',
-      '/operator/api/free-trial/renew',
+      '/operator/api/free-trial/renew','/operator/api/command-phones',
       '/operator/api/connect','/operator/api/disconnect','/operator/api/settings','/operator/api/cakto/simulate','/operator/api/cakto/vip-code','/operator/api/cakto/retry-delivery',
       '/operator-login.js','/operator.js','/operator.css']
     if(!known.includes(path))return false
@@ -1067,7 +1124,7 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
       try{if(bot)channelPublishing=await bot.channelStatus()}catch{channelPublishing={canPublish:false,canAttempt:false,role:'UNKNOWN',state:'unavailable'}}
       json(res,200,{...(bot?.state||{state:'disconnected',message:'WhatsApp ainda não iniciou neste servidor.',code:'',phone:'',paused:false}),
         archive:bot?.flow.policy.archive??true,today:bot?.orders.today()??0,daily:bot?.flow.policy.daily??0,
-        perFiveMinutes:bot?.flow.policy.perFiveMinutes??0,orders:bot?.orders.list()??[],
+        perFiveMinutes:bot?.flow.policy.perFiveMinutes??0,orders:bot?.orders.list()??[],commandPhones:await listCommandPhones(),
         caktoConfigured:caktoReady(),upgradeConfigured:caktoUpgradeReady(),
         whatsappDeliveryReady:bot?.state.state==='connected',emailDeliveryReady:Boolean(process.env.BREVO_API_KEY&&process.env.BREVO_SENDER_EMAIL),
         channelOwnerConfigured:/^[a-f0-9]{64}$/.test(process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH||''),channelPublishing,channelPosts,delivery});return true
@@ -1082,6 +1139,9 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
         json(res,200,{ok:true});return true
       }
       try{
+        if(path==='/operator/api/command-phones'){
+          json(res,200,{ok:true,phones:await replaceCommandPhones(data?.phones)});return true
+        }
         if(path==='/operator/api/free-trial/renew'){
           const rawPhone=typeof data?.phone==='string'?data.phone:''
           const phone=rawPhone.replace(/\D/g,'')

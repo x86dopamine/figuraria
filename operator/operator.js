@@ -1,6 +1,8 @@
 const el=id=>document.getElementById(id);
 let current={paused:false,archive:true};
 let dirty=false;
+let commandPhones=[];
+let commandPhonesDirty=false;
 const prefix=location.pathname.startsWith('/operator')?'/operator':'';
 const labels={pending:'Aguardando código',preparing:'Preparando',attempted:'Enviando',waiting:'Aguardando entrega',
   archived:'Entregue e arquivado',delivered:'Entregue',archive_failed:'Entregue; falha ao arquivar',kept:'Entregue; conversa preservada',
@@ -19,6 +21,7 @@ async function refresh(){
     el('connect').hidden=current.state==='connected';el('connect-button').disabled=['connecting','pairing'].includes(current.state);
     el('disconnect').hidden=current.state==='disconnected';
     if(!dirty){el('archive').checked=current.archive;el('paused').checked=current.paused;}
+    if(!commandPhonesDirty){commandPhones=current.commandPhones||[];renderCommandPhones();}
     el('limits').textContent=`Últimas 24h: ${current.today}/${current.daily} envios. Por cliente: até ${current.perFiveMinutes} pedidos em 5 minutos. Limites configuráveis no .env.`;
     const rows=current.orders.map(order=>{
       const tr=document.createElement('tr');
@@ -34,6 +37,32 @@ async function refresh(){
     el('delivery-queue').textContent=`Fila: ${pending} aguardando/em processamento, ${failed} com falha final. O número e o e-mail não aparecem neste painel.`;
   }catch(error){el('status').textContent=error.message;}
 }
+function renderCommandPhones(){
+  const list=el('command-phone-list');list.replaceChildren();
+  if(!commandPhones.length){const empty=document.createElement('p');empty.textContent='Nenhum número autorizado.';list.append(empty);return;}
+  for(const phone of commandPhones){
+    const row=document.createElement('div');row.className='command-phone-row';
+    const value=document.createElement('code');value.textContent=phone;
+    const remove=document.createElement('button');remove.type='button';remove.className='remove-command-phone';remove.textContent='Remover';
+    remove.setAttribute('aria-label',`Remover ${phone} da lista`);
+    remove.addEventListener('click',()=>{commandPhones=commandPhones.filter(item=>item!==phone);commandPhonesDirty=true;renderCommandPhones();});
+    row.append(value,remove);list.append(row);
+  }
+}
+el('command-phone-add').addEventListener('click',()=>{
+  const input=el('command-phone-input'),phone=input.value.replace(/\D/g,'');
+  if(!/^[1-9]\d{7,14}$/.test(phone)){el('command-phones-feedback').textContent='Digite DDI, DDD e número, somente dígitos.';return;}
+  if(commandPhones.includes(phone)){el('command-phones-feedback').textContent='Este número já está autorizado.';return;}
+  if(commandPhones.length>=20){el('command-phones-feedback').textContent='O painel aceita até 20 números.';return;}
+  commandPhones=[...commandPhones,phone].sort();commandPhonesDirty=true;input.value='';el('command-phones-feedback').textContent='';renderCommandPhones();
+});
+el('command-phones-save').addEventListener('click',async event=>{
+  const button=event.currentTarget;button.disabled=true;
+  try{const result=await request('/api/command-phones',{phones:commandPhones});commandPhones=result.phones;commandPhonesDirty=false;
+    el('command-phones-feedback').textContent='Números autorizados atualizados.';renderCommandPhones();await refresh();}
+  catch(error){el('command-phones-feedback').textContent=error.message;}
+  finally{button.disabled=false;}
+});
 function showPrivateCode(container,message,code,expiresAt){
   container.replaceChildren();container.hidden=false;
   const heading=document.createElement('span');heading.textContent=message;container.append(heading);

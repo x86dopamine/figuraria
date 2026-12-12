@@ -5,6 +5,7 @@ import type {IncomingMessage,ServerResponse} from 'node:http'
 import {catalog} from './catalog.ts'
 import {clientAddress} from './client-address.ts'
 import {pool,transaction} from './db.ts'
+import {commandPhoneHash} from './whatsapp-command-access.ts'
 
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
 const channelAutomationWallet=hash('figuraria:channel-automation')
@@ -128,7 +129,7 @@ export class CaktoStore{
     this.db.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS wallets(id TEXT PRIMARY KEY,created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS checkout_intents(callback TEXT PRIMARY KEY,wallet TEXT NOT NULL,plan TEXT NOT NULL,created INTEGER NOT NULL,wallet_code_enc TEXT);
-      CREATE TABLE IF NOT EXISTS purchases(id TEXT PRIMARY KEY,wallet TEXT,plan TEXT,state TEXT NOT NULL,used INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS purchases(id TEXT PRIMARY KEY,wallet TEXT,plan TEXT,state TEXT NOT NULL,used INTEGER NOT NULL DEFAULT 0,phone_hash TEXT);
       CREATE TABLE IF NOT EXISTS cakto_installment_plans(plan_id TEXT PRIMARY KEY,purchase_id TEXT NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS conversions(id TEXT PRIMARY KEY,wallet TEXT NOT NULL,purchase_id TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS cakto_lifetime_grants(wallet TEXT PRIMARY KEY,created INTEGER NOT NULL);
@@ -144,6 +145,9 @@ export class CaktoStore{
       CREATE INDEX IF NOT EXISTS conversions_purchase ON conversions(purchase_id,state);
       CREATE INDEX IF NOT EXISTS delivery_outbox_ready ON delivery_outbox(status,available_at,locked_until);
       CREATE INDEX IF NOT EXISTS channel_posts_ready ON cakto_channel_posts(status,created);`)
+    const purchaseColumns=new Set(this.db.prepare('PRAGMA table_info(purchases)').all().map((x:any)=>x.name))
+    if(!purchaseColumns.has('phone_hash'))this.db.exec('ALTER TABLE purchases ADD COLUMN phone_hash TEXT')
+    this.db.exec('CREATE INDEX IF NOT EXISTS purchases_phone_hash_state ON purchases(phone_hash,state)')
     const intentColumns=new Set(this.db.prepare('PRAGMA table_info(checkout_intents)').all().map((x:any)=>x.name))
     if(!intentColumns.has('wallet_code_enc'))this.db.exec('ALTER TABLE checkout_intents ADD COLUMN wallet_code_enc TEXT')
     const channelColumns=new Set(this.db.prepare('PRAGMA table_info(cakto_channel_posts)').all().map((x:any)=>x.name))
@@ -270,10 +274,15 @@ export class CaktoStore{
     const legacyIntent=plan.id==='pack_10'&&intent?.plan==='pack_15'
     if(!intent||intent.plan!==plan.id&&!legacyIntent)return 'unmatched'
     const entitlementPlan=plan.id==='vip_upgrade'?'vip_lifetime':intent.plan
-    const result=this.db.prepare("INSERT INTO purchases(id,wallet,plan,state) VALUES(?,?,?,'paid') ON CONFLICT DO NOTHING").run(data.id,String(intent.wallet),entitlementPlan)
+    const normalizedCustomerPhone=normalizedPhone(data.customer?.phone)
+    const purchasePhoneHash=normalizedCustomerPhone?commandPhoneHash(normalizedCustomerPhone):null
+    const result=this.db.prepare("INSERT INTO purchases(id,wallet,plan,state,phone_hash) VALUES(?,?,?,'paid',?) ON CONFLICT DO NOTHING")
+      .run(data.id,String(intent.wallet),entitlementPlan,purchasePhoneHash)
     const planId=data.smart_installment?.plan_id
     if(typeof planId==='string'&&planId.length>0&&planId.length<=200)this.db.prepare('INSERT OR IGNORE INTO cakto_installment_plans(plan_id,purchase_id) VALUES(?,?)').run(planId,data.id)
-    const current=this.db.prepare('SELECT wallet,plan,state FROM purchases WHERE id=?').get(data.id) as any
+    const current=this.db.prepare('SELECT wallet,plan,state,phone_hash FROM purchases WHERE id=?').get(data.id) as any
+    if(current?.state==='paid'&&current.wallet===intent.wallet&&current.plan===entitlementPlan&&purchasePhoneHash)
+      this.db.prepare('UPDATE purchases SET phone_hash=COALESCE(phone_hash,?) WHERE id=?').run(purchasePhoneHash,data.id)
     if(current?.state==='paid'&&current.wallet===intent.wallet&&current.plan===entitlementPlan&&intent.wallet_code_enc){
       const walletCode=decryptDelivery<{code:string}>(intent.wallet_code_enc,`${data.callback}:wallet`).code
       const payload=contactPayload(walletCode,entitlementPlan,false,data.customer)
@@ -317,6 +326,22 @@ export class CaktoStore{
       }
       const id=token()
       this.db.prepare("INSERT INTO conversions VALUES(?,?,?,'reserved',?)").run(id,wallet,String(row.id),now)
+      this.db.exec('COMMIT');return id
+    }catch(error){this.db.exec('ROLLBACK');throw error}
+  }
+  reserveByPhone(raw:string){
+    const phone=normalizedPhone(raw)
+    if(!phone)throw new CaktoCreditsError('O número do WhatsApp não é válido para consultar créditos.')
+    this.db.exec('BEGIN IMMEDIATE')
+    try{
+      const phoneHash=commandPhoneHash(phone),now=this.now()
+      const row=this.db.prepare(`SELECT p.id,p.wallet FROM purchases p WHERE p.phone_hash=? AND p.state='paid' AND
+        (p.plan='vip_lifetime' OR (p.plan IN ('pack_10','pack_15') AND p.used+
+          (SELECT count(*) FROM conversions c WHERE c.purchase_id=p.id AND c.state='reserved' AND c.created>?)<CASE p.plan WHEN 'pack_10' THEN 10 ELSE 15 END))
+        ORDER BY CASE p.plan WHEN 'vip_lifetime' THEN 0 ELSE 1 END,p.id LIMIT 1`).get(phoneHash,now-600000) as any
+      if(!row?.wallet)throw new CaktoCreditsError('Este número não tem créditos disponíveis. Escolha um plano na Figuraria.')
+      const id=token()
+      this.db.prepare("INSERT INTO conversions(id,wallet,purchase_id,state,created) VALUES(?,?,?,'reserved',?)").run(id,String(row.wallet),String(row.id),now)
       this.db.exec('COMMIT');return id
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
@@ -615,12 +640,16 @@ export class PostgresCaktoStore{
       const legacyIntent=plan.id==='pack_10'&&matched?.plan==='pack_15'
       if(!matched||matched.plan!==plan.id&&!legacyIntent)return 'unmatched'
       const entitlementPlan=plan.id==='vip_upgrade'?'vip_lifetime':matched.plan
+      const normalizedCustomerPhone=normalizedPhone(data.customer?.phone)
+      const purchasePhoneHash=normalizedCustomerPhone?commandPhoneHash(normalizedCustomerPhone):null
       return transaction(async client=>{
-        const result=await client.query('INSERT INTO cakto_purchases(id,wallet,plan,state) VALUES($1,$2,$3,\'paid\') ON CONFLICT DO NOTHING RETURNING id',[data.id,matched.wallet,entitlementPlan])
+        const result=await client.query('INSERT INTO cakto_purchases(id,wallet,plan,state,phone_hash) VALUES($1,$2,$3,\'paid\',$4) ON CONFLICT DO NOTHING RETURNING id',[data.id,matched.wallet,entitlementPlan,purchasePhoneHash])
         const planId=data.smart_installment?.plan_id
         if(typeof planId==='string'&&planId.length>0&&planId.length<=200)await client.query('INSERT INTO cakto_installment_plans(plan_id,purchase_id) VALUES($1,$2) ON CONFLICT(plan_id) DO NOTHING',[planId,data.id])
         const current=await client.query<{wallet:string,plan:string,state:string}>('SELECT wallet,plan,state FROM cakto_purchases WHERE id=$1',[data.id])
         const row=current.rows[0]
+        if(row?.state==='paid'&&row.wallet===matched.wallet&&row.plan===entitlementPlan&&purchasePhoneHash)
+          await client.query('UPDATE cakto_purchases SET phone_hash=COALESCE(phone_hash,$2) WHERE id=$1',[data.id,purchasePhoneHash])
         if(row?.state==='paid'&&row.wallet===matched.wallet&&row.plan===entitlementPlan&&matched.wallet_code_enc){
           const code=decryptDelivery<{code:string}>(matched.wallet_code_enc,`${data.callback}:wallet`).code
           const payload=contactPayload(code,entitlementPlan,false,data.customer)
@@ -682,6 +711,28 @@ export class PostgresCaktoStore{
         }
         throw new CaktoCreditsError('Seus créditos acabaram. Escolha um plano para continuar.')
       }))
+  }
+  async reserveByPhone(raw:string){
+    const phone=normalizedPhone(raw)
+    if(!phone)throw new CaktoCreditsError('O número do WhatsApp não é válido para consultar créditos.')
+    const phoneHash=commandPhoneHash(phone)
+    return this.persist(async()=>{
+      await this.ready
+      return transaction(async client=>{
+        const now=Date.now()
+        const purchases=await client.query<{id:string,plan:string,used:number,wallet:string|null}>(`SELECT id,plan,used,wallet FROM cakto_purchases
+          WHERE phone_hash=$1 AND state='paid' ORDER BY CASE plan WHEN 'vip_lifetime' THEN 0 ELSE 1 END FOR UPDATE`,[phoneHash])
+        const reserved=await client.query<{purchase_id:string,count:number}>(`SELECT purchase_id,
+          (COUNT(*) FILTER (WHERE state='reserved' AND created>$2))::integer AS count
+          FROM cakto_conversions WHERE purchase_id=ANY($1::text[]) GROUP BY purchase_id`,[purchases.rows.map(x=>x.id),now-600000])
+        const counts=new Map(reserved.rows.map(x=>[x.purchase_id,Number(x.count)]))
+        const purchase=purchases.rows.find(x=>x.wallet&&(x.plan==='vip_lifetime'||Number(x.used)+(counts.get(x.id)||0)<packageCredits(x.plan)))
+        if(!purchase)throw new CaktoCreditsError('Este número não tem créditos disponíveis. Escolha um plano na Figuraria.')
+        const id=token()
+        await client.query("INSERT INTO cakto_conversions(id,wallet,purchase_id,state,created) VALUES($1,$2,$3,'reserved',$4)",[id,purchase.wallet,purchase.id,now])
+        return id
+      })
+    })
   }
   async finish(id:string,success:boolean,channelPost?:ChannelPostRequest){
     await this.persist(async()=>{

@@ -16,7 +16,7 @@ const maxAudio = 1_000_000
 export type AudioMode = 'silent' | 'separate' | 'video'
 export type MediaOutput = { type: 'sticker' | 'audio' | 'video', mime: string, bytes: Buffer }
 export type CropRegion={x:number,y:number,size:number}
-type Stream = { codec_type: string, width?: number, height?: number, disposition?: { attached_pic?: number } }
+type Stream = { codec_type: string, width?: number, height?: number, avg_frame_rate?:string, r_frame_rate?:string, disposition?: { attached_pic?: number } }
 type Format = { demuxer: string, animated: boolean, duration?: number }
 class MediaError extends Error {}
 
@@ -84,14 +84,14 @@ async function artifact(file: string, type: MediaOutput['type'], mime: string, l
 }
 
 // Preserve the full image by default; the editor can instead fill the square and crop its edges.
-const contain = "scale=w='max(2,2*round(256*min(1,dar)))':h='max(2,2*round(256*min(1,1/dar)))',setsar=1"
+const contain = "scale=w='max(2,2*round(512*min(1,dar)))':h='max(2,2*round(512*min(1,1/dar)))':flags=lanczos,setsar=1"
 const cover = 'scale=512:512:force_original_aspect_ratio=increase:force_divisible_by=2,crop=512:512,setsar=1'
 
 function cropFilter(crop:CropRegion,width:number,height:number){
   const side=Math.max(2,Math.min(Math.min(width,height),Math.round(crop.size*Math.min(width,height))))
   const x=Math.max(0,Math.min(width-side,Math.round(crop.x*width)))
   const y=Math.max(0,Math.min(height-side,Math.round(crop.y*height)))
-  return `crop=${side}:${side}:${x}:${y},scale=512:512:flags=bilinear,setsar=1`
+  return `crop=${side}:${side}:${x}:${y},scale=512:512:flags=lanczos,setsar=1`
 }
 
 // libwebp folds identical frames into a still. Keep the animation container for
@@ -398,7 +398,7 @@ export async function convertMedia(
       '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', '1', '-max_pixels', String(maxPixels),
       '-ss', String(clipStart), '-f', format.demuxer, '-i', source]
     const json = await run(process.env.FFPROBE_PATH || 'ffprobe', [
-      ...probeOptions, '-show_entries', 'format=duration:stream=codec_type,width,height:stream_disposition=attached_pic',
+      ...probeOptions, '-show_entries', 'format=duration:stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
       '-of', 'json',
     ], deadline)
     const metadata = JSON.parse(json) as { streams: Stream[], format?: { duration?: string } }
@@ -412,6 +412,13 @@ export async function convertMedia(
     const renderedDuration=outputDuration/modifier.speed
     const index = streams.findIndex(s => s.codec_type === 'video' && !s.disposition?.attached_pic)
     const { width, height } = streams[index] || {}
+    const parseFrameRate=(value?:string)=>{
+      const [numerator,denominator]=String(value||'').split('/').map(Number)
+      const rate=denominator?numerator/denominator:numerator
+      return Number.isFinite(rate)&&rate>0&&rate<=120?rate:0
+    }
+    const sourceFrameRate=parseFrameRate(streams[index]?.avg_frame_rate)||parseFrameRate(streams[index]?.r_frame_rate)
+    const targetFrameRate=Math.max(1,Math.floor(Math.min(20,sourceFrameRate||20)))
     if (!width || !height || width > maxSide || height > maxSide || width * height > maxPixels) {
       throw new MediaError('O arquivo precisa ter uma imagem ou vídeo com dimensões válidas.')
     }
@@ -448,7 +455,7 @@ export async function convertMedia(
     if (format.animated && (options.preview || (hasAudio && audioMode === 'video' && stickerMode === 'source'))) {
       const file = join(directory, 'video.mp4')
       const includeAudio=hasAudio&&audioMode!=='silent'
-      await encode(['-map', '0:' + index, ...(includeAudio?audioMap:['-an']), '-vf', timing+'fps=25,' + frameFit, '-c:v', 'libx264',
+      await encode(['-map', '0:' + index, ...(includeAudio?audioMap:['-an']), '-vf', timing+'fps='+(sourceFrameRate?Math.min(30,sourceFrameRate):30)+',' + frameFit, '-c:v', 'libx264',
         '-threads', '2', '-preset', 'veryfast', '-profile:v', 'baseline', '-bf', '0',
         '-pix_fmt', 'yuv420p', '-crf', '24', '-maxrate', '1800k',
         '-bufsize', '3600k', ...(includeAudio?['-c:a','aac','-ac','1','-ar','48000','-b:a','64k','-af',audioFilter]:[]),
@@ -459,15 +466,17 @@ export async function convertMedia(
     const file = join(directory, 'sticker.webp')
     const animatedSticker = format.animated && stickerMode === 'source'
     const limit = animatedSticker ? 500_000 : 100_000
-    const settings = animatedSticker ? [[8, 50, 384], [5, 32, 256], [3, 20, 128]]
-      : [[1, 80, 512], [1, 45, 512], [1, 20, 384]]
+    const rate=(cap:number)=>Math.max(1,Math.min(targetFrameRate,cap))
+    const settings = animatedSticker
+      ? [[rate(20),62,512],[rate(18),52,512],[rate(15),42,512],[rate(12),32,384],[rate(12),22,256]]
+      : [[1,80,512],[1,45,512],[1,20,384]]
     let sticker: Buffer | undefined
     for (const [fps, quality, detail] of settings) {
       const filter = (animatedSticker ? timing+'fps=' + fps + ':round=up:eof_action=pass,' : '') + frameFit +
         ',format=yuva420p,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0' +
-        (detail < 512 ? ',scale=' + detail + ':' + detail + ':flags=area,scale=512:512:flags=bilinear' : '')
+        (detail < 512 ? ',scale=' + detail + ':' + detail + ':flags=area,scale=512:512:flags=lanczos' : '')
       await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
-        '-threads', '1', '-quality', String(quality), '-compression_level', '2',
+        '-threads', '1', '-quality', String(quality), '-compression_level', '4',
         ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file])
       if ((await stat(file)).size > limit) continue
       const encoded = await readFile(file)

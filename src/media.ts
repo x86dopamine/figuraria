@@ -76,7 +76,7 @@ function identify(bytes: Buffer, mime: string): Format {
 }
 
 async function run(binary: string, args: string[], deadline: number): Promise<string> {
-  const timeout = Math.min(30_000, deadline - Date.now())
+  const timeout = Math.min(120_000, deadline - Date.now())
   if (timeout <= 0) throw new MediaError('Essa mídia levou muito tempo para converter. Envie um arquivo menor.')
   const { stdout } = await execute(binary, args, {
     encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 256 * 1024, windowsHide: true,
@@ -390,7 +390,7 @@ export async function convertMedia(
   const effect=options.effect??'normal'
   if(!isMediaEffect(effect))throw new MediaError('Escolha um efeito de vídeo válido.')
   const modifier=mediaEffects[effect]
-  const deadline = Date.now() + 65_000
+  const deadline = Date.now() + 300_000
   let directory: string | undefined
   try {
     directory = await mkdtemp(join(tmpdir(), 'wa-media-'))

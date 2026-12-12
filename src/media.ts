@@ -455,7 +455,7 @@ export async function convertMedia(
     if (format.animated && (options.preview || (hasAudio && audioMode === 'video' && stickerMode === 'source'))) {
       const file = join(directory, 'video.mp4')
       const includeAudio=hasAudio&&audioMode!=='silent'
-      await encode(['-map', '0:' + index, ...(includeAudio?audioMap:['-an']), '-vf', timing+'fps='+(sourceFrameRate?Math.min(30,sourceFrameRate):30)+',' + frameFit, '-c:v', 'libx264',
+      await encode(['-map', '0:' + index, ...(includeAudio?audioMap:['-an']), '-vf', timing+'fps='+(sourceFrameRate?Math.min(25,sourceFrameRate):25)+',' + frameFit, '-c:v', 'libx264',
         '-threads', '2', '-preset', 'veryfast', '-profile:v', 'baseline', '-bf', '0',
         '-pix_fmt', 'yuv420p', '-crf', '24', '-maxrate', '1800k',
         '-bufsize', '3600k', ...(includeAudio?['-c:a','aac','-ac','1','-ar','48000','-b:a','64k','-af',audioFilter]:[]),
@@ -468,16 +468,29 @@ export async function convertMedia(
     const limit = animatedSticker ? 500_000 : 100_000
     const rate=(cap:number)=>Math.max(1,Math.min(targetFrameRate,cap))
     const settings = animatedSticker
-      ? [[rate(20),62,512],[rate(18),52,512],[rate(15),42,512],[rate(12),32,384],[rate(12),22,256]]
+      ? [[rate(15),56,512],[rate(15),44,384],[rate(12),34,384],[rate(10),24,320]]
       : [[1,80,512],[1,45,512],[1,20,384]]
     let sticker: Buffer | undefined
+    let conversionTimedOut=false
     for (const [fps, quality, detail] of settings) {
       const filter = (animatedSticker ? timing+'fps=' + fps + ':round=up:eof_action=pass,' : '') + frameFit +
         ',format=yuva420p,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0' +
         (detail < 512 ? ',scale=' + detail + ':' + detail + ':flags=area,scale=512:512:flags=lanczos' : '')
-      await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
-        '-threads', '1', '-quality', String(quality), '-compression_level', '4',
-        ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file])
+      try{
+        await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
+          '-threads', '1', '-quality', String(quality), '-compression_level', '1',
+          ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file])
+      }catch(error){
+        if((error as NodeJS.ErrnoException).code==='ETIMEDOUT'||((error as NodeJS.ErrnoException & {killed?:boolean,signal?:string}).killed&&((error as NodeJS.ErrnoException & {signal?:string}).signal==='SIGKILL'))){
+          conversionTimedOut=true
+          continue
+        }
+        if(error instanceof MediaError&&error.message.includes('muito tempo')){
+          conversionTimedOut=true
+          break
+        }
+        throw error
+      }
       if ((await stat(file)).size > limit) continue
       const encoded = await readFile(file)
       const candidate = animatedSticker ? keepAnimation(encoded, renderedDuration) : encoded
@@ -486,7 +499,10 @@ export async function convertMedia(
         if(attributed.length<=limit){sticker=attributed;break}
       }
     }
-    if (!sticker) throw new MediaError('Não foi possível ajustar a mídia ao tamanho permitido.')
+    if (!sticker) {
+      if(conversionTimedOut)throw new MediaError('A conversão demorou mais do que o servidor permite. Tente um trecho menor.')
+      throw new MediaError('Não foi possível ajustar a mídia ao tamanho permitido.')
+    }
     const outputs: MediaOutput[] = [{ type: 'sticker', mime: 'image/webp', bytes: sticker }]
     if (animatedSticker && hasAudio && audioMode === 'separate') {
       const audio = join(directory, 'audio.ogg')
@@ -497,7 +513,14 @@ export async function convertMedia(
     return outputs
   } catch (error) {
     if (error instanceof MediaError) throw error
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    const failure=error as NodeJS.ErrnoException & {stderr?:Buffer|string}
+    const stderr=Buffer.isBuffer(failure.stderr)?failure.stderr.toString('utf8'):String(failure.stderr||'')
+    console.error('[mídia] Conversão falhou:',{
+      code:failure.code||'unknown',
+      message:failure.message||'unknown error',
+      stderr:stderr.slice(-800),
+    })
+    if (failure.code === 'ENOENT') {
       throw new MediaError('O conversor de mídia está indisponível.')
     }
     throw new MediaError('Não foi possível converter essa mídia. Confira o arquivo ou envie uma versão menor.')

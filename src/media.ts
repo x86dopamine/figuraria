@@ -94,11 +94,11 @@ async function artifact(file: string, type: MediaOutput['type'], mime: string, l
 const contain = 'scale=512:512:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1'
 const cover = 'scale=512:512:force_original_aspect_ratio=increase:force_divisible_by=2,crop=512:512,setsar=1'
 
-function cropFilter(crop:CropRegion,width:number,height:number){
+function cropFilter(crop:CropRegion,width:number,height:number,target=512,scaleFlags='lanczos'){
   const side=Math.max(2,Math.min(Math.min(width,height),Math.round(crop.size*Math.min(width,height))))
   const x=Math.max(0,Math.min(width-side,Math.round(crop.x*width)))
   const y=Math.max(0,Math.min(height-side,Math.round(crop.y*height)))
-  return `crop=${side}:${side}:${x}:${y},scale=512:512:flags=lanczos,setsar=1`
+  return `crop=${side}:${side}:${x}:${y},scale=${target}:${target}:flags=${scaleFlags},setsar=1`
 }
 
 // libwebp folds identical frames into a still. Keep the animation container for
@@ -381,7 +381,7 @@ export async function convertMedia(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',
   externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
-  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion}={},
+  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean}={},
 ): Promise<MediaOutput[]> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > maxInput) {
     throw new MediaError('Envie um arquivo de mídia de até 16 MiB.')
@@ -390,6 +390,7 @@ export async function convertMedia(
   const effect=options.effect??'normal'
   if(!isMediaEffect(effect))throw new MediaError('Escolha um efeito de vídeo válido.')
   const modifier=mediaEffects[effect]
+  const fastProfile=options.fast===true
   const deadline = Date.now() + 65_000
   let directory: string | undefined
   try {
@@ -493,17 +494,25 @@ export async function convertMedia(
     const limit = animatedSticker ? 500_000 : 100_000
     const rate=(cap:number)=>Math.max(1,Math.min(targetFrameRate,cap))
     const settings = animatedSticker
-      ? [[rate(15),56,512],[rate(15),44,384],[rate(12),34,384],[rate(10),24,320]]
+      ? fastProfile
+        ? [[rate(15),52,384],[rate(12),36,320],[rate(10),24,256]]
+        : [[rate(15),56,512],[rate(15),44,384],[rate(12),34,384],[rate(10),24,320]]
       : [[1,80,512],[1,45,512],[1,20,384]]
     let sticker: Buffer | undefined
     let conversionTimedOut=false
     for (const [fps, quality, detail] of settings) {
-      const filter = (animatedSticker ? timing+'fps=' + fps + ':round=up:eof_action=pass,' : '') + frameFit +
+      const fastFrameFit=fastProfile&&animatedSticker
+        ? crop?cropFilter(crop,width,height,detail,'bilinear')
+          : framing==='cover'
+            ? `scale=${detail}:${detail}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=bilinear,crop=${detail}:${detail},setsar=1`
+            : `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bilinear,setsar=1`
+        : frameFit
+      const filter = (animatedSticker ? timing+'fps=' + fps + ':round=up:eof_action=pass,' : '') + fastFrameFit +
         ',format=yuva420p,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0' +
-        (detail < 512 ? ',scale=' + detail + ':' + detail + ':flags=area,scale=512:512:flags=lanczos' : '')
+        (!fastProfile&&detail < 512 ? ',scale=' + detail + ':' + detail + ':flags=area,scale=512:512:flags=lanczos' : '')
       try{
         await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
-          '-threads', '1', '-quality', String(quality), '-compression_level', '1',
+          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile?'0':'1',
           ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file])
       }catch(error){
         if(isMediaTimeout(error)){

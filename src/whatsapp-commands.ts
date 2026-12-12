@@ -2,14 +2,11 @@ import { convertMedia, type MediaOutput } from './media.ts'
 import { normalizeMessageContent } from 'baileys'
 
 export type CommandMedia={bytes:Buffer,mime:string,kind:'image'|'video',size:number}
-export type CommandCredit={kind:'trial',id:string,phoneHash:string}|{kind:'paid',id:string}
 type StickerCommand='estatica'|'animada'|'som'
 type Pending={command:Exclude<StickerCommand,'estatica'>,media:CommandMedia,expires:number,timer:ReturnType<typeof setTimeout>}
 type Dependencies={
   allowed(phone:string):Promise<boolean>
   download(message:any,media:CommandMedia):Promise<CommandMedia>
-  reserve(phone:string):Promise<CommandCredit>
-  finish(credit:CommandCredit,success:boolean):Promise<void>
   send(jid:string,outputs:MediaOutput[],seconds:number):Promise<void>
   sendText(jid:string,text:string):Promise<void>
   report(error:unknown):void
@@ -91,7 +88,7 @@ export class WhatsAppStickerCommands{
         await this.safeText(jid,`Digite um número inteiro de 1 a ${max} segundos. Para cancelar, envie .cancelar.`);return true
       }
       clearTimeout(active.timer);this.pending.delete(key)
-      await this.execute(jid,phone,active.command,active.media,duration)
+      await this.execute(jid,active.command,active.media,duration)
       return true
     }
     if(!match)return false
@@ -111,7 +108,7 @@ export class WhatsAppStickerCommands{
       if(!media.bytes.length)throw Error('Arquivo vazio.')
       if(media.bytes.length>maxInput)throw Error('O vídeo/foto precisa ter até 16 MiB.')
       if(selected==='estatica'){
-        await this.execute(jid,phone,selected,media,1);return true
+        await this.execute(jid,selected,media,1);return true
       }
       if(this.pending.size>=4&&!this.pending.has(key))throw Error('Há muitas edições aguardando resposta. Tente novamente em alguns minutos.')
       const pending:Pending={command:selected,media,expires:Date.now()+120_000,timer:setTimeout(()=>{
@@ -128,15 +125,13 @@ export class WhatsAppStickerCommands{
       await this.safeText(jid,safeError(error));return true
     }
   }
-  private async execute(jid:string,phone:string,command:StickerCommand,media:CommandMedia,seconds:number){
+  private async execute(jid:string,command:StickerCommand,media:CommandMedia,seconds:number){
     if(this.inFlight>=4){await this.safeText(jid,'Há várias figurinhas sendo criadas agora. Tente novamente em alguns instantes.');return}
     this.inFlight++
-    try{await this.create(jid,phone,command,media,seconds)}finally{this.inFlight--}
+    try{await this.create(jid,command,media,seconds)}finally{this.inFlight--}
   }
-  private async create(jid:string,phone:string,command:StickerCommand,media:CommandMedia,seconds:number){
-    let credit:CommandCredit|undefined
+  private async create(jid:string,command:StickerCommand,media:CommandMedia,seconds:number){
     try{
-      credit=await this.dependencies.reserve(phone)
       const audioMode=command==='som'?'separate':'silent'
       const staticMode=command==='estatica'?'static':'source'
       const maxDurationSeconds=command==='estatica'?1:command==='som'?10:15
@@ -145,13 +140,8 @@ export class WhatsAppStickerCommands{
       if(command==='som'&&!outputs.some(output=>output.type==='audio'))throw Error('O vídeo não tem faixa de áudio. Use .animada ou envie outro vídeo.')
       await this.dependencies.send(jid,outputs,seconds)
     }catch(error){
-      if(credit)try{await this.dependencies.finish(credit,false)}catch(finishError){this.dependencies.report(finishError)}
       this.dependencies.report(error)
-      await this.safeText(jid,safeError(error));return
-    }
-    if(credit)try{await this.dependencies.finish(credit,true)}catch(error){
-      this.dependencies.report(error)
-      await this.safeText(jid,'A figurinha foi enviada, mas não consegui atualizar o saldo agora. Guarde esta conversa e fale com o suporte antes de criar outra.')
+      await this.safeText(jid,safeError(error))
     }
   }
   private async safeText(jid:string,text:string){try{await this.dependencies.sendText(jid,text)}catch(error){this.dependencies.report(error)}}

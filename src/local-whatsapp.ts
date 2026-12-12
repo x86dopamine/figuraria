@@ -406,15 +406,6 @@ export class LocalWhatsApp {
         }) as Uint8Array
         return {...media,bytes:Buffer.from(bytes)}
       },
-      reserve:async phone=>{
-        const trial=await freeTrialStore().reserveForPhone(freeTrialPhoneHash(phone))
-        if(trial)return {kind:'trial',id:trial.id,phoneHash:trial.phoneHash}
-        return {kind:'paid',id:await caktoStore().reserveByPhone(phone)}
-      },
-      finish:async(credit,success)=>{
-        if(credit.kind==='trial')await freeTrialStore().finishPhoneReservation(credit.id,credit.phoneHash,success)
-        else await caktoStore().finish(credit.id,success)
-      },
       send:async(jid,outputs,seconds)=>{
         const sock=this.requireSocket(),content=await this.prepareCommand(outputs,seconds)
         await sock.relayMessage(jid,content as any,{messageId:generateMessageIDV2(sock.user?.id)})

@@ -234,6 +234,46 @@ function withSoundHash(input:Buffer,audioHash:string,sourceMeta?:SoundStickerMet
   return Buffer.concat([header,body])
 }
 
+export function prepareStickerAttribution(input:Buffer):Buffer{
+  if(!Buffer.isBuffer(input)||!input.length||input.length>16*1024*1024)
+    throw new MediaError('A figurinha para atribuição está vazia ou excede 16 MiB.')
+  const chunks=parseSoundStickerChunks(input)
+  const meta=extractSoundStickerMeta(chunks)
+  const packIdBytes=createHash('sha256').update('figuraria:ghost-bot-sticker-pack:v1').digest().subarray(0,16)
+  packIdBytes[6]=(packIdBytes[6]&0x0f)|0x50
+  packIdBytes[8]=(packIdBytes[8]&0x3f)|0x80
+  const id=packIdBytes.toString('hex')
+  meta['sticker-pack-id']=[id.slice(0,8),id.slice(8,12),id.slice(12,16),id.slice(16,20),id.slice(20)].join('-')
+  meta['sticker-pack-name']='Figuraria'
+  meta['sticker-pack-publisher']='ghost bot - figuraria'
+  if(!Array.isArray(meta.emojis))meta.emojis=[]
+  const oldVp8x=chunks.find(chunk=>chunk.fourcc==='VP8X')
+  const animated=chunks.some(chunk=>chunk.fourcc==='ANIM')&&chunks.some(chunk=>chunk.fourcc==='ANMF')
+  let vp8x=oldVp8x?Buffer.from(oldVp8x.data):Buffer.alloc(10)
+  if(vp8x.length<10)throw new MediaError('O WebP da figurinha tem um cabeçalho inválido.')
+  if(!oldVp8x){
+    vp8x.writeUIntLE(511,4,3)
+    vp8x.writeUIntLE(511,7,3)
+    if(chunks.some(chunk=>chunk.fourcc==='ALPH'))vp8x[0]|=0x10
+  }
+  vp8x[0]|=0x08
+  if(animated)vp8x[0]|=0x02
+  else vp8x[0]&=~0x02
+  const xmp=chunks.filter(chunk=>chunk.fourcc==='XMP ')
+  const rest=chunks.filter(chunk=>chunk.fourcc!=='VP8X'&&chunk.fourcc!=='EXIF'&&chunk.fourcc!=='XMP ')
+  const body=Buffer.concat([
+    makeSoundStickerChunk('VP8X',vp8x),
+    ...rest.map(chunk=>makeSoundStickerChunk(chunk.fourcc,chunk.data)),
+    makeSoundStickerChunk('EXIF',makeSoundStickerExif(meta)),
+    ...xmp.map(chunk=>makeSoundStickerChunk(chunk.fourcc,chunk.data)),
+  ])
+  const header=Buffer.alloc(12)
+  header.write('RIFF',0,4,'ascii')
+  header.writeUInt32LE(4+body.length,4)
+  header.write('WEBP',8,4,'ascii')
+  return Buffer.concat([header,body])
+}
+
 export async function prepareSoundStickerImage(
   input:Buffer,audio:Buffer,duration:number,maxAnimatedBytes=500_000,
 ):Promise<{bytes:Buffer,compressed:boolean,metadataRepaired:boolean}>{
@@ -432,9 +472,9 @@ export async function convertMedia(
       if ((await stat(file)).size > limit) continue
       const encoded = await readFile(file)
       const candidate = animatedSticker ? keepAnimation(encoded, renderedDuration) : encoded
-      if (candidate.length && candidate.length <= limit) {
-        sticker = candidate
-        break
+      if(candidate.length){
+        const attributed=prepareStickerAttribution(candidate)
+        if(attributed.length<=limit){sticker=attributed;break}
       }
     }
     if (!sticker) throw new MediaError('Não foi possível ajustar a mídia ao tamanho permitido.')

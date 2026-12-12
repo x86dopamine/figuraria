@@ -11,7 +11,6 @@ import {caktoRoute,caktoStore} from './cakto.ts'
 import {freeTrialRoute} from './free-trial.ts'
 import {tiktokRoute} from './tiktok.ts'
 import {startCaktoDeliveryWorker} from './cakto-delivery.ts'
-import {startChannelPublishingWorker} from './channel-publishing.ts'
 import {migrate} from './migrate.ts'
 
 async function handleRequest(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse) {
@@ -76,7 +75,6 @@ if(import.meta.main) {
   if(process.env.DATABASE_URL)await migrate()
   await startLocalWhatsApp()
   startCaktoDeliveryWorker({getStore:()=>caktoStore(),getWhatsApp:localWhatsApp})
-  startChannelPublishingWorker({getStore:()=>caktoStore(),getSender:localWhatsApp})
   const host=process.env.HOST || '127.0.0.1'
   const port=Number(process.env.PORT || 3000)
   const certFile=process.env.HTTPS_CERT_FILE

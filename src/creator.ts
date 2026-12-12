@@ -5,7 +5,7 @@ import type { AudioMode } from './media.ts'
 import { transferRoute } from './transfers.ts'
 import { clientAddress } from './client-address.ts'
 import {isMediaEffect} from './effects.ts'
-import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,isChannelOwnerWallet,walletFromRequest} from './cakto.ts'
+import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,walletFromRequest} from './cakto.ts'
 import {freeTrialSessionFromRequest,freeTrialStore,FreeTrialAccessError,type FreeTrialReservation} from './free-trial-store.ts'
 
 const types = new Set([
@@ -173,13 +173,12 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     }
     const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs)
       :freeReservation?await freeTrialStore().receipt(freeSession,freeReservation,outputs):undefined
-    const channelOwner=Boolean(!preview&&reservation&&generationReceipt&&isChannelOwnerWallet(wallet))
     if(reservation){
-      await caktoStore().finish(reservation,true,channelOwner?{wallet,receiptId:generationReceipt!,outputs}:undefined)
+      await caktoStore().finish(reservation,true)
       reservation=undefined
     }
     if(freeReservation){await freeTrialStore().finishReservation(freeReservation.id,true);freeReservation=undefined}
-    reply(res,200,{generationReceipt,...(channelOwner?{channelPublication:{state:'queued',url:process.env.FIGURARIA_WHATSAPP_CHANNEL_URL||'https://whatsapp.com/channel/0029VbDx0HH7NoZsxiZuib3B'}}:{}),outputs:outputs.map(item=>({
+    reply(res,200,{generationReceipt,outputs:outputs.map(item=>({
       type:item.type,mime:item.mime,filename:preview?'previa.mp4':item.type==='sticker'?'figuraria.webp':
         item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4',
       bytes:item.bytes.toString('base64'),

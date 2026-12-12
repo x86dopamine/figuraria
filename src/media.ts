@@ -282,7 +282,7 @@ export function prepareStickerAttribution(input:Buffer):Buffer{
 }
 
 export async function prepareSoundStickerImage(
-  input:Buffer,audio:Buffer,duration:number,maxAnimatedBytes=500_000,
+  input:Buffer,audio:Buffer,duration:number,maxAnimatedBytes=500*1024,
 ):Promise<{bytes:Buffer,compressed:boolean,metadataRepaired:boolean}>{
   if(!Buffer.isBuffer(input)||!input.length||input.length>16*1024*1024)
     throw new MediaError('A imagem da figurinha sonora excede 16 MiB.')
@@ -490,10 +490,11 @@ export async function convertMedia(
 
     const file = join(directory, 'sticker.webp')
     const animatedSticker = format.animated && stickerMode === 'source'
-    const limit = animatedSticker ? 500_000 : 100_000
+    const limit = animatedSticker ? 500 * 1024 : 100 * 1024
     const rate=(cap:number)=>Math.max(1,Math.min(targetFrameRate,cap))
     const settings = animatedSticker
-      ? [[rate(15),56,512],[rate(15),44,384],[rate(12),34,384],[rate(10),24,320]]
+      ? [[rate(15),56,512],[rate(15),44,384],[rate(12),34,384],[rate(10),24,320],
+        [rate(10),16,320],[rate(10),10,256],[rate(8),5,192]]
       : [[1,80,512],[1,45,512],[1,20,384]]
     let sticker: Buffer | undefined
     let conversionTimedOut=false
@@ -503,7 +504,7 @@ export async function convertMedia(
         (detail < 512 ? ',scale=' + detail + ':' + detail + ':flags=area,scale=512:512:flags=lanczos' : '')
       try{
         await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
-          '-threads', '1', '-quality', String(quality), '-compression_level', '1',
+          '-threads', '1', '-quality', String(quality), '-compression_level', animatedSticker ? '6' : '1',
           ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file])
       }catch(error){
         if(isMediaTimeout(error)){

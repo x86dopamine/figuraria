@@ -160,16 +160,17 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
   try {
     const bytes=mediaBytes??await readBody(req)
     if(bytes.length>16*1024*1024) throw Error('O vídeo ou a foto precisa ter até 16 MB.')
+    const conversionDeadline=Date.now()+90_000
     let outputs
     if(preview){
-      outputs=await convertMedia(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,preview:true,maxDurationSeconds:maxClip,crop})
+      outputs=await convertMedia(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,preview:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline})
     }else if(mode==='sound') {
-      const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip,crop})
-      const video=await convertMedia(bytes,mediaMime,'video','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip,crop})
+      const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline})
+      const video=await convertMedia(bytes,mediaMime,'video','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline})
       outputs=[...sticker,...video]
       if(!outputs.some(item=>item.type==='audio')) throw Error('Não encontramos som no vídeo. Escolha uma faixa de áudio para continuar.')
     } else {
-      outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,maxDurationSeconds:maxClip,crop})
+      outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline})
     }
     const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs)
       :freeReservation?await freeTrialStore().receipt(freeSession,freeReservation,outputs):undefined

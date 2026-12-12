@@ -761,7 +761,10 @@ async function openShare(items) {
   }
 }
 
+let prepareVideoDownload;
+
 function clearArtifacts() {
+  prepareVideoDownload=undefined;
   for(const item of artifacts) if(item.previewUrl) URL.revokeObjectURL(item.previewUrl);
   artifacts.splice(0,artifacts.length);
 }
@@ -835,7 +838,7 @@ async function watchRedemption(code,version=++redemptionVersion,started=Date.now
     redemptionTimer=setTimeout(()=>watchRedemption(code,version,started),5000);
 }
 
-function displayFiles(outputs) {
+function displayFiles(outputs,videoSource) {
   resetShareLink();
   clearArtifacts();
   const list=document.getElementById('artifact-list');
@@ -873,6 +876,34 @@ function displayFiles(outputs) {
     actions.append(save);
     card.append(preview,title,detail,actions);
     list.append(card);
+  }
+  if(videoSource&&!outputs.some(output=>output.type==='video')){
+    const card=document.createElement('article');
+    card.className='artifact';
+    const title=document.createElement('p');title.className='artifact-title';title.textContent='Vídeo com som';
+    const detail=document.createElement('p');detail.className='artifact-meta';detail.textContent='Baixe também a versão em vídeo.';
+    const button=document.createElement('button');button.type='button';button.className='download-button';button.textContent='Baixar vídeo com som';
+    let ready;
+    prepareVideoDownload=async(shouldDownload=true)=>{
+      if(ready){if(shouldDownload)download(ready);return;}
+      button.disabled=true;button.textContent='Preparando vídeo…';
+      try{
+        const params=new URLSearchParams(videoSource.params);params.delete('async');params.set('mode','sound');
+        const form=new FormData();form.append('media',videoSource.file);
+        if(videoSource.audio)form.append('audio',videoSource.audio);
+        const response=await fetch('/api/preview?'+params,{method:'POST',body:form});
+        const data=await readJsonResponse(response,'Não foi possível preparar o vídeo.');
+        if(!response.ok)throw Error(data.error||'Não foi possível preparar o vídeo.');
+        const output=data.outputs?.find(item=>item.type==='video');
+        if(!output)throw Error('O vídeo não foi preparado.');
+        const blob=asBlob(output.bytes,output.mime),file=new File([blob],'video-com-som.mp4',{type:output.mime});
+        ready={blob,file,name:'video-com-som.mp4',type:'video'};artifacts.push(ready);
+        detail.textContent='Vídeo pronto para baixar.';if(shouldDownload)download(ready);
+      }catch(error){detail.textContent=error instanceof Error?error.message:'Não foi possível preparar o vídeo.';}
+      finally{button.disabled=false;button.textContent=ready?'Baixar vídeo novamente':'Baixar vídeo com som';}
+    };
+    button.addEventListener('click',()=>prepareVideoDownload?.());
+    card.append(title,detail,button);list.append(card);
   }
   results.hidden=false;
   updateStep(3);
@@ -953,7 +984,7 @@ createButton.addEventListener('click',async()=>{
     await new Promise(resolve=>setTimeout(resolve,320));
     window.figurariaGenerationReceipt=data.generationReceipt;
     window.dispatchEvent(new Event('figuraria:created'));
-    displayFiles(data.outputs);
+    displayFiles(data.outputs,selectedMode==='sound'?{file:selectedFile,audio:selectedAudio,params:new URLSearchParams(params)}:null);
     clearCreationProgress();
     message(data.channelPublication?.state==='queued'
       ?'Pronto. Confira a prévia; sua figurinha entrou na fila de publicação do Canal Figuraria.'
@@ -988,7 +1019,8 @@ document.getElementById('reset').addEventListener('click',()=>{
   dropzone.scrollIntoView({behavior:'smooth',block:'center'});
 });
 
-document.getElementById('download-all').addEventListener('click',()=>{
+document.getElementById('download-all').addEventListener('click',async()=>{
+  await prepareVideoDownload?.(false);
   artifacts.forEach((item,index)=>setTimeout(()=>download(item),index*250));
 });
 

@@ -462,8 +462,8 @@ async function convertMediaImpl(
     }
     const hasAudio = Boolean(externalAudio) || streams.some(s => s.codec_type === 'audio')
     const audioMap = externalAudio ? ['-map', '1:a:0'] : ['-map', '0:a:0']
-    const encode = (args: string[], attemptDeadline=deadline) => run(process.env.FFMPEG_PATH || 'ffmpeg', [
-      '-nostdin', '-y', '-filter_threads', '1', '-xerror', ...inputOptions, ...audioInput,
+    const encode = (args: string[], attemptDeadline=deadline,seekStart=clipStart) => run(process.env.FFMPEG_PATH || 'ffmpeg', [
+      '-nostdin', '-y', '-filter_threads', '1', '-xerror', ...inputOptions.map((value,index)=>inputOptions[index-1]==='-ss'?String(seekStart):value), ...audioInput,
       '-t', String(renderedDuration), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', ...args,
     ], attemptDeadline)
     const frameFit = crop?cropFilter(crop,width,height):framing === 'cover' ? cover : contain
@@ -507,7 +507,7 @@ async function convertMediaImpl(
     const settings = animatedSticker
       ? fastProfile
         ? [[8,50,384],[5,32,256],[3,20,128]]
-        : [[rate(15),62,512],[rate(12),50,384],[rate(10),40,320],[rate(8),32,256],[rate(6),32,256]]
+        : [[rate(15),62,512],[rate(12),54,384],[rate(8),42,320],[rate(6),30,320],[rate(6),26,320],[rate(6),32,256]]
       : [[1,80,512],[1,45,512],[1,20,384]]
     let sticker: Buffer | undefined
     let conversionTimedOut=false
@@ -520,23 +520,35 @@ async function convertMediaImpl(
             ? `scale=${detail}:${detail}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=${fastProfile?'bilinear':'lanczos'},crop=${detail}:${detail},setsar=1`
             : `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=${fastProfile?'bilinear':'lanczos'},setsar=1`
         : frameFit
-      const filter = (animatedSticker ? timing+'fps=' + fps + ':round=up:eof_action=pass,' : '') + fastFrameFit +
+      const filter = (animatedSticker ? timing+'fps=' + fps + ':round=near:eof_action=pass,' : '') + fastFrameFit +
         `,format=yuva420p,pad=${animatedSticker?detail:512}:${animatedSticker?detail:512}:(ow-iw)/2:(oh-ih)/2:color=black@0` +
-        (!fastProfile&&animatedSticker&&detail===256&&fps===rate(6)?',hqdn3d=12:12:18:18':'') +
+        (!fastProfile&&animatedSticker&&fps===rate(6)?(detail===256?',hqdn3d=12:12:18:18':',hqdn3d=4:4:6:6'):'') +
         (detail < 512 ? (animatedSticker?'':',scale='+detail+':'+detail+':flags=area')+',scale=512:512:flags='+ (fastProfile?'bilinear':'lanczos') : '')
       try{
         // Measure a short sample before paying for a full animation at this setting.
         if(animatedSticker&&!fastProfile&&renderedDuration>2){
           const sample=join(directory,'sample.webp')
           await encode(['-map','0:'+index,'-an','-vf',filter,'-c:v','libwebp_anim',
-            '-threads','1','-quality',String(quality),'-compression_level','3','-loop','0',
-            '-t','1',sample],Math.min(deadline,Date.now()+20_000))
+            '-threads','1','-quality',String(quality),'-compression_level','4','-loop','0',
+            '-t','0.6',sample],Math.min(deadline,Date.now()+20_000),clipStart+outputDuration/3)
           const sampleSize=(await stat(sample)).size
           console.info('[mídia] Amostra',{fps,quality,detail,bytes:sampleSize})
-          if(sampleSize*renderedDuration>limit*0.9&&detail>256)continue
+          const sampleBytes=await readFile(sample)
+          const frames:number[]=[]
+          for(let pos=12;pos+8<=sampleBytes.length;){
+            const size=sampleBytes.readUInt32LE(pos+4)
+            if(sampleBytes.toString('ascii',pos,pos+4)==='ANMF')frames.push(8+size+size%2)
+            pos+=8+size+size%2
+          }
+          // The first full frame is larger than subsequent difference frames.
+          const frameBytes=frames.reduce((sum,size)=>sum+size,0)
+          const estimated=frames.length>1
+            ? sampleSize-frameBytes+frames[0]+(frameBytes-frames[0])/(frames.length-1)*Math.max(1,Math.ceil(fps*renderedDuration)-1)
+            : sampleSize
+          if(estimated>limit*1.05&&detail>256)continue
         }
         await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
-          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : animatedSticker ? '3' : '1',
+          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : animatedSticker ? '4' : '1',
           ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file], Math.min(deadline,Date.now()+35_000))
       }catch(error){
         if(isMediaTimeout(error)){

@@ -96,15 +96,16 @@ const storageReady=()=>storageDriver()==='postgres'?Boolean(process.env.DATABASE
 export const caktoReady=()=>Boolean(storageReady()&&process.env.CAKTO_ENABLED==='true'&&process.env.CAKTO_WEBHOOK_SECRET&&caktoOffers().every(x=>x.url)&&caktoOffers()[0].offerId!==caktoOffers()[1].offerId)
 export const caktoUpgradeReady=()=>Boolean(caktoReady()&&caktoUpgradeOffer().url)
 const moneyMatches=(value:unknown,cents:number)=>typeof value==='number'&&Number.isFinite(value)&&Math.round(value*100)===cents
-const matchesPlanPrice=(plan:{offerPriceCents:number,priceCents:number},data:any)=>{
-  if(!moneyMatches(data.baseAmount,plan.offerPriceCents)||!moneyMatches(data.offer?.price,plan.offerPriceCents))return false
+const matchesPlanPrice=(plan:{offerPriceCents:number,priceCents:number,previousOfferPriceCents?:readonly number[]},data:any)=>{
+  const matchedPrice=[plan.offerPriceCents,...(plan.previousOfferPriceCents||(plan.offerPriceCents===1901?[1201]:[]))].find(cents=>moneyMatches(data.baseAmount,cents)&&moneyMatches(data.offer?.price,cents))
+  if(matchedPrice===undefined)return false
   const installment=data.smart_installment
   if(installment&&typeof installment==='object')return typeof data.amount==='number'&&Number.isFinite(data.amount)&&data.amount>0&&
     typeof installment.plan_id==='string'&&installment.plan_id.length>0&&installment.plan_id.length<=200&&
     (installment.mode==='checkout_option'||installment.mode==='recovery')&&
     typeof installment.installment_amount==='number'&&Number.isFinite(installment.installment_amount)&&installment.installment_amount>0&&
-    typeof installment.plan_amount==='number'&&Number.isFinite(installment.plan_amount)&&installment.plan_amount>=plan.offerPriceCents/100
-  return typeof data.amount==='number'&&Number.isFinite(data.amount)&&data.amount>=plan.offerPriceCents/100
+    typeof installment.plan_amount==='number'&&Number.isFinite(installment.plan_amount)&&installment.plan_amount>=matchedPrice/100
+  return typeof data.amount==='number'&&Number.isFinite(data.amount)&&data.amount>=matchedPrice/100
 }
 const installmentEvents=new Set(['smart_installment_late','smart_installment_late_recovered','smart_installment_completed','smart_installment_canceled'])
 const installmentAction=(event:string,data:any)=>{

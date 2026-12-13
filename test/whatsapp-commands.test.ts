@@ -37,14 +37,27 @@ test('authorized account can send its own sound command, duration, and receive o
   assert.equal(f.commands.shouldInspect(msg('sent-sticker','.som'),own,true),false)
 })
 
-test('own number still needs authorization; sent commands use the author, not the recipient',async()=>{
+test('own device commands are trusted even when its number is absent from the allowlist',async()=>{
   const f=fixture(false)
   const message=video('own-other-chat',peer)
   assert.deepEqual(stickerCommandAuthorJids(message,[own,'123@lid']),[own,'123@lid'])
-  assert.equal(await f.commands.handle(message,peer,phone,true,[own]),false)
-  assert.equal(f.downloads.length,0);assert.equal(f.texts.length,0)
+  assert.equal(await f.commands.handle(message,peer,phone,true,[own]),true)
+  assert.match(f.texts[0],/1 a 10 segundos/)
+  assert.equal(f.downloads.length,1)
   const incoming=msg('incoming','.som',false,peer)
   assert.deepEqual(stickerCommandAuthorJids(incoming,[own]),[peer,''])
+  assert.equal(await f.commands.handle(incoming,peer,'5511888888888',true,[own]),false)
+})
+
+test('authorized sender can issue the command immediately after sending media',async()=>{
+  const f=fixture()
+  const media={key:{id:'media-first',fromMe:true,remoteJid:own},message:{videoMessage:{mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()}
+  assert.equal(await f.commands.rememberMedia(media,own,phone,true,[own]),true)
+  assert.equal(await f.commands.handle(msg('command-after-media','.som'),own,phone,true,[own]),true)
+  assert.match(f.texts[0],/1 a 10 segundos/)
+  await f.commands.handle(msg('duration-after-media','4'),own,phone,true,[own])
+  assert.equal(f.sends.length,1);assert.equal(f.sends[0].seconds,4)
+  assert.deepEqual(f.sends[0].outputs.map((o:any)=>o.type),['sticker','audio'])
 })
 
 test('own command in another private conversation replies to that conversation',async()=>{
@@ -58,6 +71,7 @@ test('fresh own-device append events are accepted, history and incoming append a
   const now=Date.now(),connectedAt=now-10_000
   const fresh=msg('fresh','.som')
   assert.equal(liveStickerCommandEvent(fresh,'append',connectedAt,now),true)
+  assert.equal(liveStickerCommandEvent({...fresh,messageTimestamp:{toNumber:()=>stamp()}},'append',connectedAt,now),true)
   assert.equal(liveStickerCommandEvent(fresh,'notify',connectedAt,now),true)
   const old={...fresh,messageTimestamp:Math.floor((connectedAt-60_000)/1000)}
   assert.equal(liveStickerCommandEvent(old,'append',connectedAt,now),false)

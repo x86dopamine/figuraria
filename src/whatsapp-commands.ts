@@ -4,6 +4,7 @@ import { normalizeMessageContent,jidNormalizedUser } from 'baileys'
 export type CommandMedia={bytes:Buffer,mime:string,kind:'image'|'video',size:number}
 type StickerCommand='estatica'|'animada'|'som'
 type Pending={command:Exclude<StickerCommand,'estatica'>,media:CommandMedia,expires:number,timer:ReturnType<typeof setTimeout>}
+type RecentMedia={envelope:any,media:CommandMedia,expires:number}
 type Dependencies={
   allowed(phone:string):Promise<boolean>
   download(message:any,media:CommandMedia):Promise<CommandMedia>
@@ -57,6 +58,14 @@ function safeError(error:unknown):string{
   return 'Não consegui criar ou enviar a figurinha. Tente novamente com outro arquivo.'
 }
 
+function isOwnAccountMessage(message:any,phone:string,ownJids:string[]){
+  if(message?.key?.fromMe)return true
+  const own=new Set(ownJids.filter(Boolean).map(jid=>jidNormalizedUser(jid)))
+  const senders=[message?.key?.remoteJid,message?.key?.remoteJidAlt].filter((jid):jid is string=>typeof jid==='string'&&Boolean(jid))
+  if(senders.some(jid=>own.has(jidNormalizedUser(jid))))return true
+  return [...own].some(jid=>jid.endsWith('@s.whatsapp.net')&&jid.split('@')[0].split(':')[0]===phone)
+}
+
 export function stickerCommandAuthorJids(message:any,self:string[]):[string,string]{
   return message?.key?.fromMe?[self[0]||'',self[1]||'']:[message?.key?.remoteJid||'',message?.key?.remoteJidAlt||'']
 }
@@ -65,12 +74,15 @@ export function stickerCommandAuthorJids(message:any,self:string[]):[string,stri
 export function liveStickerCommandEvent(message:any,eventType:string,connectedAt:number,now=Date.now()){
   if(!message?.key?.fromMe)return eventType==='notify'
   if(eventType!=='notify'&&eventType!=='append')return false
-  const sentAt=Number(message.messageTimestamp)*1000
+  const raw=message.messageTimestamp
+  const seconds=typeof raw==='number'||typeof raw==='string'?Number(raw):typeof raw?.toNumber==='function'?Number(raw.toNumber()):NaN
+  const sentAt=seconds*1000
   return Number.isFinite(sentAt)&&sentAt>=connectedAt-5000&&sentAt<=now+300_000
 }
 
 export class WhatsAppStickerCommands{
   private pending=new Map<string,Pending>()
+  private recentMedia=new Map<string,RecentMedia>()
   private processed=new Map<string,number>()
   private outgoing=new Map<string,number>()
   private inFlight=0
@@ -83,6 +95,20 @@ export class WhatsAppStickerCommands{
     this.outgoing.set(messageId,Date.now())
   }
   isOutgoing(messageId:string){return this.outgoing.has(messageId)}
+  hasMedia(message:any,jid:string,live:boolean){
+    return live&&(jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid'))&&Boolean(descriptor(contentOf(message)))
+  }
+  async rememberMedia(message:any,jid:string,phone:string,live:boolean,ownJids:string[]){
+    if(!this.hasMedia(message,jid,live)||!phone)return false
+    const media=descriptor(contentOf(message))!
+    if(media.size>maxInput)return false
+    if(!isOwnAccountMessage(message,phone,ownJids)&&!await this.dependencies.allowed(phone))return false
+    const key=jid+'\0'+phone,now=Date.now()
+    for(const [entry,value] of this.recentMedia)if(value.expires<=now)this.recentMedia.delete(entry)
+    if(this.recentMedia.size>=50&&!this.recentMedia.has(key))this.recentMedia.delete(this.recentMedia.keys().next().value!)
+    this.recentMedia.set(key,{envelope:message,media,expires:now+120_000})
+    return true
+  }
   shouldInspect(message:any,jid:string,live:boolean){
     if(!live||!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid'))return false
     if(this.isOutgoing(String(message?.key?.id||'')))return false
@@ -97,7 +123,7 @@ export class WhatsAppStickerCommands{
     const text=messageText(message),match=commandPattern.exec(text)
     const key=jid+'\0'+phone,pending=this.pending.get(key)
     if(!match&&!pending)return false
-    if(!await this.dependencies.allowed(phone))return false
+    if(!isOwnAccountMessage(message,phone,ownJids)&&!await this.dependencies.allowed(phone))return false
     const messageId=String(message?.key?.id||'')
     if(messageId&&this.processed.has(messageId))return true
     if(messageId){
@@ -122,9 +148,14 @@ export class WhatsAppStickerCommands{
     if(!match)return false
     const command=match[1].toLowerCase()
     if(command==='cancelar')return false
-    const reference=mediaReference(message,ownJids)
+    let reference=mediaReference(message,ownJids)
     if(!reference){
-      await this.safeText(jid,`Envie .${command} na legenda de uma mídia ou responda à foto/vídeo com .${command}.`);return true
+      const cached=this.recentMedia.get(key)
+      if(cached&&cached.expires>Date.now()){this.recentMedia.delete(key);reference={envelope:cached.envelope,media:{...cached.media}}}
+      else if(cached)this.recentMedia.delete(key)
+    }
+    if(!reference){
+      await this.safeText(jid,`Envie a mídia com .${command} na legenda, responda à mídia ou envie .${command} logo depois nesta conversa.`);return true
     }
     try{
       const selected=command as StickerCommand

@@ -940,7 +940,13 @@ export class LocalWhatsApp {
         if(message.key.fromMe){
           if(this.stickerCommands.isOutgoing(message.key.id))continue
           const live=liveStickerCommandEvent(message,event.type,ownCommandsSince)
+          if(this.stickerCommands.hasMedia(message,jid,live)){
+            const author=stickerCommandAuthorJids(message,self)
+            void this.senderPhone(...author).then(phone=>this.stickerCommands.rememberMedia(message,jid,phone,live,self))
+              .catch(()=>console.warn('[comandos] Não foi possível vincular mídia recente.'))
+          }
           if(this.stickerCommands.shouldInspect(message,jid,live)){
+            console.info('[comandos] Comando enviado pela própria conta reconhecido.',{event:event.type})
             // For sent commands the author is the connected account, never the recipient.
             void this.senderPhone(...stickerCommandAuthorJids(message,self)).then(phone=>
               this.stickerCommands.handle(message,jid,phone,live,self)
@@ -949,6 +955,11 @@ export class LocalWhatsApp {
           }
           if(!self.includes(jid)&&!this.orders.isServiceMessage(message.key.id))this.flow.activity(jid,Number(message.messageTimestamp))
           continue
+        }
+        if(this.stickerCommands.hasMedia(message,jid,event.type==='notify')){
+          const author=stickerCommandAuthorJids(message,self)
+          void this.senderPhone(...author).then(phone=>this.stickerCommands.rememberMedia(message,jid,phone,event.type==='notify',self))
+            .catch(()=>console.warn('[comandos] Não foi possível vincular mídia recente.'))
         }
         if(this.stickerCommands.shouldInspect(message,jid,event.type==='notify')){
           void this.senderPhone(jid,message.key.remoteJidAlt||'').then(phone=>

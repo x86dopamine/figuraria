@@ -1,0 +1,81 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {WhatsAppStickerCommands,liveStickerCommandEvent,stickerCommandAuthorJids} from '../src/whatsapp-commands.ts'
+
+const phone='5511999999999',own=phone+'@s.whatsapp.net',peer='5511888888888@s.whatsapp.net'
+const stamp=()=>Math.floor(Date.now()/1000)
+const msg=(id:string,text:string,fromMe=true,jid=own)=>({key:{id,fromMe,remoteJid:jid},message:{conversation:text},messageTimestamp:stamp()})
+function fixture(allowed=true){
+  const texts:string[]=[],sends:any[]=[],downloads:any[]=[],conversions:any[]=[]
+  let commands:WhatsAppStickerCommands
+  commands=new WhatsAppStickerCommands({
+    allowed:async number=>allowed&&number===phone,
+    download:async(message,media)=>{downloads.push(message);return {...media,bytes:Buffer.from('video')}},
+    convert:async(...args)=>{conversions.push(args);return [{type:'sticker',mime:'image/webp',bytes:Buffer.from('sticker')},{type:'audio',mime:'audio/ogg',bytes:Buffer.from('audio')}]},
+    send:async(jid,outputs,seconds)=>{sends.push({jid,outputs,seconds});commands.trackOutgoing('sent-sticker')},
+    sendText:async(jid,text)=>{
+      const id='sent-text-'+texts.length;commands.trackOutgoing(id);texts.push(text)
+      assert.equal(commands.shouldInspect(msg(id,text,true,jid),jid,true),false,'automatic response echo cannot become a command')
+    },
+    report:error=>{throw error},
+  })
+  return {commands,texts,sends,downloads,conversions}
+}
+const video=(id='caption',jid=own)=>({key:{id,fromMe:true,remoteJid:jid},message:{videoMessage:{caption:'.som',mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()})
+
+test('authorized account can send its own sound command, duration, and receive one sticker',async()=>{
+  const f=fixture()
+  assert.equal(f.commands.shouldInspect(video(),own,true),true)
+  assert.equal(await f.commands.handle(video(),own,phone,true,[own]),true)
+  assert.match(f.texts[0],/1 a 10 segundos/)
+  assert.equal(f.commands.shouldInspect(msg('ordinary','Mensagem comum'),own,true),false)
+  assert.equal(await f.commands.handle(msg('seconds','5'),own,phone,true,[own]),true)
+  assert.equal(f.sends.length,1);assert.equal(f.sends[0].jid,own);assert.equal(f.sends[0].seconds,5)
+  assert.deepEqual(f.sends[0].outputs.map((o:any)=>o.type),['sticker','audio'])
+  assert.equal(f.conversions[0][7],5)
+  await f.commands.handle(msg('seconds','5'),own,phone,true,[own]);assert.equal(f.sends.length,1)
+  assert.equal(f.commands.shouldInspect(msg('sent-sticker','.som'),own,true),false)
+})
+
+test('own number still needs authorization; sent commands use the author, not the recipient',async()=>{
+  const f=fixture(false)
+  const message=video('own-other-chat',peer)
+  assert.deepEqual(stickerCommandAuthorJids(message,[own,'123@lid']),[own,'123@lid'])
+  assert.equal(await f.commands.handle(message,peer,phone,true,[own]),false)
+  assert.equal(f.downloads.length,0);assert.equal(f.texts.length,0)
+  const incoming=msg('incoming','.som',false,peer)
+  assert.deepEqual(stickerCommandAuthorJids(incoming,[own]),[peer,''])
+})
+
+test('own command in another private conversation replies to that conversation',async()=>{
+  const f=fixture()
+  await f.commands.handle(video('other-chat',peer),peer,phone,true,[own])
+  await f.commands.handle(msg('other-duration','3',true,peer),peer,phone,true,[own])
+  assert.equal(f.sends.length,1);assert.equal(f.sends[0].jid,peer)
+})
+
+test('fresh own-device append events are accepted, history and incoming append are rejected',()=>{
+  const now=Date.now(),connectedAt=now-10_000
+  const fresh=msg('fresh','.som')
+  assert.equal(liveStickerCommandEvent(fresh,'append',connectedAt,now),true)
+  assert.equal(liveStickerCommandEvent(fresh,'notify',connectedAt,now),true)
+  const old={...fresh,messageTimestamp:Math.floor((connectedAt-60_000)/1000)}
+  assert.equal(liveStickerCommandEvent(old,'append',connectedAt,now),false)
+  assert.equal(liveStickerCommandEvent(old,'notify',connectedAt,now),false)
+  assert.equal(liveStickerCommandEvent({...fresh,key:{...fresh.key,fromMe:false}},'append',connectedAt,now),false)
+  assert.equal(liveStickerCommandEvent({...fresh,messageTimestamp:NaN},'append',connectedAt,now),false)
+})
+
+test('self-chat quoted own media retains its fromMe key for download',async()=>{
+  const f=fixture()
+  const message={key:{id:'quoted',fromMe:true,remoteJid:own},message:{extendedTextMessage:{text:'.som',contextInfo:{stanzaId:'original',quotedMessage:{videoMessage:{mimetype:'video/mp4',fileLength:5}}}}},messageTimestamp:stamp()}
+  await f.commands.handle(message,own,phone,true,[own])
+  assert.equal(f.downloads[0].key.fromMe,true);assert.equal(f.downloads[0].key.id,'original')
+  await f.commands.handle(msg('cancel','.cancelar'),own,phone,true,[own])
+})
+
+test('group and channel commands remain outside private command scope',()=>{
+  const f=fixture()
+  assert.equal(f.commands.shouldInspect(video('group','123@g.us'),'123@g.us',true),false)
+  assert.equal(f.commands.shouldInspect(video('channel','123@newsletter'),'123@newsletter',true),false)
+})

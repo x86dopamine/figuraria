@@ -11,7 +11,7 @@ import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.t
 import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
 import {convertMedia,prepareSoundStickerImage,type MediaOutput} from './media.ts'
 import {listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
-import {WhatsAppStickerCommands} from './whatsapp-commands.ts'
+import {WhatsAppStickerCommands,liveStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
@@ -410,9 +410,15 @@ export class LocalWhatsApp {
       },
       send:async(jid,outputs,seconds)=>{
         const sock=this.requireSocket(),content=await this.prepareCommand(outputs,seconds)
-        await sock.relayMessage(jid,content as any,{messageId:generateMessageIDV2(sock.user?.id)})
+        const messageId=generateMessageIDV2(sock.user?.id)
+        this.stickerCommands.trackOutgoing(messageId)
+        await sock.relayMessage(jid,content as any,{messageId})
       },
-      sendText:async(jid,text)=>{await this.requireSocket().sendMessage(jid,{text})},
+      sendText:async(jid,text)=>{
+        const sock=this.requireSocket(),messageId=generateMessageIDV2(sock.user?.id)
+        this.stickerCommands.trackOutgoing(messageId)
+        await sock.sendMessage(jid,{text},{messageId})
+      },
       report:error=>console.warn('[comandos] Falha ao criar figurinha:',error instanceof Error?error.message:'erro desconhecido')
     })
   }
@@ -878,6 +884,7 @@ export class LocalWhatsApp {
       }
     },120_000)
     sock.ev.on('creds.update',()=>{saveCreds().catch(()=>{this.state.message='Falha ao persistir a sessão. Novos pedidos foram pausados.';this.state.paused=true})})
+    let ownCommandsSince=Date.now()
     sock.ev.on('connection.update',async update=>{
       if(sock!==this.socket||this.stopped)return
       if(update.qr&&this.number&&!state.creds.registered&&!this.requested){
@@ -889,6 +896,7 @@ export class LocalWhatsApp {
           this.state={...this.state,state:'error',message:'Não foi possível gerar o código. Confira o número e tente novamente.',code:''}}
       }
       if(update.connection==='open'){
+        ownCommandsSince=Date.now()
         clearTimeout(this.deadline);this.reconnects=0
         const phone=jidNormalizedUser(sock.user!.id).split('@')[0]
         this.state={...this.state,state:'connected',phone,code:'',message:'Número do serviço conectado. Pedidos válidos serão atendidos.'}
@@ -930,6 +938,15 @@ export class LocalWhatsApp {
           continue
         }
         if(message.key.fromMe){
+          if(this.stickerCommands.isOutgoing(message.key.id))continue
+          const live=liveStickerCommandEvent(message,event.type,ownCommandsSince)
+          if(this.stickerCommands.shouldInspect(message,jid,live)){
+            // For sent commands the author is the connected account, never the recipient.
+            void this.senderPhone(...stickerCommandAuthorJids(message,self)).then(phone=>
+              this.stickerCommands.handle(message,jid,phone,live,self)
+            ).catch(error=>console.warn('[comandos] Falha ao processar comando da própria conta:',error instanceof Error?error.message:'erro desconhecido'))
+            continue
+          }
           if(!self.includes(jid)&&!this.orders.isServiceMessage(message.key.id))this.flow.activity(jid,Number(message.messageTimestamp))
           continue
         }

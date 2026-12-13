@@ -1,5 +1,5 @@
 import { convertMedia, type MediaOutput } from './media.ts'
-import { normalizeMessageContent } from 'baileys'
+import { normalizeMessageContent,jidNormalizedUser } from 'baileys'
 
 export type CommandMedia={bytes:Buffer,mime:string,kind:'image'|'video',size:number}
 type StickerCommand='estatica'|'animada'|'som'
@@ -10,6 +10,7 @@ type Dependencies={
   send(jid:string,outputs:MediaOutput[],seconds:number):Promise<void>
   sendText(jid:string,text:string):Promise<void>
   report(error:unknown):void
+  convert?:typeof convertMedia
 }
 const maxInput=16*1024*1024
 const commandPattern=/^\.(estatica|animada|som|cancelar)(?:\s|$)/i
@@ -38,7 +39,8 @@ function mediaReference(message:any,ownJids:string[]):{envelope:any,media:Comman
   const media=descriptor(quotedContent)
   if(!media)return null
   const key={...message.key,id:context.stanzaId||'',participant:context.participant,
-    fromMe:Boolean(context.participant&&ownJids.includes(context.participant))}
+    fromMe:context.participant?ownJids.includes(jidNormalizedUser(context.participant)):
+      Boolean(message.key.fromMe&&ownJids.includes(jidNormalizedUser(message.key.remoteJid||'')))}
   return {envelope:{key,message:quoted,messageTimestamp:message.messageTimestamp},media}
 }
 function safeError(error:unknown):string{
@@ -55,17 +57,43 @@ function safeError(error:unknown):string{
   return 'Não consegui criar ou enviar a figurinha. Tente novamente com outro arquivo.'
 }
 
+export function stickerCommandAuthorJids(message:any,self:string[]):[string,string]{
+  return message?.key?.fromMe?[self[0]||'',self[1]||'']:[message?.key?.remoteJid||'',message?.key?.remoteJidAlt||'']
+}
+
+// Only live own-device messages are commands; reconnect history must not execute.
+export function liveStickerCommandEvent(message:any,eventType:string,connectedAt:number,now=Date.now()){
+  if(!message?.key?.fromMe)return eventType==='notify'
+  if(eventType!=='notify'&&eventType!=='append')return false
+  const sentAt=Number(message.messageTimestamp)*1000
+  return Number.isFinite(sentAt)&&sentAt>=connectedAt-5000&&sentAt<=now+300_000
+}
+
 export class WhatsAppStickerCommands{
   private pending=new Map<string,Pending>()
   private processed=new Map<string,number>()
+  private outgoing=new Map<string,number>()
   private inFlight=0
   private dependencies:Dependencies
   constructor(dependencies:Dependencies){this.dependencies=dependencies}
+  trackOutgoing(messageId:string){
+    const cutoff=Date.now()-300_000
+    for(const [id,time] of this.outgoing)if(time<cutoff)this.outgoing.delete(id)
+    if(this.outgoing.size>=2000)this.outgoing.delete(this.outgoing.keys().next().value!)
+    this.outgoing.set(messageId,Date.now())
+  }
+  isOutgoing(messageId:string){return this.outgoing.has(messageId)}
   shouldInspect(message:any,jid:string,live:boolean){
-    return live&&(commandPattern.test(messageText(message))||[...this.pending.keys()].some(key=>key.startsWith(jid+'\0')))
+    if(!live||!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid'))return false
+    if(this.isOutgoing(String(message?.key?.id||'')))return false
+    const text=messageText(message),command=commandPattern.test(text)
+    const pending=[...this.pending.keys()].some(key=>key.startsWith(jid+'\0'))
+    // In our own conversations, ordinary sent text is never an answer from a customer.
+    if(message?.key?.fromMe&&!command&&!/^\d+$/.test(text))return false
+    return command||pending
   }
   async handle(message:any,jid:string,phone:string,live:boolean,ownJids:string[]):Promise<boolean>{
-    if(!live||!phone||!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid'))return false
+    if(!this.shouldInspect(message,jid,live)||!phone)return false
     const text=messageText(message),match=commandPattern.exec(text)
     const key=jid+'\0'+phone,pending=this.pending.get(key)
     if(!match&&!pending)return false
@@ -137,7 +165,7 @@ export class WhatsAppStickerCommands{
       const audioMode=command==='som'?'separate':'silent'
       const staticMode=command==='estatica'?'static':'source'
       const maxDurationSeconds=command==='estatica'?1:10
-      const outputs=await convertMedia(media.bytes,media.mime,audioMode,staticMode,'contain',undefined,0,seconds,{maxDurationSeconds,fast:command!=='estatica'})
+      const outputs=await (this.dependencies.convert||convertMedia)(media.bytes,media.mime,audioMode,staticMode,'contain',undefined,0,seconds,{maxDurationSeconds,fast:command!=='estatica'})
       if(!outputs.some(output=>output.type==='sticker'))throw Error('Não foi possível produzir a figurinha.')
       if(command==='som'&&!outputs.some(output=>output.type==='audio'))throw Error('O vídeo não tem faixa de áudio. Use .animada ou envie outro vídeo.')
       await this.dependencies.send(jid,outputs,seconds)

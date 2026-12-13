@@ -22,7 +22,7 @@ export const catalog = {
       ],
     },
     {
-      id:'vip_lifetime',name:'VIP vitalício',available:true,priceCents:1300,offerPriceCents:1201,previousPriceCents:2000,previousOfferPriceCents:[1901,901],billing:'one_time',
+      id:'vip_lifetime',name:'VIP vitalício',available:true,priceCents:1000,offerPriceCents:901,previousPriceCents:2000,previousOfferPriceCents:[1901,1201],billing:'one_time',
       credits:null,creditsExpire:false,lifetime:true,
       formats:['static','animated','sound'],maxAudioSeconds:10,
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,
@@ -46,14 +46,14 @@ export function renderPlanCatalog(){
   const enabled=caktoReady()
   const upgradeEnabled=caktoUpgradeReady()
   const cards=catalog.plans.filter(plan=>plan.available).map(plan=>`<article class="plan-card${plan.lifetime?' plan-vip plan-promo':''}" aria-labelledby="${plan.id}-title">
-    <div class="plan-promo-banner"><span>👑 Promoção por tempo limitado</span><strong>35% OFF</strong></div>
+    <div class="plan-promo-banner"><span>👑 Promoção por tempo limitado</span><strong>50% OFF</strong></div>
     <div class="plan-topline"><h3 id="${plan.id}-title">${escape(plan.name)}</h3><span class="plan-kind">${plan.lifetime?'Ilimitado':`${plan.credits} créditos`}</span></div>
     <p class="plan-description">${escape(plan.description)}</p>
     <p class="plan-previous-price">De <s>R$ 20,00</s> por</p>
     <p class="plan-price">${new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(plan.priceCents/100)}</p>
     <p class="plan-payment">Pagamento único no PIX <span>taxa de serviço de R$ 0,99 incluída</span></p>
     <ul class="plan-features">${plan.features.map(feature=>`<li>${escape(feature)}</li>`).join('')}</ul>
-    <button type="button" class="plan-buy" data-plan="${plan.id}" ${enabled?'':'disabled'} aria-describedby="plans-status">${enabled?'Quero criar sem limites por R$ 13':'Compras em breve'}</button>
+    <button type="button" class="plan-buy" data-plan="${plan.id}" ${enabled?'':'disabled'} aria-describedby="plans-status">${enabled?'Quero criar sem limites por R$ 10':'Compras em breve'}</button>
   </article>`).join('')
   return `<section class="pricing" id="planos" aria-labelledby="plans-title">
     <div class="pricing-heading"><div><h2 id="plans-title">VIP vitalício: promoção por tempo limitado.</h2><p>Pague uma vez e crie quantas figurinhas com áudio quiser.</p></div><span class="pricing-tag">Pagamento único</span></div>

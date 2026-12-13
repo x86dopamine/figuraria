@@ -93,11 +93,11 @@ export function caktoUpgradeOffer(){
 }
 const storageDriver=()=>process.env.CAKTO_STORAGE_DRIVER||(process.env.CAKTO_DATABASE_PATH?'sqlite':process.env.NODE_ENV==='production'||process.env.DATABASE_URL?'postgres':'sqlite')
 const storageReady=()=>storageDriver()==='postgres'?Boolean(process.env.DATABASE_URL):storageDriver()==='sqlite'&&process.env.NODE_ENV!=='production'
-export const caktoReady=()=>Boolean(storageReady()&&process.env.CAKTO_ENABLED==='true'&&process.env.CAKTO_WEBHOOK_SECRET&&caktoOffers().every(x=>x.url)&&caktoOffers()[0].offerId!==caktoOffers()[1].offerId)
-export const caktoUpgradeReady=()=>Boolean(caktoReady()&&caktoUpgradeOffer().url)
+export const caktoReady=()=>{const offers=caktoOffers().filter(x=>x.available);return Boolean(storageReady()&&process.env.CAKTO_ENABLED==='true'&&process.env.CAKTO_WEBHOOK_SECRET&&offers.length&&offers.every(x=>x.url)&&new Set(offers.map(x=>x.offerId)).size===offers.length)}
+export const caktoUpgradeReady=()=>Boolean(catalog.checkout.upgradeEnabled&&caktoReady()&&caktoUpgradeOffer().url)
 const moneyMatches=(value:unknown,cents:number)=>typeof value==='number'&&Number.isFinite(value)&&Math.round(value*100)===cents
 const matchesPlanPrice=(plan:{offerPriceCents:number,priceCents:number,previousOfferPriceCents?:readonly number[]},data:any)=>{
-  const matchedPrice=[plan.offerPriceCents,...(plan.previousOfferPriceCents||(plan.offerPriceCents===1901?[1201]:[]))].find(cents=>moneyMatches(data.baseAmount,cents)&&moneyMatches(data.offer?.price,cents))
+  const matchedPrice=[plan.offerPriceCents,...(plan.previousOfferPriceCents||[])].find(cents=>moneyMatches(data.baseAmount,cents)&&moneyMatches(data.offer?.price,cents))
   if(matchedPrice===undefined)return false
   const installment=data.smart_installment
   if(installment&&typeof installment==='object')return typeof data.amount==='number'&&Number.isFinite(data.amount)&&data.amount>0&&
@@ -950,7 +950,7 @@ export async function caktoRoute(req:IncomingMessage,res:ServerResponse,url:URL)
       target.searchParams.set('callback',await caktoStore().intent(raw,offer.id))
       json(res,201,{url:target.href});return true
     }
-    const plan=caktoOffers().find(x=>x.id===data.plan)
+    const plan=caktoOffers().find(x=>x.id===data.plan&&x.available)
     if(!plan){json(res,400,{error:'Escolha um plano válido.'});return true}
     let raw=walletFromRequest(req)
     if(!await caktoStore().hasWallet(raw))raw=await caktoStore().createWallet()

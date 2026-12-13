@@ -3,10 +3,10 @@ import {caktoReady,caktoUpgradeReady} from './cakto.ts'
 export const catalog = {
   currency:'BRL',
   benefitsStatus:'planned',
-  checkout:{provider:'cakto',enabled:false},
+  checkout:{provider:'cakto',enabled:false,upgradeEnabled:false},
   plans:[
     {
-      id:'pack_10',name:'Pacote 10',priceCents:899,offerPriceCents:800,billing:'one_time',
+      id:'pack_10',name:'Pacote 10',available:false,priceCents:899,offerPriceCents:800,billing:'one_time',
       credits:10,creditsExpire:false,lifetime:false,
       formats:['static','animated','sound'],maxAudioSeconds:10,
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,
@@ -22,13 +22,13 @@ export const catalog = {
       ],
     },
     {
-      id:'vip_lifetime',name:'VIP vitalício',priceCents:2000,offerPriceCents:1901,billing:'one_time',
+      id:'vip_lifetime',name:'VIP vitalício',available:true,priceCents:1300,offerPriceCents:1201,previousPriceCents:2000,previousOfferPriceCents:[1901],billing:'one_time',
       credits:null,creditsExpire:false,lifetime:true,
       formats:['static','animated','sound'],maxAudioSeconds:10,
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,
-      description:'Um pagamento para criar quantas figurinhas quiser.',
+      description:'Crie quantas figurinhas com áudio quiser. É ilimitado, para sempre.',
       features:[
-        'Figurinhas ilimitadas com som, sem som ou animadas',
+        'Quantas figurinhas com áudio você quiser',
         'Acesso vitalício — sem mensalidade',
         'Criação pelo site para Android e iPhone',
         'Efeitos: Esquilo, Estourado, Grave e 1.4x',
@@ -45,20 +45,22 @@ const escape=(text:string)=>text.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt
 export function renderPlanCatalog(){
   const enabled=caktoReady()
   const upgradeEnabled=caktoUpgradeReady()
-  const cards=catalog.plans.map(plan=>`<article class="plan-card${plan.lifetime?' plan-vip':''}" aria-labelledby="${plan.id}-title">
+  const cards=catalog.plans.filter(plan=>plan.available).map(plan=>`<article class="plan-card${plan.lifetime?' plan-vip plan-promo':''}" aria-labelledby="${plan.id}-title">
+    <div class="plan-promo-banner"><span>👑 Promoção por tempo limitado</span><strong>35% OFF</strong></div>
     <div class="plan-topline"><h3 id="${plan.id}-title">${escape(plan.name)}</h3><span class="plan-kind">${plan.lifetime?'Ilimitado':`${plan.credits} créditos`}</span></div>
     <p class="plan-description">${escape(plan.description)}</p>
+    <p class="plan-previous-price">De <s>R$ 20,00</s> por</p>
     <p class="plan-price">${new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(plan.priceCents/100)}</p>
     <p class="plan-payment">Pagamento único no PIX <span>taxa de serviço de R$ 0,99 incluída</span></p>
     <ul class="plan-features">${plan.features.map(feature=>`<li>${escape(feature)}</li>`).join('')}</ul>
-    <button type="button" class="plan-buy" data-plan="${plan.id}" ${enabled?'':'disabled'} aria-describedby="plans-status">${enabled?'Escolher '+escape(plan.name):'Compras em breve'}</button>
+    <button type="button" class="plan-buy" data-plan="${plan.id}" ${enabled?'':'disabled'} aria-describedby="plans-status">${enabled?'Quero criar sem limites por R$ 13':'Compras em breve'}</button>
   </article>`).join('')
   return `<section class="pricing" id="planos" aria-labelledby="plans-title">
-    <div class="pricing-heading"><div><h2 id="plans-title">Escolha seu jeito de criar.</h2><p>Uma criação grátis para experimentar. Um pacote com 10 créditos ou VIP ilimitado.</p></div><span class="pricing-tag">Pagamento único</span></div>
-    <p class="pricing-preview" id="plans-status" role="status">${enabled?'Pagamento seguro pelo checkout da Cakto. Após pagar, volte a esta página.':'O checkout da Cakto está sendo configurado. A primeira criação grátis pode ser ativada com a confirmação do WhatsApp.'}</p>
+    <div class="pricing-heading"><div><h2 id="plans-title">VIP vitalício: promoção por tempo limitado.</h2><p>Pague uma vez e crie quantas figurinhas com áudio quiser.</p></div><span class="pricing-tag">Pagamento único</span></div>
+    <p class="pricing-preview" id="plans-status" role="status">${enabled?'Pagamento seguro pelo checkout da Cakto. Seu acesso é liberado após a confirmação do pagamento.':'O checkout da Cakto está sendo configurado. A primeira criação grátis pode ser ativada com a confirmação do WhatsApp.'}</p>
     ${enabled?'<div class="billing-access"><details id="billing-restore-details"><summary>Inserir código de acesso</summary><form id="billing-restore"><label>Código privado de acesso <input name="code" autocomplete="off" required maxlength="64"></label><button type="submit">Recuperar acesso</button></form></details></div>':''}
-    <div class="pricing-grid">${cards}</div>
+    <div class="pricing-grid pricing-grid-promo">${cards}</div>
     ${upgradeEnabled?'<div class="billing-upgrade" id="billing-upgrade" hidden><div><strong>Já tem um pacote?</strong><p>Complete o upgrade para VIP vitalício. O valor mantém a diferença atual entre os planos; no PIX, total R$ 11,01 com a taxa de serviço. No cartão, o total pode variar.</p></div><button id="billing-upgrade-button" type="button">Fazer upgrade para VIP</button></div>':''}
-    <p class="pricing-note">${enabled?'A primeira criação é grátis após confirmar seu número no WhatsApp. Depois, cada criação concluída consome um crédito; o VIP é ilimitado.':'Uma criação grátis será liberada após confirmar seu número no WhatsApp.'} A reprodução de som depende da versão do WhatsApp.</p>
+    <p class="pricing-note">${enabled?'A primeira criação é grátis após confirmar seu número no WhatsApp. No VIP, a quantidade de criações é ilimitada, sem mensalidade.':'Uma criação grátis será liberada após confirmar seu número no WhatsApp.'} Cada figurinha pode ter até 10 segundos. No cartão e em parcelas, o total pode variar. A reprodução de som depende da versão do WhatsApp.</p>
   </section>`
 }

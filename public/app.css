@@ -178,3 +178,19 @@ body.has-free-trial-recovery{padding-bottom:calc(175px + env(safe-area-inset-bot
 @media(max-width:520px){.free-trial-phone-control{grid-template-columns:105px minmax(0,1fr);gap:7px}.free-trial-country-button{padding:9px 8px}.free-trial-country-picker{width:min(360px,calc(100vw - 70px))}}
 
 .creation-progress{margin-top:10px;width:min(100%,420px)}.creation-progress[hidden]{display:none}.creation-progress-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;color:var(--muted);font-size:12px;line-height:1.4}.creation-progress-heading>span:first-child{min-width:0}.creation-progress-value{display:inline-flex;align-items:baseline;gap:5px;flex:0 0 auto;color:#91f4b1;font-variant-numeric:tabular-nums}.creation-progress-value small{color:var(--muted);font-size:10px}.creation-progress-track{height:7px;overflow:hidden;border-radius:999px;background:#26332b;border:1px solid #33483a}.creation-progress-indicator{display:block;width:0;height:100%;border-radius:inherit;background:var(--green);transition:width .12s linear;will-change:width}
+
+/* Temporary lifetime promotion */
+.pricing-grid-promo{grid-template-columns:minmax(0,820px);justify-content:center}
+.plan-promo{position:relative;overflow:hidden;border:2px solid var(--green);border-radius:24px;padding:34px;background:#14251b;box-shadow:0 14px 48px #0005,0 0 0 6px #35dc7c0d}
+.plan-promo-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-34px -34px 26px;padding:16px 28px;background:var(--green);color:#082514;font-size:15px;font-weight:800}
+.plan-promo-banner strong{padding:6px 12px;border-radius:999px;background:#082514;color:#8cf5b4;white-space:nowrap;font-size:13px}
+.plan-promo .plan-topline h3{font-size:30px}
+.plan-promo .plan-kind{border-radius:999px}
+.plan-promo .plan-description{min-height:0;margin-top:14px;font-size:19px;line-height:1.55;color:#e7f7ec;max-width:560px}
+.plan-previous-price{margin-top:26px;color:#b5c5ba;font-size:16px}
+.plan-previous-price s{margin:0 4px;text-decoration-thickness:2px}
+.plan-promo .plan-price{margin:4px 0 10px;font-size:clamp(58px,7vw,78px);line-height:1.06;color:#7cf4a8;letter-spacing:-3px}
+.plan-promo .plan-features{grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 24px;margin-top:26px}
+.plan-promo .plan-features li:first-child{font-weight:800;color:#a5f4c1}
+.plan-promo .plan-buy{min-height:62px;font-size:18px;border-radius:15px;margin-top:8px}
+@media(max-width:600px){.plan-promo{padding:25px 22px;border-radius:20px}.plan-promo-banner{margin:-25px -22px 24px;padding:14px 18px;font-size:13px}.plan-promo-banner strong{font-size:12px;padding:5px 9px}.plan-promo .plan-topline h3{font-size:25px}.plan-promo .plan-description{font-size:17px}.plan-promo .plan-features{grid-template-columns:1fr;gap:12px}.plan-promo .plan-buy{font-size:16px}}

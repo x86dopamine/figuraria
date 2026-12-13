@@ -22,7 +22,7 @@ export const catalog = {
       ],
     },
     {
-      id:'vip_lifetime',name:'VIP vitalício',available:true,priceCents:1300,offerPriceCents:1201,previousPriceCents:2000,previousOfferPriceCents:[1901],billing:'one_time',
+      id:'vip_lifetime',name:'VIP vitalício',available:true,priceCents:1300,offerPriceCents:1201,previousPriceCents:2000,previousOfferPriceCents:[1901,901],billing:'one_time',
       credits:null,creditsExpire:false,lifetime:true,
       formats:['static','animated','sound'],maxAudioSeconds:10,
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,

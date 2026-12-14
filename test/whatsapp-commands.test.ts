@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {WhatsAppStickerCommands,liveStickerCommandEvent,stickerCommandAuthorJids} from '../src/whatsapp-commands.ts'
+import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from '../src/whatsapp-commands.ts'
 
 const phone='5511999999999',own=phone+'@s.whatsapp.net',peer='5511888888888@s.whatsapp.net'
 const stamp=()=>Math.floor(Date.now()/1000)
@@ -86,6 +86,23 @@ test('self-chat quoted own media retains its fromMe key for download',async()=>{
   await f.commands.handle(message,own,phone,true,[own])
   assert.equal(f.downloads[0].key.fromMe,true);assert.equal(f.downloads[0].key.id,'original')
   await f.commands.handle(msg('cancel','.cancelar'),own,phone,true,[own])
+})
+
+
+test('admin channel updates can use .som even when WhatsApp marks the newsletter event as not-from-me',async()=>{
+  const f=fixture()
+  const channel='0029VbDx0HH7NoZsxiZuib3B@newsletter'
+  const media={key:{id:'channel-video',fromMe:false,remoteJid:channel},message:{videoMessage:{caption:'.som',mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()}
+  assert.equal(liveNewsletterStickerCommandEvent(media,'append',Date.now()-1000),true)
+  assert.equal(liveNewsletterStickerCommandEvent(media,'append',Date.now()+1000_000),false)
+  assert.equal(f.commands.shouldInspect(media,channel,true),false,'newsletter commands stay opt-in')
+  assert.equal(f.commands.shouldInspect(media,channel,true,true),true)
+  assert.equal(await f.commands.handle(media,channel,'',true,[own],true),true)
+  assert.match(f.texts[0],/1 a 10 segundos/)
+  const duration={key:{id:'channel-duration',fromMe:false,remoteJid:channel},message:{conversation:'5'},messageTimestamp:stamp()}
+  assert.equal(await f.commands.handle(duration,channel,'',true,[own],true),true)
+  assert.equal(f.sends.length,1);assert.equal(f.sends[0].jid,channel);assert.equal(f.sends[0].seconds,5)
+  assert.deepEqual(f.sends[0].outputs.map((o:any)=>o.type),['sticker','audio'])
 })
 
 test('group and channel commands remain outside private command scope',()=>{

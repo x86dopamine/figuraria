@@ -80,6 +80,15 @@ export function liveStickerCommandEvent(message:any,eventType:string,connectedAt
   return Number.isFinite(sentAt)&&sentAt>=connectedAt-5000&&sentAt<=now+300_000
 }
 
+export function liveNewsletterStickerCommandEvent(message:any,eventType:string,connectedAt:number,now=Date.now()){
+  if(!message?.key?.remoteJid?.endsWith('@newsletter'))return false
+  if(eventType!=='notify'&&eventType!=='append')return false
+  const raw=message.messageTimestamp
+  const seconds=typeof raw==='number'||typeof raw==='string'?Number(raw):typeof raw?.toNumber==='function'?Number(raw.toNumber()):NaN
+  const sentAt=seconds*1000
+  return Number.isFinite(sentAt)&&sentAt>=connectedAt-5000&&sentAt<=now+300_000
+}
+
 export class WhatsAppStickerCommands{
   private pending=new Map<string,Pending>()
   private recentMedia=new Map<string,RecentMedia>()
@@ -95,22 +104,27 @@ export class WhatsAppStickerCommands{
     this.outgoing.set(messageId,Date.now())
   }
   isOutgoing(messageId:string){return this.outgoing.has(messageId)}
-  hasMedia(message:any,jid:string,live:boolean){
-    return live&&(jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid'))&&Boolean(descriptor(contentOf(message)))
+  hasMedia(message:any,jid:string,live:boolean,allowNewsletter=false){
+    const privateChat=jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid')
+    const ownChannel=allowNewsletter&&jid.endsWith('@newsletter')
+    return live&&(privateChat||ownChannel)&&Boolean(descriptor(contentOf(message)))
   }
-  async rememberMedia(message:any,jid:string,phone:string,live:boolean,ownJids:string[]){
-    if(!this.hasMedia(message,jid,live)||!phone)return false
+  async rememberMedia(message:any,jid:string,phone:string,live:boolean,ownJids:string[],allowNewsletter=false){
+    const trustedNewsletterAdmin=allowNewsletter&&jid.endsWith('@newsletter')
+    if(!this.hasMedia(message,jid,live,allowNewsletter)||!phone&&!trustedNewsletterAdmin)return false
     const media=descriptor(contentOf(message))!
     if(media.size>maxInput)return false
-    if(!isOwnAccountMessage(message,phone,ownJids)&&!await this.dependencies.allowed(phone))return false
-    const key=jid+'\0'+phone,now=Date.now()
+    if(!trustedNewsletterAdmin&&!isOwnAccountMessage(message,phone,ownJids)&&!await this.dependencies.allowed(phone))return false
+    const key=jid+'\0'+(trustedNewsletterAdmin?'channel-admin':phone),now=Date.now()
     for(const [entry,value] of this.recentMedia)if(value.expires<=now)this.recentMedia.delete(entry)
     if(this.recentMedia.size>=50&&!this.recentMedia.has(key))this.recentMedia.delete(this.recentMedia.keys().next().value!)
     this.recentMedia.set(key,{envelope:message,media,expires:now+120_000})
     return true
   }
-  shouldInspect(message:any,jid:string,live:boolean){
-    if(!live||!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid'))return false
+  shouldInspect(message:any,jid:string,live:boolean,allowNewsletter=false){
+    const privateChat=jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid')
+    const ownChannel=allowNewsletter&&jid.endsWith('@newsletter')
+    if(!live||!privateChat&&!ownChannel)return false
     if(this.isOutgoing(String(message?.key?.id||'')))return false
     const text=messageText(message),command=commandPattern.test(text)
     const pending=[...this.pending.keys()].some(key=>key.startsWith(jid+'\0'))
@@ -118,12 +132,13 @@ export class WhatsAppStickerCommands{
     if(message?.key?.fromMe&&!command&&!/^\d+$/.test(text))return false
     return command||pending
   }
-  async handle(message:any,jid:string,phone:string,live:boolean,ownJids:string[]):Promise<boolean>{
-    if(!this.shouldInspect(message,jid,live)||!phone)return false
+  async handle(message:any,jid:string,phone:string,live:boolean,ownJids:string[],allowNewsletter=false):Promise<boolean>{
+    const trustedNewsletterAdmin=allowNewsletter&&jid.endsWith('@newsletter')
+    if(!this.shouldInspect(message,jid,live,allowNewsletter)||!phone&&!trustedNewsletterAdmin)return false
     const text=messageText(message),match=commandPattern.exec(text)
-    const key=jid+'\0'+phone,pending=this.pending.get(key)
+    const key=jid+'\0'+(trustedNewsletterAdmin?'channel-admin':phone),pending=this.pending.get(key)
     if(!match&&!pending)return false
-    if(!isOwnAccountMessage(message,phone,ownJids)&&!await this.dependencies.allowed(phone))return false
+    if(!trustedNewsletterAdmin&&!isOwnAccountMessage(message,phone,ownJids)&&!await this.dependencies.allowed(phone))return false
     const messageId=String(message?.key?.id||'')
     if(messageId&&this.processed.has(messageId))return true
     if(messageId){

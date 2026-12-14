@@ -11,7 +11,7 @@ import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.t
 import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
 import {convertMedia,prepareSoundStickerImage,type MediaOutput} from './media.ts'
 import {listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
-import {WhatsAppStickerCommands,liveStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
+import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
@@ -306,16 +306,17 @@ async function downloadNewsletterMedia(media:any,maxBytes:number,label:string):P
   if(!actualHash.equals(expectedHash))throw Error('O SHA-256 da mídia do canal não confere.')
   return mediaBuffer
 }
-async function downloadChannelMedia(sock:Socket,message:any,media:any,type:'sticker'|'audio',maxBytes:number):Promise<Buffer>{
+async function downloadChannelMedia(sock:Socket,message:any,media:any,type:'sticker'|'audio'|'image'|'video',maxBytes:number):Promise<Buffer>{
+  const label=type==='audio'?'Áudio':type==='sticker'?'Figurinha':type==='video'?'Vídeo':'Imagem'
   const mediaKey=channelBytes(media?.mediaKey)
-  if(!mediaKey?.length)return downloadNewsletterMedia(media,maxBytes,type==='audio'?'Áudio':'Figurinha')
+  if(!mediaKey?.length)return downloadNewsletterMedia(media,maxBytes,label)
   const mediaContent={...media,mediaKey,url:typeof media.url==='string'&&media.url?media.url:'https://mmg.whatsapp.net'}
   const envelope={key:message.key,message:{[`${type}Message`]:mediaContent},messageTimestamp:message.messageTimestamp}
   const downloaded=await downloadMediaMessage(envelope as any,'buffer',{},{
     logger,reuploadRequest:(value:any)=>sock.updateMediaMessage(value)
   }) as Buffer
   const mediaBuffer=Buffer.isBuffer(downloaded)?downloaded:Buffer.from(downloaded)
-  if(mediaBuffer.length>maxBytes)throw Error(`${type==='audio'?'Áudio':'Figurinha'} excede o limite: ${mediaBuffer.length} bytes (máximo ${maxBytes}).`)
+  if(mediaBuffer.length>maxBytes)throw Error(`${label} excede o limite: ${mediaBuffer.length} bytes (máximo ${maxBytes}).`)
   return mediaBuffer
 }
 
@@ -334,6 +335,8 @@ export class LocalWhatsApp {
   private deadline?:ReturnType<typeof setTimeout>
   private lastPairing=0
   private channelCache?:{until:number,status:ChannelPublishingStatus}
+  private manualStickerChannelCache?:{until:number,jid:string,allowed:boolean}
+  private manualStickerRefresh?:ReturnType<typeof setInterval>
   private channelUpdates=new Map<string,{until:number}>()
   private channelUpdateTasks=new Map<string,Promise<void>>()
   private mirrorSourceChannels=new Map<string,string>()
@@ -403,20 +406,40 @@ export class LocalWhatsApp {
       allowed:async phone=>(await this.getCommandPhones()).includes(phone),
       download:async(envelope,media)=>{
         const sock=this.requireSocket()
+        if(String(envelope?.key?.remoteJid||'').endsWith('@newsletter')){
+          const type=media.kind==='video'?'video':'image'
+          const content=normalizeMessageContent(envelope.message)?.[`${type}Message`]
+          if(!content)throw Error('Não consegui localizar a mídia da atualização do canal.')
+          const bytes=await downloadChannelMedia(sock,envelope,content,type,16*1024*1024)
+          return {...media,bytes}
+        }
         const bytes=await downloadMediaMessage(envelope as any,'buffer',{},{
           logger,reuploadRequest:(value:any)=>sock.updateMediaMessage(value)
         }) as Uint8Array
         return {...media,bytes:Buffer.from(bytes)}
       },
       send:async(jid,outputs,seconds)=>{
-        const sock=this.requireSocket(),content=await this.prepareCommand(outputs,seconds)
-        const messageId=generateMessageIDV2(sock.user?.id)
+        const sock=this.requireSocket(),messageId=generateMessageIDV2(sock.user?.id)
         this.stickerCommands.trackOutgoing(messageId)
+        if(jid.endsWith('@newsletter')){
+          if(!await this.isManualStickerChannel(sock,jid))throw Error('Só posso publicar no canal Figuraria quando a conta conectada for administradora.')
+          const sticker=outputs.find(output=>output.type==='sticker')
+          if(!sticker)throw Error('A conversão não produziu uma figurinha.')
+          const audio=outputs.find(output=>output.type==='audio')
+          await this.publishStickerToChannel(sticker.bytes,jid,messageId,audio?.bytes,seconds)
+          return
+        }
+        const content=await this.prepareCommand(outputs,seconds)
         await sock.relayMessage(jid,content as any,{messageId})
       },
       sendText:async(jid,text)=>{
         const sock=this.requireSocket(),messageId=generateMessageIDV2(sock.user?.id)
         this.stickerCommands.trackOutgoing(messageId)
+        if(jid.endsWith('@newsletter')){
+          if(!await this.isManualStickerChannel(sock,jid))throw Error('Só posso responder no canal Figuraria quando a conta conectada for administradora.')
+          await this.publishTextToChannel(text,jid,messageId)
+          return
+        }
         await sock.sendMessage(jid,{text},{messageId})
       },
       report:error=>console.warn('[comandos] Falha ao criar figurinha:',error instanceof Error?error.message:'erro desconhecido')
@@ -494,6 +517,48 @@ export class LocalWhatsApp {
     }
     return [...new Set([pnJid,recipient.jid||'',jid].filter((value):value is string=>Boolean(value)))]
   }
+  private async initializeManualStickerChannel(sock:Socket){
+    const invite=channelInviteCode()
+    if(!invite||sock!==this.socket||this.state.state!=='connected'||this.state.paused)return
+    try{
+      const metadata=await sock.newsletterMetadata('invite',invite) as any
+      const jid=typeof metadata?.id==='string'?metadata.id:''
+      const role=typeof metadata?.viewer_metadata?.role==='string'?metadata.viewer_metadata.role.trim().toUpperCase():''
+      const allowed=Boolean(jid.endsWith('@newsletter')&&channelCanPublish(role))
+      this.manualStickerChannelCache={until:Date.now()+15_000,jid,allowed}
+      if(allowed){
+        await this.ensureChannelUpdates(sock,jid)
+        if(!this.manualStickerRefresh){
+          this.manualStickerRefresh=setInterval(()=>{
+            if(sock===this.socket&&this.state.state==='connected'&&!this.state.paused)
+              void this.initializeManualStickerChannel(sock)
+          },60_000)
+          this.manualStickerRefresh.unref?.()
+        }
+        console.info('[comandos] Canal Figuraria inscrito para comandos manuais do administrador.')
+      }
+    }catch(error){console.warn('[comandos] Não foi possível preparar comandos no canal Figuraria:',describeChannelError(error))}
+  }
+  private async isManualStickerChannel(sock:Socket,jid:string){
+    if(!jid.endsWith('@newsletter')||sock!==this.socket||this.state.state!=='connected'||this.state.paused)return false
+    const now=Date.now(),cached=this.manualStickerChannelCache
+    if(cached&&cached.until>now)return cached.allowed&&cached.jid===jid
+    const invite=channelInviteCode()
+    if(!invite)return false
+    try{
+      const metadata=await sock.newsletterMetadata('invite',invite) as any
+      const targetJid=typeof metadata?.id==='string'?metadata.id:''
+      const role=typeof metadata?.viewer_metadata?.role==='string'?metadata.viewer_metadata.role.trim().toUpperCase():''
+      const allowed=targetJid===jid&&channelCanPublish(role)
+      this.manualStickerChannelCache={until:now+15_000,jid:targetJid,allowed}
+      if(allowed)await this.ensureChannelUpdates(sock,jid)
+      return allowed
+    }catch(error){
+      this.manualStickerChannelCache={until:now+5_000,jid:'',allowed:false}
+      console.warn('[comandos] Não foi possível validar o canal Figuraria:',describeChannelError(error))
+      return false
+    }
+  }
   async channelStatus():Promise<ChannelPublishingStatus>{
     if(!channelAutomationEnabled)return {canPublish:false,canAttempt:false,role:'DISABLED',state:'disabled'}
     const invite=channelInviteCode()
@@ -548,6 +613,9 @@ export class LocalWhatsApp {
   }
   private resetChannelMirrorSession(){
     clearInterval(this.mirrorRefresh)
+    clearInterval(this.manualStickerRefresh)
+    this.manualStickerRefresh=undefined
+    this.manualStickerChannelCache=undefined
     this.mirrorRefresh=undefined
     this.channelUpdates.clear()
     this.channelUpdateTasks.clear()
@@ -901,6 +969,7 @@ export class LocalWhatsApp {
         const phone=jidNormalizedUser(sock.user!.id).split('@')[0]
         this.state={...this.state,state:'connected',phone,code:'',message:'Número do serviço conectado. Pedidos válidos serão atendidos.'}
         void this.startChannelMirror(sock).catch(error=>console.warn(`[espelhamento] Não foi possível iniciar a sincronização dos canais: ${describeChannelError(error)}`))
+        void this.initializeManualStickerChannel(sock)
       }
       if(update.connection==='close'){
         clearTimeout(this.deadline);this.socket=null;this.resetChannelMirrorSession()
@@ -922,18 +991,34 @@ export class LocalWhatsApp {
         if(!jid||!message.key.id)continue
         const content=normalizeMessageContent(message.message)
         if(jid.endsWith('@newsletter')){
+          if(this.stickerCommands.isOutgoing(message.key.id))continue
           const sticker=stickerContentOf(message)
           const sentAt=Number(message.messageTimestamp)*1000
           const recent=Number.isFinite(sentAt)&&sentAt>Date.now()-30*60_000&&sentAt<=Date.now()+5*60_000
           if(sticker?.audioMessage&&recent&&this.mirrorSourceChannels.has(jid)){
-            void this.enqueueMirrorSticker(sock,jid,`${jid}:${message.key.id}`,message)
-              .catch(error=>console.warn(`[espelhamento] Falha ao enfileirar uma nova figurinha de ${jid}: ${describeChannelError(error)}`))
+            void this.enqueueMirrorSticker(sock,jid,jid+':'+message.key.id,message)
+              .catch(()=>console.warn('[espelhamento] Falha ao enfileirar uma figurinha recebida.'))
           }else if(recent&&sticker?.audioMessage){
             void caktoStore().isChannelMirrorPost(message.key.id).then(mirrored=>{
               if(mirrored)return
               console.info('[canal] Figurinha recebida em uma atualização do canal.')
               return this.queueChannelPromo(jid,message.key.id)
-            }).catch(error=>console.warn(`[canal] Falha ao enfileirar a divulgação: ${describeChannelError(error)}`))
+            }).catch(error=>console.warn('[canal] Falha ao enfileirar divulgação:',describeChannelError(error)))
+          }
+          const channelLive=liveNewsletterStickerCommandEvent(message,event.type,ownCommandsSince)
+          if(channelLive){
+            void this.isManualStickerChannel(sock,jid).then(allowed=>{
+              if(!allowed||sock!==this.socket)return
+              if(this.stickerCommands.hasMedia(message,jid,channelLive,true)){
+                void this.stickerCommands.rememberMedia(message,jid,'',channelLive,self,true)
+                  .catch(()=>console.warn('[comandos] Não foi possível vincular a mídia do canal.'))
+              }
+              if(this.stickerCommands.shouldInspect(message,jid,channelLive,true)){
+                console.info('[comandos] Comando de administrador reconhecido no canal Figuraria.')
+                void this.stickerCommands.handle(message,jid,'',channelLive,self,true)
+                  .catch(error=>console.warn('[comandos] Falha ao processar comando do canal:',error instanceof Error?error.message:'erro desconhecido'))
+              }
+            }).catch(error=>console.warn('[comandos] Não foi possível validar a atualização do canal:',error instanceof Error?error.message:'erro desconhecido'))
           }
           continue
         }

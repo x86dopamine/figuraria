@@ -11,6 +11,8 @@ const MAX_DURATION_SECONDS = 60
 const MAX_IMPORTS = 2
 const activeClients = new Set<string>()
 const recentImports = new Map<string, number[]>()
+const activeWhatsAppDownloads = new Set<string>()
+const recentWhatsAppDownloads = new Map<string, number[]>()
 const mimeByExtension: Record<string, string> = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm',
   '.mov': 'video/quicktime',
@@ -130,7 +132,9 @@ async function probeDuration(file: string, directory: string): Promise<number> {
   return duration
 }
 
-async function importTikTok(url: string, res: ServerResponse, directory: string) {
+type TikTokDownload={bytes:Buffer,mime:string,duration:number}
+
+async function downloadTikTokFile(url:string,directory:string,noWatermark=false):Promise<TikTokDownload>{
   const ytdlp = process.env.YT_DLP_BIN || 'yt-dlp'
   const common = ['--no-config', '--no-update', '--no-playlist', '--no-warnings', '--no-progress', '--socket-timeout', '10', '--no-cache-dir']
   let metadata: { duration?: unknown; filesize?: unknown; filesize_approx?: unknown; _type?: unknown }
@@ -151,9 +155,12 @@ async function importTikTok(url: string, res: ServerResponse, directory: string)
   if (Number.isFinite(estimatedSize) && estimatedSize > MAX_FILE_BYTES) throw new Error('too-large')
 
   const outputTemplate = join(directory, 'video.%(ext)s')
+  const format = noWatermark
+    ? 'best[ext=mp4][vcodec*=h264][format_note!*=watermarked]/best[ext=mp4][format_note!*=watermarked]/best[format_note!*=watermarked]'
+    : 'best[ext=mp4]/best'
   try {
     await runCommand(ytdlp, [
-      ...common, '--format', 'best[ext=mp4]/best', '--merge-output-format', 'mp4',
+      ...common, '--format', format, '--merge-output-format', 'mp4',
       '--max-filesize', '16M', '--no-write-info-json', '--no-write-thumbnail', '--no-write-subs',
       '--no-write-comments', '--output', outputTemplate, url,
     ], { cwd: directory, timeoutMs: 45_000, maxDirectoryBytes: MAX_FILE_BYTES })
@@ -170,16 +177,61 @@ async function importTikTok(url: string, res: ServerResponse, directory: string)
   if (!details.size || details.size > MAX_FILE_BYTES) throw new Error('too-large')
   const duration = await probeDuration(file, directory)
   if (duration > MAX_DURATION_SECONDS) throw new Error('duration-too-long')
-
   const bytes = await readFile(file)
+  return {bytes,mime:mimeByExtension[extname(candidate.name).toLowerCase()],duration}
+}
+
+async function importTikTok(url: string, res: ServerResponse, directory: string) {
+  const video=await downloadTikTokFile(url,directory)
   res.writeHead(200, {
-    'Content-Type': mimeByExtension[extname(candidate.name).toLowerCase()],
-    'Content-Length': String(bytes.length),
+    'Content-Type': video.mime,
+    'Content-Length': String(video.bytes.length),
     'X-Content-Type-Options': 'nosniff',
-    'X-Video-Duration': String(duration),
+    'X-Video-Duration': String(video.duration),
     'Cache-Control': 'no-store',
   })
-  res.end(bytes)
+  res.end(video.bytes)
+}
+
+export function findTikTokUrl(value:string):string|undefined{
+  if(typeof value!=='string'||value.length>8_000)return
+  const normalizedText=value.split(String.fromCharCode(10)).join(' ').split(String.fromCharCode(13)).join(' ').split(String.fromCharCode(9)).join(' ')
+  for(const raw of normalizedText.split(' ')){
+    let candidate=raw.trim()
+    while(candidate&&'([{<'.includes(candidate[0]))candidate=candidate.slice(1)
+    while(candidate&&'),.;!?}]>'.includes(candidate[candidate.length-1]))candidate=candidate.slice(0,-1)
+    if(!candidate.toLowerCase().startsWith('https://'))continue
+    const normalized=normalizeTikTokUrl(candidate)
+    if(normalized)return normalized
+  }
+}
+
+export async function downloadTikTokVideo(value:string,requester:string):Promise<TikTokDownload>{
+  const url=normalizeTikTokUrl(value)
+  if(!url)throw new Error('invalid-url')
+  const actor=Array.from(requester).filter(char=>char>='0'&&char<='9').join('')
+  if(actor.length<8||actor.length>15||actor[0]==='0')throw new Error('forbidden')
+  const now=Date.now()
+  const recent=(recentWhatsAppDownloads.get(actor)||[]).filter(time=>now-time<60_000)
+  if(recent.length>=4)throw new Error('rate-limited')
+  if(activeWhatsAppDownloads.has(actor)||activeImports>=MAX_IMPORTS)throw new Error('busy')
+  if(recentWhatsAppDownloads.size>=2_000&&!recentWhatsAppDownloads.has(actor)){
+    const oldest=recentWhatsAppDownloads.keys().next().value
+    if(oldest)recentWhatsAppDownloads.delete(oldest)
+  }
+  recent.push(now)
+  recentWhatsAppDownloads.set(actor,recent)
+  activeWhatsAppDownloads.add(actor)
+  activeImports++
+  let directory:string|undefined
+  try{
+    directory=await mkdtemp(join(tmpdir(),'figuraria-tiktok-whatsapp-'))
+    return await downloadTikTokFile(url,directory,true)
+  }finally{
+    if(directory)await rm(directory,{recursive:true,force:true}).catch(()=>undefined)
+    activeWhatsAppDownloads.delete(actor)
+    activeImports=Math.max(0,activeImports-1)
+  }
 }
 
 export async function tiktokRoute(req: IncomingMessage, res: ServerResponse, url: URL) {

@@ -13,6 +13,7 @@ import {convertMedia,prepareSoundStickerImage,type MediaOutput} from './media.ts
 import {listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
 import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
+import {downloadTikTokVideo,findTikTokUrl} from './tiktok.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 // Automatic channel processing was disabled by the owner; keep it off across redeploys.
@@ -337,6 +338,7 @@ export class LocalWhatsApp {
   private channelCache?:{until:number,status:ChannelPublishingStatus}
   private manualStickerChannelCache?:{until:number,jid:string,allowed:boolean}
   private manualStickerRefresh?:ReturnType<typeof setInterval>
+  private tiktokRequestIds=new Map<string,number>()
   private channelUpdates=new Map<string,{until:number}>()
   private channelUpdateTasks=new Map<string,Promise<void>>()
   private mirrorSourceChannels=new Map<string,string>()
@@ -462,6 +464,46 @@ export class LocalWhatsApp {
       }
     }
     return ''
+  }
+  private claimTikTokRequest(jid:string,id:string){
+    const now=Date.now()
+    for(const [key,expires] of this.tiktokRequestIds)if(expires<=now)this.tiktokRequestIds.delete(key)
+    const requestKey=jid+'\\0'+id
+    if(this.tiktokRequestIds.has(requestKey))return false
+    if(this.tiktokRequestIds.size>=2_000)this.tiktokRequestIds.delete(this.tiktokRequestIds.keys().next().value!)
+    this.tiktokRequestIds.set(requestKey,now+10*60_000)
+    return true
+  }
+  private async handleTikTokLink(sock:Socket,jid:string,phone:string,url:string){
+    if(!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid'))return
+    if(sock!==this.socket||this.state.state!=='connected'||this.state.paused)return
+    if(!phone||!(await this.getCommandPhones()).includes(phone))return
+    const sendText=async(text:string)=>{
+      if(sock!==this.socket||this.state.state!=='connected')return
+      const messageId=generateMessageIDV2(sock.user?.id)
+      this.stickerCommands.trackOutgoing(messageId)
+      await sock.sendMessage(jid,{text},{messageId})
+    }
+    try{
+      await sendText('⏬ Recebi o link! Baixando o vídeo do TikTok sem marca d’água…')
+      const video=await downloadTikTokVideo(url,phone)
+      if(sock!==this.socket||this.state.state!=='connected')return
+      const messageId=generateMessageIDV2(sock.user?.id)
+      this.stickerCommands.trackOutgoing(messageId)
+      await sock.sendMessage(jid,{video:video.bytes,mimetype:video.mime,caption:'🎬 Vídeo do TikTok pronto.'},{messageId})
+    }catch(error){
+      if(sock!==this.socket||this.state.state!=='connected')return
+      const reason=error instanceof Error?error.message:'unavailable'
+      const message=reason==='duration-too-long'?'Esse vídeo passa de 1 minuto. Envie um vídeo do TikTok de até 60 segundos.'
+        :reason==='duration-unknown'?'Não consegui confirmar a duração desse vídeo do TikTok.'
+        :reason==='too-large'?'Esse vídeo ultrapassa 16 MB, o limite para envio pelo bot.'
+        :reason==='busy'?'O importador está ocupado. Tente novamente em alguns segundos.'
+        :reason==='rate-limited'?'Você já pediu vários vídeos. Aguarde um minuto para enviar outro link.'
+        :reason==='timeout'?'O TikTok demorou para liberar o vídeo. Tente novamente em instantes.'
+        :'Não consegui baixar uma versão sem marca d’água. Confira se o vídeo é público e tente outro link.'
+      console.warn('[TikTok] Falha ao baixar vídeo para um número autorizado:',reason)
+      await sendText(message).catch(()=>undefined)
+    }
   }
   private async orderSenderPhone(order:Order){
     let key:any={}
@@ -1024,6 +1066,14 @@ export class LocalWhatsApp {
         }
         if(message.key.fromMe){
           if(this.stickerCommands.isOutgoing(message.key.id))continue
+          if(self.includes(jid)&&event.type==='notify'){
+            const selfUrl=findTikTokUrl(String(content?.conversation||content?.extendedTextMessage?.text||''))
+            if(selfUrl&&this.claimTikTokRequest(jid,message.key.id)){
+              void this.senderPhone(...stickerCommandAuthorJids(message,self)).then(phone=>this.handleTikTokLink(sock,jid,phone,selfUrl))
+                .catch(error=>console.warn('[TikTok] Não foi possível identificar o remetente do link:',error instanceof Error?error.message:'erro desconhecido'))
+              continue
+            }
+          }
           const live=liveStickerCommandEvent(message,event.type,ownCommandsSince)
           if(this.stickerCommands.hasMedia(message,jid,live)){
             const author=stickerCommandAuthorJids(message,self)
@@ -1039,6 +1089,15 @@ export class LocalWhatsApp {
             continue
           }
           if(!self.includes(jid)&&!this.orders.isServiceMessage(message.key.id))this.flow.activity(jid,Number(message.messageTimestamp))
+          continue
+        }
+        const incomingText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||content?.videoMessage?.caption||''
+        const tiktokUrl=findTikTokUrl(String(incomingText))
+        if(tiktokUrl&&(jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid'))&&event.type==='notify'){
+          if(this.claimTikTokRequest(jid,message.key.id)){
+            void this.senderPhone(jid,message.key.remoteJidAlt||'').then(phone=>this.handleTikTokLink(sock,jid,phone,tiktokUrl))
+              .catch(error=>console.warn('[TikTok] Não foi possível identificar o remetente do link:',error instanceof Error?error.message:'erro desconhecido'))
+          }
           continue
         }
         if(this.stickerCommands.hasMedia(message,jid,event.type==='notify')){

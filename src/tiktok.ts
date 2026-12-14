@@ -132,7 +132,9 @@ async function probeDuration(file: string, directory: string): Promise<number> {
   return duration
 }
 
-type TikTokDownload={bytes:Buffer,mime:stringconst tikTokMediaDomains = [
+type TikTokDownload={bytes:Buffer,mime:string,duration:number}
+
+const tikTokMediaDomains = [
   'tikwm.com', 'tiktok.com', 'tiktokcdn.com', 'tiktokv.com', 'byteoversea.com',
   'ibytedtos.com', 'bytefcdn-oversea.com', 'bytefcdn-ttpeu.com', 'bytefcdn.com',
 ]
@@ -392,7 +394,7 @@ export async function downloadTikTokVideo(value:string,requester:string):Promise
   let directory:string|undefined
   try{
     directory=await mkdtemp(join(tmpdir(),'figuraria-tiktok-whatsapp-'))
-    return await downloadTikTokFile(url,directory)
+    return await downloadTikTokFile(url,directory,true)
   }finally{
     if(directory)await rm(directory,{recursive:true,force:true}).catch(()=>undefined)
     activeWhatsAppDownloads.delete(actor)

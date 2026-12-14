@@ -152,7 +152,7 @@ export class WhatsAppStickerCommands{
     }
     if(active&&!match){
       const duration=Number(text)
-      const max=10
+      const max=active.command==='som'?10:15
       if(!/^\d+$/.test(text)||!Number.isInteger(duration)||duration<1||duration>max){
         await this.safeText(jid,`Digite um número inteiro de 1 a ${max} segundos. Para cancelar, envie .cancelar.`);return true
       }
@@ -191,7 +191,7 @@ export class WhatsAppStickerCommands{
       pending.timer.unref?.()
       const previous=this.pending.get(key);if(previous)clearTimeout(previous.timer)
       this.pending.set(key,pending)
-      const max=10
+      const max=selected==='som'?10:15
       await this.safeText(jid,`Digite um tempo de 1 a ${max} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.`)
       return true
     }catch(error){

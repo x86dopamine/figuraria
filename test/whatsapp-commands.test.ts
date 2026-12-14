@@ -105,6 +105,16 @@ test('admin channel updates can use .som even when WhatsApp marks the newsletter
   assert.deepEqual(f.sends[0].outputs.map((o:any)=>o.type),['sticker','audio'])
 })
 
+
+test('animated commands accept up to 15 seconds while sound commands stay capped at 10',async()=>{
+  const f=fixture()
+  const animated={...video('animated',own),message:{videoMessage:{caption:'.animada',mimetype:'video/mp4',fileLength:5}}}
+  assert.equal(await f.commands.handle(animated,own,phone,true,[own]),true)
+  assert.match(f.texts[0],/1 a 15 segundos/)
+  assert.equal(await f.commands.handle(msg('animated-duration','15',true,own),own,phone,true,[own]),true)
+  assert.equal(f.sends[0].seconds,15)
+})
+
 test('group and channel commands remain outside private command scope',()=>{
   const f=fixture()
   assert.equal(f.commands.shouldInspect(video('group','123@g.us'),'123@g.us',true),false)

@@ -346,8 +346,6 @@ async function downloadTikTokFile(url: string, directory: string): Promise<TikTo
     throw fallbackError
   }
 }
-ase()],duration}
-}
 
 async function importTikTok(url: string, res: ServerResponse, directory: string) {
   const video=await downloadTikTokFile(url,directory)

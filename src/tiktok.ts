@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { spawn } from 'node:child_process'
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { clientAddress } from './client-address.ts'
@@ -132,9 +132,155 @@ async function probeDuration(file: string, directory: string): Promise<number> {
   return duration
 }
 
-type TikTokDownload={bytes:Buffer,mime:string,duration:number}
+type TikTokDownload={bytes:Buffer,mime:stringconst tikTokMediaDomains = [
+  'tikwm.com', 'tiktok.com', 'tiktokcdn.com', 'tiktokv.com', 'byteoversea.com',
+  'ibytedtos.com', 'bytefcdn-oversea.com', 'bytefcdn-ttpeu.com', 'bytefcdn.com',
+]
 
-async function downloadTikTokFile(url:string,directory:string,noWatermark=false):Promise<TikTokDownload>{
+function isTikTokMediaHost(hostname: string): boolean {
+  const host = hostname.toLowerCase()
+  return tikTokMediaDomains.some(domain => host === domain || host.endsWith('.' + domain))
+}
+
+async function fetchTikWMData(url: string): Promise<any> {
+  let endpoint = new URL('https://www.tikwm.com/api/')
+  endpoint.searchParams.set('url', url)
+  endpoint.searchParams.set('hd', '1')
+  for (let redirects = 0; redirects <= 4; redirects++) {
+    if (endpoint.protocol !== 'https:' || !isTikTokMediaHost(endpoint.hostname) ||
+        endpoint.hostname !== 'www.tikwm.com' && endpoint.hostname !== 'tikwm.com' ||
+        endpoint.username || endpoint.password || (endpoint.port && endpoint.port !== '443')) {
+      throw new Error('unavailable')
+    }
+    const response = await fetch(endpoint, {
+      redirect: 'manual',
+      headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 Figuraria/1.0' },
+      signal: AbortSignal.timeout(15_000),
+    })
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get('location')
+      if (!location || redirects === 4) throw new Error('unavailable')
+      endpoint = new URL(location, endpoint)
+      continue
+    }
+    if (!response.ok) throw new Error('unavailable')
+    const contentLength = Number(response.headers.get('content-length') || 0)
+    if (Number.isFinite(contentLength) && contentLength > 1024 * 1024) throw new Error('unavailable')
+    const body = await response.text()
+    if (body.length > 1024 * 1024) throw new Error('unavailable')
+    const result = JSON.parse(body)
+    if (Number(result?.code) !== 0 || !result?.data || Array.isArray(result.data.images) && result.data.images.length) {
+      throw new Error('unavailable')
+    }
+    return result.data
+  }
+  throw new Error('unavailable')
+}
+
+async function downloadTikWMVideo(url: string, directory: string): Promise<TikTokDownload> {
+  let data: any
+  try {
+    data = await fetchTikWMData(url)
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new Error('timeout')
+    }
+    throw new Error('unavailable')
+  }
+
+  const reportedDuration = Number(data.duration)
+  if (Number.isFinite(reportedDuration) && reportedDuration > MAX_DURATION_SECONDS) {
+    throw new Error('duration-too-long')
+  }
+  const candidates = [
+    { url: data.hdplay, size: Number(data.hd_size) },
+    { url: data.play, size: Number(data.size) },
+  ].filter((candidate, index, all) =>
+    typeof candidate.url === 'string' && candidate.url.length <= 4096 &&
+    candidate.url.startsWith('https://') &&
+    all.findIndex(other => other.url === candidate.url) === index &&
+    (!Number.isFinite(candidate.size) || candidate.size <= MAX_FILE_BYTES)
+  )
+  if (!candidates.length && (data.hdplay || data.play)) throw new Error('too-large')
+  if (!candidates.length) throw new Error('unavailable')
+
+  let bytes: Buffer | undefined
+  for (const candidate of candidates) {
+    let mediaURL: URL
+    try { mediaURL = new URL(candidate.url) } catch { continue }
+    for (let redirects = 0; redirects <= 5; redirects++) {
+      if (mediaURL.protocol !== 'https:' || !isTikTokMediaHost(mediaURL.hostname) ||
+          mediaURL.username || mediaURL.password || (mediaURL.port && mediaURL.port !== '443')) {
+        throw new Error('unavailable')
+      }
+      const response = await fetch(mediaURL, {
+        redirect: 'manual',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 Figuraria/1.0',
+          Referer: 'https://www.tikwm.com/',
+        },
+        signal: AbortSignal.timeout(30_000),
+      })
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        const location = response.headers.get('location')
+        if (!location || redirects === 5) throw new Error('unavailable')
+        mediaURL = new URL(location, mediaURL)
+        continue
+      }
+      if (!response.ok || !response.body) throw new Error('unavailable')
+      const contentType = (response.headers.get('content-type') || '').toLowerCase()
+      if (contentType && !contentType.startsWith('video/') &&
+          !contentType.includes('application/octet-stream') &&
+          !contentType.includes('binary/octet-stream')) {
+        throw new Error('unavailable')
+      }
+      const declaredSize = Number(response.headers.get('content-length') || 0)
+      if (Number.isFinite(declaredSize) && declaredSize > MAX_FILE_BYTES) {
+        await response.body.cancel().catch(() => undefined)
+        throw new Error('too-large')
+      }
+      const chunks: Buffer[] = []
+      let size = 0
+      const reader = response.body.getReader()
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          const chunk = Buffer.from(value)
+          size += chunk.length
+          if (size > MAX_FILE_BYTES) {
+            await reader.cancel().catch(() => undefined)
+            throw new Error('too-large')
+          }
+          chunks.push(chunk)
+        }
+      } finally {
+        reader.releaseLock()
+      }
+      if (!size) throw new Error('unavailable')
+      bytes = Buffer.concat(chunks, size)
+      break
+    }
+    if (bytes) break
+  }
+  if (!bytes) throw new Error('unavailable')
+
+  const file = join(directory, 'video.mp4')
+  await writeFile(file, bytes, { flag: 'wx' })
+  const duration = await probeDuration(file, directory)
+  if (duration > MAX_DURATION_SECONDS) throw new Error('duration-too-long')
+  return { bytes, mime: 'video/mp4', duration }
+}
+
+async function clearDownloadDirectory(directory: string): Promise<void> {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.isFile() || entry.isSymbolicLink()) {
+      await unlink(join(directory, entry.name)).catch(() => undefined)
+    }
+  }
+}
+
+async function downloadWithYtDlp(url: string, directory: string): Promise<TikTokDownload> {
   const ytdlp = process.env.YT_DLP_BIN || 'yt-dlp'
   const common = ['--no-config', '--no-update', '--no-playlist', '--no-warnings', '--no-progress', '--socket-timeout', '10', '--no-cache-dir']
   let metadata: { duration?: unknown; filesize?: unknown; filesize_approx?: unknown; _type?: unknown }
@@ -149,23 +295,23 @@ async function downloadTikTokFile(url:string,directory:string,noWatermark=false)
   }
   if (metadata._type === 'playlist') throw new Error('invalid-url')
   const reportedDuration = Number(metadata.duration)
-  if (!Number.isFinite(reportedDuration) || reportedDuration <= 0) throw new Error('duration-unknown')
-  if (reportedDuration > MAX_DURATION_SECONDS) throw new Error('duration-too-long')
+  if (Number.isFinite(reportedDuration) && reportedDuration > MAX_DURATION_SECONDS) {
+    throw new Error('duration-too-long')
+  }
   const estimatedSize = Number(metadata.filesize ?? metadata.filesize_approx)
   if (Number.isFinite(estimatedSize) && estimatedSize > MAX_FILE_BYTES) throw new Error('too-large')
 
   const outputTemplate = join(directory, 'video.%(ext)s')
-  const format = noWatermark
-    ? 'best[ext=mp4][vcodec*=h264][format_note!*=watermarked]/best[ext=mp4][format_note!*=watermarked]/best[format_note!*=watermarked]'
-    : 'best[ext=mp4]/best'
   try {
+    // TikTok's extractor ranks its unwatermarked stream above its watermarked download_addr.
+    // Using its default ranking avoids rejecting formats whose format_note is absent.
     await runCommand(ytdlp, [
-      ...common, '--format', format, '--merge-output-format', 'mp4',
+      ...common, '--format', 'best[ext=mp4]/best', '--merge-output-format', 'mp4',
       '--max-filesize', '16M', '--no-write-info-json', '--no-write-thumbnail', '--no-write-subs',
       '--no-write-comments', '--output', outputTemplate, url,
     ], { cwd: directory, timeoutMs: 45_000, maxDirectoryBytes: MAX_FILE_BYTES })
   } catch (error) {
-    if (error instanceof Error && ['timeout', 'too-large', 'unavailable'].includes(error.message)) throw error
+    if (error instanceof Error && ['timeout', 'too-large'].includes(error.message)) throw error
     throw new Error('unavailable')
   }
 
@@ -178,7 +324,27 @@ async function downloadTikTokFile(url:string,directory:string,noWatermark=false)
   const duration = await probeDuration(file, directory)
   if (duration > MAX_DURATION_SECONDS) throw new Error('duration-too-long')
   const bytes = await readFile(file)
-  return {bytes,mime:mimeByExtension[extname(candidate.name).toLowerCase()],duration}
+  return { bytes, mime: mimeByExtension[extname(candidate.name).toLowerCase()], duration }
+}
+
+async function downloadTikTokFile(url: string, directory: string): Promise<TikTokDownload> {
+  try {
+    return await downloadTikWMVideo(url, directory)
+  } catch (primaryError) {
+    const primaryReason = primaryError instanceof Error ? primaryError.message : 'unavailable'
+    if (primaryReason === 'duration-too-long') throw primaryError
+    console.warn('[TikTok] API alternativa indisponível; tentando yt-dlp:', primaryReason)
+    await clearDownloadDirectory(directory)
+  }
+  try {
+    return await downloadWithYtDlp(url, directory)
+  } catch (fallbackError) {
+    const reason = fallbackError instanceof Error ? fallbackError.message : 'unavailable'
+    console.warn('[TikTok] Fallback yt-dlp também falhou:', reason)
+    throw fallbackError
+  }
+}
+ase()],duration}
 }
 
 async function importTikTok(url: string, res: ServerResponse, directory: string) {
@@ -226,7 +392,7 @@ export async function downloadTikTokVideo(value:string,requester:string):Promise
   let directory:string|undefined
   try{
     directory=await mkdtemp(join(tmpdir(),'figuraria-tiktok-whatsapp-'))
-    return await downloadTikTokFile(url,directory,true)
+    return await downloadTikTokFile(url,directory)
   }finally{
     if(directory)await rm(directory,{recursive:true,force:true}).catch(()=>undefined)
     activeWhatsAppDownloads.delete(actor)

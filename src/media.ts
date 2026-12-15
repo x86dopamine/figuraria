@@ -402,7 +402,7 @@ async function convertMediaImpl(
   if(!isMediaEffect(effect))throw new MediaError('Escolha um efeito de vídeo válido.')
   const modifier=mediaEffects[effect]
   const fastProfile=options.fast===true
-  const deadline = options.deadlineAt ?? Date.now() + (fastProfile ? 65_000 : 90_000)
+  const deadline = options.deadlineAt ?? Date.now() + 90_000
   let directory: string | undefined
   try {
     directory = await mkdtemp(join(tmpdir(), 'wa-media-'))
@@ -506,7 +506,7 @@ async function convertMediaImpl(
     const rate=(cap:number)=>Math.max(1,Math.min(targetFrameRate,cap))
     const settings = animatedSticker
       ? fastProfile
-        ? [[rate(15),40,384],[rate(12),34,352],[rate(10),28,320],[rate(10),22,288],[rate(10),18,256]]
+        ? [[rate(12),30,320],[rate(10),26,320],[rate(10),22,288],[rate(10),18,256]]
         : [[rate(15),58,512],[rate(12),46,448],[rate(10),34,384],[rate(10),26,320],[rate(10),20,256]]
       : [[1,80,512],[1,45,512],[1,20,384]]
     let sticker: Buffer | undefined
@@ -547,8 +547,8 @@ async function convertMediaImpl(
           if(estimated>limit*1.05&&detail>256)continue
         }
         await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
-          '-threads', '1', '-quality', String(quality), '-compression_level', animatedSticker ? (fastProfile ? '3' : '4') : '1',
-          ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file], Math.min(deadline,Date.now()+35_000))
+          '-threads', '1', '-quality', String(quality), '-compression_level', animatedSticker ? (fastProfile ? '2' : '4') : '1',
+          ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file], Math.min(deadline,Date.now()+(fastProfile?18_000:35_000)))
       }catch(error){
         if(isMediaTimeout(error)){
           conversionTimedOut=true

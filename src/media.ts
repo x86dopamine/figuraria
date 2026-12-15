@@ -506,8 +506,8 @@ async function convertMediaImpl(
     const rate=(cap:number)=>Math.max(1,Math.min(targetFrameRate,cap))
     const settings = animatedSticker
       ? fastProfile
-        ? [[8,50,384],[5,32,256],[3,20,128]]
-        : [[rate(15),62,512],[rate(12),54,384],[rate(8),42,320],[rate(6),30,320],[rate(6),26,320],[rate(6),32,256]]
+        ? [[rate(15),40,384],[rate(12),34,352],[rate(10),28,320],[rate(10),22,288],[rate(10),18,256]]
+        : [[rate(15),58,512],[rate(12),46,448],[rate(10),34,384],[rate(10),26,320],[rate(10),20,256]]
       : [[1,80,512],[1,45,512],[1,20,384]]
     let sticker: Buffer | undefined
     let conversionTimedOut=false
@@ -515,15 +515,14 @@ async function convertMediaImpl(
       options.onProgress?.(`Codificando a animação: tentativa ${settings.findIndex(s=>s[0]===fps&&s[1]===quality)+1} de ${settings.length}.`)
       const attemptStarted=Date.now()
       const fastFrameFit=animatedSticker
-        ? crop?cropFilter(crop,width,height,detail,fastProfile?'bilinear':'lanczos')
+        ? crop?cropFilter(crop,width,height,detail,'lanczos')
           : framing==='cover'
-            ? `scale=${detail}:${detail}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=${fastProfile?'bilinear':'lanczos'},crop=${detail}:${detail},setsar=1`
-            : `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=${fastProfile?'bilinear':'lanczos'},setsar=1`
+            ? `scale=${detail}:${detail}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop=${detail}:${detail},setsar=1`
+            : `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1`
         : frameFit
       const filter = (animatedSticker ? timing+'fps=' + fps + ':round=near:eof_action=pass,' : '') + fastFrameFit +
         `,format=yuva420p,pad=${animatedSticker?detail:512}:${animatedSticker?detail:512}:(ow-iw)/2:(oh-ih)/2:color=black@0` +
-        (!fastProfile&&animatedSticker&&fps===rate(6)?(detail===256?',hqdn3d=12:12:18:18':',hqdn3d=4:4:6:6'):'') +
-        (detail < 512 ? (animatedSticker?'':',scale='+detail+':'+detail+':flags=area')+',scale=512:512:flags='+ (fastProfile?'bilinear':'lanczos') : '')
+        (detail < 512 ? (animatedSticker?'':',scale='+detail+':'+detail+':flags=area')+',scale=512:512:flags=lanczos' : '')
       try{
         // Measure a short sample before paying for a full animation at this setting.
         if(animatedSticker&&!fastProfile&&renderedDuration>2){
@@ -548,7 +547,7 @@ async function convertMediaImpl(
           if(estimated>limit*1.05&&detail>256)continue
         }
         await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
-          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : animatedSticker ? '4' : '1',
+          '-threads', '1', '-quality', String(quality), '-compression_level', animatedSticker ? (fastProfile ? '3' : '4') : '1',
           ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file], Math.min(deadline,Date.now()+35_000))
       }catch(error){
         if(isMediaTimeout(error)){

@@ -214,11 +214,22 @@ export class WhatsAppStickerCommands{
             try{checkout=await this.dependencies.vipCheckout?.()||''}
             catch(error){this.dependencies.report(error)}
             const notice=checkout
-              ?`Este número já gastou o crédito gratuito de .som no grupo. Você ainda pode criar figurinhas com áudio sem limite com o VIP vitalício por *R$ 8,48*:
+              ?`🎁 *Oferta por tempo limitado na Figuraria!*
+
+Crie *figurinhas com áudio ilimitadas* por apenas *R$ 8,48* — *58% de desconto*.
+
+👉 Ative seu VIP vitalício no checkout da Cakto:
 ${checkout}
 
-No checkout, informe este mesmo número do WhatsApp. Após a confirmação do pagamento pela Cakto, o acesso do número será liberado automaticamente.`
-              :'Este número já gastou o crédito gratuito de .som no grupo. O checkout VIP por R$ 8,48 está temporariamente indisponível. Tente novamente em instantes.'
+Use no checkout este mesmo número do WhatsApp. A liberação é automática após a confirmação do pagamento.`
+              :`🎁 *Oferta por tempo limitado na Figuraria!*
+
+Crie *figurinhas com áudio ilimitadas* por apenas *R$ 8,48* — *58% de desconto*.
+
+👉 Veja os planos e ative seu VIP:
+https://figuraria.onrender.com/#planos
+
+A liberação é automática após a confirmação do pagamento.`
             await this.safeText(jid,notice);return true
           }
           await this.safeText(jid,'Já existe uma criação grátis com .som em andamento para este número. Aguarde ou envie .cancelar.');return true

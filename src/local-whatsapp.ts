@@ -1002,7 +1002,9 @@ https://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
     const preparedAudio=await prepareWAMessageMedia({audio:Buffer.from(audio.bytes),mimetype:'audio/ogg; codecs=opus',
       ptt:false,seconds:Math.round(seconds)},
       {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
-    return {audioStickerMessage:{message:{stickerMessage:{...content.stickerMessage,audioMessage:preparedAudio.audioMessage}}}}
+    preparedAudio.audioMessage!.streamingSidecar=await createAudioStreamingSidecar(Buffer.from(audio.bytes),preparedAudio.audioMessage)
+    const stickerMessage={...content.stickerMessage,audioMessage:preparedAudio.audioMessage}
+    return {stickerMessage,[soundStickerWrapperBytes]:buildSoundStickerWrapper(stickerMessage,preparedAudio.audioMessage)}
   }
   private async prepare(order:Order){
     const sock=this.requireSocket()
@@ -1014,7 +1016,9 @@ https://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
     if(!order.audio)return content
     const audio=await prepareWAMessageMedia({audio:Buffer.from(order.audio),mimetype:'audio/ogg; codecs=opus',ptt:false,seconds:Math.round(order.duration)},
       {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
-    return {audioStickerMessage:{message:{stickerMessage:{...content.stickerMessage,audioMessage:audio.audioMessage}}}}
+    audio.audioMessage!.streamingSidecar=await createAudioStreamingSidecar(Buffer.from(order.audio),audio.audioMessage)
+    const stickerMessage={...content.stickerMessage,audioMessage:audio.audioMessage}
+    return {stickerMessage,[soundStickerWrapperBytes]:buildSoundStickerWrapper(stickerMessage,audio.audioMessage)}
   }
   async restore(){
     const auth=await this.loadAuthState()

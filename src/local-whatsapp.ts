@@ -404,6 +404,7 @@ export class LocalWhatsApp {
         if(!order.trial_reservation)return false
         return freeTrialStore().releaseDelivery(order.trial_reservation,order.hash,sender,await this.orderSenderJids(order))
       },
+      afterFreeRedemption:order=>this.sendFreeRedemptionFollowup(order),
     },policy)
     soundProtocol()
     this.stickerCommands=new WhatsAppStickerCommands({
@@ -588,6 +589,32 @@ export class LocalWhatsApp {
       throw Error('O WhatsApp não aceitou o envio para esse número. Confira se ele pode receber mensagens.')
     }
     return [...new Set([pnJid,recipient.jid||'',jid].filter((value):value is string=>Boolean(value)))]
+  }
+  private async sendFreeRedemptionFollowup(order:Order){
+    const sock=this.socket,jid=order.requester
+    if(!sock||this.state.state!=='connected'||!jid||!order.inbound)return
+    let inboundKey:MessageRef['key']
+    try{inboundKey=JSON.parse(order.inbound) as MessageRef['key']}catch{return}
+    if(!inboundKey.id)return
+    const ref:MessageRef={key:inboundKey,messageTimestamp:Number(order.inbound_time)||Math.floor(this.orders.now()/1000)}
+    const messageId=generateMessageIDV2(sock.user?.id)
+    if(!this.orders.recordNotice(jid,ref,messageId))return
+    let url='https://figuraria.onrender.com/#planos',checkoutLabel='Confira os planos da Figuraria'
+    try{url=await createVipLifetimeCheckout();checkoutLabel='Checkout seguro da Cakto'}
+    catch(error){console.warn('[oferta] Checkout Cakto indisponível; enviando o link do site.')}
+    const text=`🎉 Sua figurinha grátis foi resgatada! 💚
+
+Quer criar figurinhas sem limite? É só pagar para liberar o *VIP vitalício*: *R$ 8,48* — *58% de desconto*.
+
+👉 ${checkoutLabel}:
+${url}
+
+Use no checkout este mesmo número do WhatsApp. A liberação é automática após a confirmação do pagamento.
+
+💬 Nosso grupo é gratuito. Entre por aqui:
+https://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
+    try{await sock.sendMessage(jid,{text},{messageId})}
+    catch{console.warn('[oferta] Não foi possível enviar a mensagem após o resgate grátis.')}
   }
   private async initializeManualStickerChannel(sock:Socket){
     const invite=channelInviteCode()

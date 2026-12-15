@@ -162,6 +162,7 @@ export type LocalTransport={
   recoverFree?(code:string,jid:string,ref:MessageRef):Promise<'recovered'|'missing-media'|'unavailable'>,
   completeFree?(order:Order):Promise<boolean>,
   releaseFree?(order:Order):Promise<boolean>,
+  afterFreeRedemption?(order:Order):Promise<void>,
 }
 export type LocalPolicy={archive:boolean,perFiveMinutes:number,daily:number,minIntervalMs:number,excluded:Set<string>}
 export const defaultPolicy:LocalPolicy={archive:true,perFiveMinutes:10,daily:200,minIntervalMs:1200,excluded:new Set()}
@@ -296,6 +297,8 @@ export class LocalOrderFlow {
     if(order.trial_reservation&&(!this.io.completeFree||!(await this.io.completeFree(order))))
       throw Error('Entrega confirmada, mas o crédito grátis ainda não foi atualizado.')
     this.orders.delivered(order)
+    if(order.trial_reservation)try{await this.io.afterFreeRedemption?.(order)}
+    catch{console.error('Figurinha grátis entregue, mas a mensagem de oferta não foi enviada.')}
     try{await this.io.publishRedeemedSticker?.(order)}
     catch{console.error('Figurinha enviada no privado, mas não entrou na fila do Canal.')}
     if(!this.policy.archive){this.orders.state(order,'kept');return true}

@@ -2,8 +2,13 @@ name: Keep Figuraria awake
 
 on:
   schedule:
-    - cron: "3,13,23,33,43,53 * * * *"
+    - cron: "2/5 * * * *"
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/keep-render-awake.yml"
 
 permissions: {}
 
@@ -17,4 +22,4 @@ jobs:
     timeout-minutes: 3
     steps:
       - name: Ping the Render health endpoint
-        run: curl --fail --silent --show-error --max-time 90 https://figuraria.onrender.com/health
+        run: curl --fail --silent --show-error --max-time 30 --retry 3 --retry-delay 10 --retry-all-errors https://figuraria.onrender.com/health

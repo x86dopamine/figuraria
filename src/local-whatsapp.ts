@@ -1000,7 +1000,7 @@ https://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
     const audio=outputs.find(output=>output.type==='audio')
     if(!audio)return content
     const preparedAudio=await prepareWAMessageMedia({audio:Buffer.from(audio.bytes),mimetype:'audio/ogg; codecs=opus',
-      ptt:false,seconds:Math.round(seconds)},
+      ptt:false,seconds:Math.ceil(sticker.duration??seconds)},
       {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
     preparedAudio.audioMessage!.streamingSidecar=await createAudioStreamingSidecar(Buffer.from(audio.bytes),preparedAudio.audioMessage)
     const stickerMessage={...content.stickerMessage,audioMessage:preparedAudio.audioMessage}

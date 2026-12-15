@@ -206,7 +206,8 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     }
     if(freeReservation){await freeTrialStore().finishReservation(freeReservation.id,true);freeReservation=undefined}
     console.info('[criador] Concluído',{mode,duration,bytes:bytes.length,ms:Date.now()-creationStarted})
-    respond(200,{generationReceipt,outputs:outputs.map(item=>({
+    const outputDuration=(outputs.find(item=>item.type==='sticker')?.duration??Number(duration))||5
+    respond(200,{generationReceipt,duration:outputDuration,outputs:outputs.map(item=>({
       type:item.type,mime:item.mime,filename:preview?'previa.mp4':item.type==='sticker'?'figuraria.webp':
         item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4',
       bytes:item.bytes.toString('base64'),

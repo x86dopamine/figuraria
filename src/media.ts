@@ -14,7 +14,7 @@ const maxVideo = 8_000_000
 const maxAudio = 1_000_000
 
 export type AudioMode = 'silent' | 'separate' | 'video'
-export type MediaOutput = { type: 'sticker' | 'audio' | 'video', mime: string, bytes: Buffer }
+export type MediaOutput = { type: 'sticker' | 'audio' | 'video', mime: string, bytes: Buffer, duration?: number }
 export type CropRegion={x:number,y:number,size:number}
 type Stream = { codec_type: string, width?: number, height?: number, avg_frame_rate?:string, r_frame_rate?:string, disposition?: { attached_pic?: number } }
 type Format = { demuxer: string, animated: boolean, duration?: number }
@@ -428,7 +428,7 @@ async function convertMediaImpl(
     const outputDuration = Number.isFinite(sourceDuration) && sourceDuration > 0
       ? Math.max(0.2, Math.min(clipDuration, sourceDuration - clipStart))
       : clipDuration
-    const renderedDuration=outputDuration/modifier.speed
+    let renderedDuration=outputDuration/modifier.speed
     const index = streams.findIndex(s => s.codec_type === 'video' && !s.disposition?.attached_pic)
     const { width, height } = streams[index] || {}
     const parseFrameRate=(value?:string)=>{
@@ -462,9 +462,9 @@ async function convertMediaImpl(
     }
     const hasAudio = Boolean(externalAudio) || streams.some(s => s.codec_type === 'audio')
     const audioMap = externalAudio ? ['-map', '1:a:0'] : ['-map', '0:a:0']
-    const encode = (args: string[], attemptDeadline=deadline,seekStart=clipStart) => run(process.env.FFMPEG_PATH || 'ffmpeg', [
+    const encode = (args: string[], attemptDeadline=deadline,seekStart=clipStart,clipLength=renderedDuration) => run(process.env.FFMPEG_PATH || 'ffmpeg', [
       '-nostdin', '-y', '-filter_threads', '1', '-xerror', ...inputOptions.map((value,index)=>inputOptions[index-1]==='-ss'?String(seekStart):value), ...audioInput,
-      '-t', String(renderedDuration), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', ...args,
+      '-t', String(clipLength), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', ...args,
     ], attemptDeadline)
     const frameFit = crop?cropFilter(crop,width,height):framing === 'cover' ? cover : contain
     const timing=modifier.speed===1?'':`setpts=(PTS-STARTPTS)/${modifier.speed},`
@@ -560,25 +560,44 @@ async function convertMediaImpl(
         }
         throw error
       }
-      console.info('[mídia] Tentativa concluída', {fps,quality,detail,bytes:(await stat(file)).size,ms:Date.now()-attemptStarted})
-      if ((await stat(file)).size > limit) continue
-      const encoded = await readFile(file)
-      const candidate = animatedSticker ? keepAnimation(encoded, renderedDuration) : encoded
-      if(candidate.length){
-        const attributed=prepareStickerAttribution(candidate)
-        if(attributed.length<=limit){sticker=attributed;break}
+      let encoded = await readFile(file)
+      let candidate = animatedSticker ? keepAnimation(encoded, renderedDuration) : encoded
+      let attributed = candidate.length ? prepareStickerAttribution(candidate) : Buffer.alloc(0)
+      const isLastSetting=quality===settings[settings.length-1][1]
+      let trimAttempts=0
+      while(animatedSticker&&isLastSetting&&attributed.length>limit&&renderedDuration>0.25&&trimAttempts<4&&deadline-Date.now()>2_000){
+        const previousDuration=renderedDuration
+        const nextDuration=Math.max(0.2,Math.min(previousDuration-0.05,previousDuration*limit/attributed.length*0.995))
+        if(nextDuration>=previousDuration-0.01)break
+        renderedDuration=nextDuration
+        options.onProgress?.(`O WhatsApp pede um arquivo menor. Ajustei o trecho para ${renderedDuration.toFixed(1)} s.`)
+        try{
+          await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', 'libwebp_anim',
+            '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : '4',
+            '-loop', '0', file], Math.min(deadline,Date.now()+(fastProfile?18_000:35_000)))
+        }catch(error){
+          if(isMediaTimeout(error)){conversionTimedOut=true;break}
+          throw error
+        }
+        encoded=await readFile(file)
+        candidate=keepAnimation(encoded,renderedDuration)
+        attributed=candidate.length?prepareStickerAttribution(candidate):Buffer.alloc(0)
+        trimAttempts++
+        console.info('[mídia] Ajuste mínimo de duração',{fps,quality,detail,duration:renderedDuration,bytes:attributed.length})
       }
+      console.info('[mídia] Tentativa concluída', {fps,quality,detail,bytes:attributed.length,ms:Date.now()-attemptStarted})
+      if(attributed.length<=limit&&candidate.length){sticker=attributed;break}
     }
     if (!sticker) {
       if(conversionTimedOut)throw new MediaError('A conversão demorou mais do que o servidor permite. Tente um trecho menor.')
       throw new MediaError('Não foi possível ajustar a mídia ao tamanho permitido.')
     }
-    const outputs: MediaOutput[] = [{ type: 'sticker', mime: 'image/webp', bytes: sticker }]
+    const outputs: MediaOutput[] = [{ type: 'sticker', mime: 'image/webp', bytes: sticker, duration: renderedDuration }]
     if (animatedSticker && hasAudio && audioMode === 'separate') {
       const audio = join(directory, 'audio.ogg')
       await encode([...audioMap, '-vn', '-c:a', 'libopus', '-ac', '1', '-ar', '48000',
         '-af',audioFilter,'-b:a', '40k', '-fs', String(maxAudio), audio])
-      outputs.push(await artifact(audio, 'audio', 'audio/ogg', maxAudio))
+      outputs.push({...(await artifact(audio, 'audio', 'audio/ogg', maxAudio)),duration:renderedDuration})
     }
     return outputs
   } catch (error) {

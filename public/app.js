@@ -726,7 +726,7 @@ async function openShare(items) {
   try {
     if(!window.figurariaWhatsApp)throw Error('A conexão ainda está carregando. Tente novamente em alguns segundos.');
     const delivery=await window.figurariaWhatsApp.send(items,{
-      duration:selectedFile?.type.startsWith('video/')?clipSelection().outputDuration:Number(document.getElementById('clip-duration').value),
+      duration:window.figurariaOutputDuration??(selectedFile?.type.startsWith('video/')?clipSelection().outputDuration:Number(document.getElementById('clip-duration').value)),
       onProgress:text=>{hint.textContent=text;},
     });
     button.dataset.ready='true';
@@ -932,6 +932,7 @@ createButton.addEventListener('click',async()=>{
     return;
   }
   createButton.disabled=true;
+  window.figurariaOutputDuration=undefined;
   createButton.textContent='Criando sua figurinha…';
   results.hidden=true;
   clearCreationProgress();
@@ -983,6 +984,7 @@ createButton.addEventListener('click',async()=>{
     finishCreationProgress('Figurinha pronta. Abrindo a prévia…');
     await new Promise(resolve=>setTimeout(resolve,320));
     window.figurariaGenerationReceipt=data.generationReceipt;
+    window.figurariaOutputDuration=Number.isFinite(Number(data.duration))&&Number(data.duration)>0?Number(data.duration):clipSelection().outputDuration;
     window.dispatchEvent(new Event('figuraria:created'));
     displayFiles(data.outputs,selectedMode==='sound'?{file:selectedFile,audio:selectedAudio,params:new URLSearchParams(params)}:null);
     clearCreationProgress();

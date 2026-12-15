@@ -14,6 +14,7 @@ import {listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './w
 import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 import {downloadTikTokVideo,findTikTokUrl} from './tiktok.ts'
+import {completeGroupSomUse,reserveGroupSomUse,releaseGroupSomUse} from './group-som-store.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 // Automatic channel processing was disabled by the owner; keep it off across redeploys.
@@ -339,6 +340,7 @@ export class LocalWhatsApp {
   private manualStickerChannelCache?:{until:number,jid:string,allowed:boolean}
   private manualStickerRefresh?:ReturnType<typeof setInterval>
   private tiktokRequestIds=new Map<string,number>()
+  private groupStickerTasks=new Map<string,Promise<void>>()
   private channelUpdates=new Map<string,{until:number}>()
   private channelUpdateTasks=new Map<string,Promise<void>>()
   private mirrorSourceChannels=new Map<string,string>()
@@ -444,7 +446,10 @@ export class LocalWhatsApp {
         }
         await sock.sendMessage(jid,{text},{messageId})
       },
-      report:error=>console.warn('[comandos] Falha ao criar figurinha:',error instanceof Error?error.message:'erro desconhecido')
+      report:error=>console.warn('[comandos] Falha ao criar figurinha:',error instanceof Error?error.message:'erro desconhecido'),
+      reserveGroupSom:phone=>reserveGroupSomUse(phone),
+      completeGroupSom:(phone,reservationId)=>completeGroupSomUse(phone,reservationId),
+      releaseGroupSom:(phone,reservationId)=>releaseGroupSomUse(phone,reservationId)
     })
   }
   private async senderPhone(jid:string,alternate=''){
@@ -464,6 +469,30 @@ export class LocalWhatsApp {
       }
     }
     return ''
+  }
+  private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
+    const participant=String(message?.key?.participant||(message?.key?.fromMe?sock.user?.id||'':''))
+    const key=jid+'\\0'+participant
+    const previous=this.groupStickerTasks.get(key)||Promise.resolve()
+    const task=previous.then(()=>this.processGroupStickerCommand(sock,message,jid,eventType,self,connectedAt))
+      .catch(error=>console.warn('[comandos] Falha ao processar .som em grupo:',error instanceof Error?error.message:'erro desconhecido'))
+    this.groupStickerTasks.set(key,task)
+    void task.finally(()=>{if(this.groupStickerTasks.get(key)===task)this.groupStickerTasks.delete(key)})
+  }
+  private async processGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
+    if(sock!==this.socket||this.state.state!=='connected'||this.state.paused||!jid.endsWith('@g.us'))return
+    const live=(!message?.key?.fromMe&&eventType==='notify')||liveStickerCommandEvent(message,eventType,connectedAt)
+    if(!live)return
+    const participant=String(message?.key?.participant||(message?.key?.fromMe?sock.user?.id||'':''))
+    const participantAlt=String(message?.key?.participantAlt||'')
+    const phone=await this.senderPhone(participant,participantAlt)
+    if(!phone)return
+    if(this.stickerCommands.hasMedia(message,jid,live,false,true)){
+      await this.stickerCommands.rememberMedia(message,jid,phone,live,self,false,true)
+    }
+    if(this.stickerCommands.shouldInspect(message,jid,live,false,true,phone)){
+      await this.stickerCommands.handle(message,jid,phone,live,self,false,true)
+    }
   }
   private claimTikTokRequest(jid:string,id:string){
     const now=Date.now()
@@ -1061,6 +1090,12 @@ export class LocalWhatsApp {
                   .catch(error=>console.warn('[comandos] Falha ao processar comando do canal:',error instanceof Error?error.message:'erro desconhecido'))
               }
             }).catch(error=>console.warn('[comandos] Não foi possível validar a atualização do canal:',error instanceof Error?error.message:'erro desconhecido'))
+          }
+          continue
+        }
+        if(jid.endsWith('@g.us')){
+          if(!this.stickerCommands.isOutgoing(message.key.id)){
+            this.queueGroupStickerCommand(sock,message,jid,event.type,self,ownCommandsSince)
           }
           continue
         }

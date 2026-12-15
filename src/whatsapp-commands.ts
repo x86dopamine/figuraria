@@ -3,7 +3,8 @@ import { normalizeMessageContent,jidNormalizedUser } from 'baileys'
 
 export type CommandMedia={bytes:Buffer,mime:string,kind:'image'|'video',size:number}
 type StickerCommand='estatica'|'animada'|'som'
-type Pending={command:Exclude<StickerCommand,'estatica'>,media:CommandMedia,expires:number,timer:ReturnType<typeof setTimeout>}
+type GroupSomUse={phone:string,reservationId:string}
+type Pending={command:Exclude<StickerCommand,'estatica'>,media:CommandMedia,expires:number,timer:ReturnType<typeof setTimeout>,groupUse?:GroupSomUse}
 type RecentMedia={envelope:any,media:CommandMedia,expires:number}
 type Dependencies={
   allowed(phone:string):Promise<boolean>
@@ -12,6 +13,9 @@ type Dependencies={
   sendText(jid:string,text:string):Promise<void>
   report(error:unknown):void
   convert?:typeof convertMedia
+  reserveGroupSom(phone:string):Promise<{reservationId:string}|{reason:'used'|'busy'}>
+  completeGroupSom(phone:string,reservationId:string):Promise<boolean>
+  releaseGroupSom(phone:string,reservationId:string):Promise<void>
 }
 const maxInput=16*1024*1024
 const commandPattern=/^\.(estatica|animada|som|cancelar)(?:\s|$)/i
@@ -104,51 +108,67 @@ export class WhatsAppStickerCommands{
     this.outgoing.set(messageId,Date.now())
   }
   isOutgoing(messageId:string){return this.outgoing.has(messageId)}
-  hasMedia(message:any,jid:string,live:boolean,allowNewsletter=false){
+  hasMedia(message:any,jid:string,live:boolean,allowNewsletter=false,allowGroupSom=false){
     const privateChat=jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid')
     const ownChannel=allowNewsletter&&jid.endsWith('@newsletter')
-    return live&&(privateChat||ownChannel)&&Boolean(descriptor(contentOf(message)))
+    const groupSomChat=allowGroupSom&&jid.endsWith('@g.us')
+    const media=descriptor(contentOf(message))
+    return live&&(privateChat||ownChannel||groupSomChat)&&Boolean(media)&&(!groupSomChat||media?.kind==='video')
   }
-  async rememberMedia(message:any,jid:string,phone:string,live:boolean,ownJids:string[],allowNewsletter=false){
+  async rememberMedia(message:any,jid:string,phone:string,live:boolean,ownJids:string[],allowNewsletter=false,allowGroupSom=false){
     const trustedNewsletterAdmin=allowNewsletter&&jid.endsWith('@newsletter')
-    if(!this.hasMedia(message,jid,live,allowNewsletter)||!phone&&!trustedNewsletterAdmin)return false
+    const groupSomChat=allowGroupSom&&jid.endsWith('@g.us')
+    if(!this.hasMedia(message,jid,live,allowNewsletter,groupSomChat)||!phone&&!trustedNewsletterAdmin)return false
     const media=descriptor(contentOf(message))!
-    if(media.size>maxInput)return false
-    if(!trustedNewsletterAdmin&&!isOwnAccountMessage(message,phone,ownJids)&&!await this.dependencies.allowed(phone))return false
+    if(groupSomChat&&media.kind!=='video'||media.size>maxInput)return false
+    if(!trustedNewsletterAdmin&&!groupSomChat&&!isOwnAccountMessage(message,phone,ownJids)&&!await this.dependencies.allowed(phone))return false
     const key=jid+'\0'+(trustedNewsletterAdmin?'channel-admin':phone),now=Date.now()
     for(const [entry,value] of this.recentMedia)if(value.expires<=now)this.recentMedia.delete(entry)
     if(this.recentMedia.size>=50&&!this.recentMedia.has(key))this.recentMedia.delete(this.recentMedia.keys().next().value!)
     this.recentMedia.set(key,{envelope:message,media,expires:now+120_000})
     return true
   }
-  shouldInspect(message:any,jid:string,live:boolean,allowNewsletter=false){
+  shouldInspect(message:any,jid:string,live:boolean,allowNewsletter=false,allowGroupSom=false,phone=''){
     const privateChat=jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid')
     const ownChannel=allowNewsletter&&jid.endsWith('@newsletter')
-    if(!live||!privateChat&&!ownChannel)return false
+    const groupSomChat=allowGroupSom&&jid.endsWith('@g.us')
+    if(!live||!privateChat&&!ownChannel&&!groupSomChat)return false
     if(this.isOutgoing(String(message?.key?.id||'')))return false
     const text=messageText(message),command=commandPattern.test(text)
-    const pending=[...this.pending.keys()].some(key=>key.startsWith(jid+'\0'))
+    const pending=groupSomChat
+      ?this.pending.has(jid+'\0'+phone)
+      :[...this.pending.keys()].some(key=>key.startsWith(jid+'\0'))
+    if(groupSomChat&&!/^\.som(?:\s|$)/i.test(text)&&!pending)return false
     // In our own conversations, ordinary sent text is never an answer from a customer.
     if(message?.key?.fromMe&&!command&&!/^\d+$/.test(text))return false
     return command||pending
   }
-  async handle(message:any,jid:string,phone:string,live:boolean,ownJids:string[],allowNewsletter=false):Promise<boolean>{
+  async handle(message:any,jid:string,phone:string,live:boolean,ownJids:string[],allowNewsletter=false,allowGroupSom=false):Promise<boolean>{
     const trustedNewsletterAdmin=allowNewsletter&&jid.endsWith('@newsletter')
-    if(!this.shouldInspect(message,jid,live,allowNewsletter)||!phone&&!trustedNewsletterAdmin)return false
+    const groupSomChat=allowGroupSom&&jid.endsWith('@g.us')
+    if(!this.shouldInspect(message,jid,live,allowNewsletter,groupSomChat,phone)||!phone&&!trustedNewsletterAdmin)return false
     const text=messageText(message),match=commandPattern.exec(text)
     const key=jid+'\0'+(trustedNewsletterAdmin?'channel-admin':phone),pending=this.pending.get(key)
     if(!match&&!pending)return false
-    if(!trustedNewsletterAdmin&&!isOwnAccountMessage(message,phone,ownJids)&&!await this.dependencies.allowed(phone))return false
+    const allowedNumber=trustedNewsletterAdmin||(groupSomChat
+      ?await this.dependencies.allowed(phone)
+      :isOwnAccountMessage(message,phone,ownJids)||await this.dependencies.allowed(phone))
+    if(!allowedNumber&&!groupSomChat)return false
     const messageId=String(message?.key?.id||'')
     if(messageId&&this.processed.has(messageId))return true
     if(messageId){
       if(this.processed.size>2000){const cutoff=Date.now()-120_000;for(const [id,time] of this.processed)if(time<cutoff)this.processed.delete(id)}
       this.processed.set(messageId,Date.now())
     }
-    if(pending&&Date.now()>=pending.expires)this.pending.delete(key)
+    if(pending&&Date.now()>=pending.expires){
+      clearTimeout(pending.timer);this.pending.delete(key)
+      await this.releaseGroupSomUse(pending.groupUse)
+    }
     const active=this.pending.get(key)
     if(active&&match?.[1]?.toLowerCase()==='cancelar'){
-      clearTimeout(active.timer);this.pending.delete(key);await this.safeText(jid,'Pedido cancelado. Nenhum crédito foi usado.');return true
+      clearTimeout(active.timer);this.pending.delete(key)
+      await this.releaseGroupSomUse(active.groupUse)
+      await this.safeText(jid,'Pedido cancelado. A criação gratuita não foi consumida.');return true
     }
     if(active&&!match){
       const duration=Number(text)
@@ -157,12 +177,13 @@ export class WhatsAppStickerCommands{
         await this.safeText(jid,`Digite um número inteiro de 1 a ${max} segundos. Para cancelar, envie .cancelar.`);return true
       }
       clearTimeout(active.timer);this.pending.delete(key)
-      await this.execute(jid,active.command,active.media,duration)
+      await this.execute(jid,active.command,active.media,duration,active.groupUse)
       return true
     }
     if(!match)return false
     const command=match[1].toLowerCase()
     if(command==='cancelar')return false
+    if(groupSomChat&&command!=='som')return false
     let reference=mediaReference(message,ownJids)
     if(!reference){
       const cached=this.recentMedia.get(key)
@@ -170,14 +191,30 @@ export class WhatsAppStickerCommands{
       else if(cached)this.recentMedia.delete(key)
     }
     if(!reference){
-      await this.safeText(jid,`Envie a mídia com .${command} na legenda, responda à mídia ou envie .${command} logo depois nesta conversa.`);return true
+      await this.safeText(jid,`Envie o vídeo com .${command} na legenda, responda ao vídeo ou envie .${command} logo depois neste grupo.`);return true
     }
+    let groupUse:GroupSomUse|undefined
     try{
       const selected=command as StickerCommand
       if(selected==='som'&&reference.media.kind!=='video')throw Error('O comando .som exige um vídeo com áudio.')
       if(selected==='animada'&&reference.media.kind!=='video')throw Error('O comando .animada exige um vídeo.')
       if(reference.media.mime.toLowerCase().includes('webp'))reference.media.mime='image/webp'
       if(reference.media.size>maxInput)throw Error('O vídeo/foto precisa ter até 16 MiB.')
+      if(groupSomChat&&!allowedNumber){
+        let reservation:{reservationId:string}|{reason:'used'|'busy'}
+        try{reservation=await this.dependencies.reserveGroupSom(phone)}
+        catch(error){
+          this.dependencies.report(error)
+          await this.safeText(jid,'Não consegui consultar o uso gratuito agora. Tente novamente em instantes.');return true
+        }
+        if('reason'in reservation){
+          const notice=reservation.reason==='used'
+            ?'Este número já usou sua criação grátis com .som. Peça ao operador para liberar seu número no painel e usar sem limite.'
+            :'Já existe uma criação grátis com .som em andamento para este número. Aguarde ou envie .cancelar.'
+          await this.safeText(jid,notice);return true
+        }
+        groupUse={phone,reservationId:reservation.reservationId}
+      }
       const media=await this.dependencies.download(reference.envelope,reference.media)
       if(!media.bytes.length)throw Error('Arquivo vazio.')
       if(media.bytes.length>maxInput)throw Error('O vídeo/foto precisa ter até 16 MiB.')
@@ -185,26 +222,56 @@ export class WhatsAppStickerCommands{
         await this.execute(jid,selected,media,1);return true
       }
       if(this.pending.size>=4&&!this.pending.has(key))throw Error('Há muitas edições aguardando resposta. Tente novamente em alguns minutos.')
-      const pending:Pending={command:selected,media,expires:Date.now()+120_000,timer:setTimeout(()=>{
-        if(this.pending.get(key)===pending){this.pending.delete(key);void this.safeText(jid,'O pedido expirou. Envie o comando e a mídia novamente quando estiver pronto.')}
+      const pending:Pending={command:selected,media,groupUse,expires:Date.now()+120_000,timer:setTimeout(()=>{
+        if(this.pending.get(key)===pending){
+          this.pending.delete(key)
+          void this.releaseGroupSomUse(pending.groupUse)
+          void this.safeText(jid,'O pedido expirou. Envie o comando e a mídia novamente quando estiver pronto.')
+        }
       },120_000)}
       pending.timer.unref?.()
-      const previous=this.pending.get(key);if(previous)clearTimeout(previous.timer)
+      const previous=this.pending.get(key)
+      if(previous){clearTimeout(previous.timer);await this.releaseGroupSomUse(previous.groupUse)}
       this.pending.set(key,pending)
       const max=selected==='som'?10:15
-      await this.safeText(jid,`Digite um tempo de 1 a ${max} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.`)
+      const freeNote=groupUse?' 🎁 Este é o único uso grátis de .som permitido para este número.':''
+      await this.safeText(jid,`Digite um tempo de 1 a ${max} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.${freeNote}`)
       return true
     }catch(error){
+      await this.releaseGroupSomUse(groupUse)
       this.dependencies.report(error)
       await this.safeText(jid,safeError(error));return true
     }
   }
-  private async execute(jid:string,command:StickerCommand,media:CommandMedia,seconds:number){
-    if(this.inFlight>=4){await this.safeText(jid,'Há várias figurinhas sendo criadas agora. Tente novamente em alguns instantes.');return}
-    this.inFlight++
-    try{await this.create(jid,command,media,seconds)}finally{this.inFlight--}
+  private async releaseGroupSomUse(use?:GroupSomUse){
+    if(!use)return
+    try{await this.dependencies.releaseGroupSom(use.phone,use.reservationId)}
+    catch(error){this.dependencies.report(error)}
   }
-  private async create(jid:string,command:StickerCommand,media:CommandMedia,seconds:number){
+  private async execute(jid:string,command:StickerCommand,media:CommandMedia,seconds:number,groupUse?:GroupSomUse){
+    if(this.inFlight>=4){
+      await this.releaseGroupSomUse(groupUse)
+      await this.safeText(jid,'Há várias figurinhas sendo criadas agora. Tente novamente em alguns instantes.')
+      return
+    }
+    this.inFlight++
+    try{
+      const created=await this.create(jid,command,media,seconds)
+      if(groupUse){
+        if(created){
+          try{
+            const used=await this.dependencies.completeGroupSom(groupUse.phone,groupUse.reservationId)
+            if(used)await this.safeText(jid,'✅ Sua figurinha grátis com .som foi enviada. Este número já usou o único uso gratuito; o operador pode liberar usos ilimitados pelo painel.')
+            else await this.safeText(jid,'A figurinha foi enviada, mas não consegui confirmar o uso grátis. Avise o operador para evitar uma repetição.')
+          }catch(error){
+            this.dependencies.report(error)
+            await this.safeText(jid,'A figurinha foi enviada, mas não consegui confirmar o uso grátis. Avise o operador para evitar uma repetição.')
+          }
+        }else await this.releaseGroupSomUse(groupUse)
+      }
+    }finally{this.inFlight--}
+  }
+  private async create(jid:string,command:StickerCommand,media:CommandMedia,seconds:number):Promise<boolean>{
     try{
       const label=command==='som'?'figurinha com som':command==='animada'?'figurinha animada':'figurinha estática'
       await this.safeText(jid, `👻 *FIGURARIA · 𝙂𝙝𝙤𝙨𝙩 𝘽𝙤𝙩* ✨\n\n⏳ _Produzindo sua ${label}..._\n🎨 Ajustando o recorte e preparando o arquivo.\n💚 Já te envio!`)
@@ -215,9 +282,11 @@ export class WhatsAppStickerCommands{
       if(!outputs.some(output=>output.type==='sticker'))throw Error('Não foi possível produzir a figurinha.')
       if(command==='som'&&!outputs.some(output=>output.type==='audio'))throw Error('O vídeo não tem faixa de áudio. Use .animada ou envie outro vídeo.')
       await this.dependencies.send(jid,outputs,seconds)
+      return true
     }catch(error){
       this.dependencies.report(error)
       await this.safeText(jid,safeError(error))
+      return false
     }
   }
   private async safeText(jid:string,text:string){try{await this.dependencies.sendText(jid,text)}catch(error){this.dependencies.report(error)}}

@@ -7,7 +7,7 @@ import makeWASocket,{Browsers,DisconnectReason,useMultiFileAuthState,prepareWAMe
 import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type MessageRef } from './local-orders.ts'
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
-import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
+import {caktoReady,caktoStore,caktoUpgradeReady,createVipLifetimeCheckout,setWalletCookie} from './cakto.ts'
 import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
 import {convertMedia,prepareSoundStickerImage,type MediaOutput} from './media.ts'
 import {listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
@@ -407,7 +407,8 @@ export class LocalWhatsApp {
     },policy)
     soundProtocol()
     this.stickerCommands=new WhatsAppStickerCommands({
-      allowed:async phone=>(await this.getCommandPhones()).includes(phone),
+      allowed:async phone=>(await this.getCommandPhones()).includes(phone)||await caktoStore().hasLifetimeForPhone(phone),
+      vipCheckout:()=>createVipLifetimeCheckout(),
       download:async(envelope,media)=>{
         const sock=this.requireSocket()
         if(String(envelope?.key?.remoteJid||'').endsWith('@newsletter')){

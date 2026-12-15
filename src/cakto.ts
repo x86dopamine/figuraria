@@ -330,6 +330,12 @@ export class CaktoStore{
       this.db.exec('COMMIT');return id
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
+  hasLifetimeForPhone(raw:string){
+    const phone=normalizedPhone(raw)
+    if(!phone)return false
+    const phoneHash=commandPhoneHash(phone)
+    return Boolean(this.db.prepare("SELECT 1 FROM purchases WHERE phone_hash=? AND plan='vip_lifetime' AND state='paid' LIMIT 1").get(phoneHash))
+  }
   reserveByPhone(raw:string){
     const phone=normalizedPhone(raw)
     if(!phone)throw new CaktoCreditsError('O número do WhatsApp não é válido para consultar créditos.')
@@ -713,6 +719,15 @@ export class PostgresCaktoStore{
         throw new CaktoCreditsError('Seus créditos acabaram. Escolha um plano para continuar.')
       }))
   }
+  async hasLifetimeForPhone(raw:string){
+    const phone=normalizedPhone(raw)
+    if(!phone)return false
+    return this.persist(async()=>{
+      await this.ready
+      const result=await pool.query("SELECT 1 FROM cakto_purchases WHERE phone_hash=$1 AND plan='vip_lifetime' AND state='paid' LIMIT 1",[commandPhoneHash(phone)])
+      return Boolean(result.rowCount)
+    })
+  }
   async reserveByPhone(raw:string){
     const phone=normalizedPhone(raw)
     if(!phone)throw new CaktoCreditsError('O número do WhatsApp não é válido para consultar créditos.')
@@ -881,6 +896,17 @@ export function caktoStore(){
     else throw Error('Configure o armazenamento PostgreSQL do checkout.')
   }
   return instance
+}
+export async function createVipLifetimeCheckout(){
+  if(!caktoReady())throw new CaktoCreditsError('O checkout VIP está temporariamente indisponível.')
+  const plan=caktoOffers().find(item=>item.id==='vip_lifetime'&&item.available&&item.url)
+  if(!plan)throw new CaktoCreditsError('A oferta VIP não está disponível no momento.')
+  const store=caktoStore()
+  const wallet=await store.createWallet()
+  const callback=await store.intent(wallet,plan.id)
+  const checkout=new URL(plan.url)
+  checkout.searchParams.set('callback',callback)
+  return checkout.href
 }
 export const walletFromRequest=(req:IncomingMessage)=>/(?:^|;\s*)figuraria_wallet=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1]||''
 const json=(res:ServerResponse,status:number,data:unknown)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer'});res.end(JSON.stringify(data))}

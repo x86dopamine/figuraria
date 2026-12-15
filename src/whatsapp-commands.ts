@@ -12,6 +12,7 @@ type Dependencies={
   send(jid:string,outputs:MediaOutput[],seconds:number):Promise<void>
   sendText(jid:string,text:string):Promise<void>
   report(error:unknown):void
+  vipCheckout?():Promise<string>
   convert?:typeof convertMedia
   reserveGroupSom(phone:string):Promise<{reservationId:string}|{reason:'used'|'busy'}>
   completeGroupSom(phone:string,reservationId:string):Promise<boolean>
@@ -208,10 +209,19 @@ export class WhatsAppStickerCommands{
           await this.safeText(jid,'Não consegui consultar o uso gratuito agora. Tente novamente em instantes.');return true
         }
         if('reason'in reservation){
-          const notice=reservation.reason==='used'
-            ?'Este número já usou sua criação grátis com .som. Peça ao operador para liberar seu número no painel e usar sem limite.'
-            :'Já existe uma criação grátis com .som em andamento para este número. Aguarde ou envie .cancelar.'
-          await this.safeText(jid,notice);return true
+          if(reservation.reason==='used'){
+            let checkout=''
+            try{checkout=await this.dependencies.vipCheckout?.()||''}
+            catch(error){this.dependencies.report(error)}
+            const notice=checkout
+              ?`Este número já gastou o crédito gratuito de .som no grupo. Você ainda pode criar figurinhas com áudio sem limite com o VIP vitalício por *R$ 8,48*:
+${checkout}
+
+No checkout, informe este mesmo número do WhatsApp. Após a confirmação do pagamento pela Cakto, o acesso do número será liberado automaticamente.`
+              :'Este número já gastou o crédito gratuito de .som no grupo. O checkout VIP por R$ 8,48 está temporariamente indisponível. Tente novamente em instantes.'
+            await this.safeText(jid,notice);return true
+          }
+          await this.safeText(jid,'Já existe uma criação grátis com .som em andamento para este número. Aguarde ou envie .cancelar.');return true
         }
         groupUse={phone,reservationId:reservation.reservationId}
       }

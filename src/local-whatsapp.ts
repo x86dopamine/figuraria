@@ -1108,7 +1108,7 @@ https://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
       if(sock!==this.socket||this.state.state!=='connected'||update.action!=='add')return
       const participants=[...new Set((update.participants||[])
         .map((participant:any)=>typeof participant==='string'?participant:participant?.id)
-        .filter((participant:any):participant is string=>typeof participant==='string'&&/@(?:s\\.whatsapp\\.net|lid)$/.test(participant))
+        .filter((participant:any):participant is string=>typeof participant==='string'&&/@(?:s\.whatsapp\.net|lid)$/.test(participant))
         .map((participant:string)=>jidNormalizedUser(participant)))]
       const own=new Set([sock.user?.id,sock.user?.lid]
         .filter((participant):participant is string=>typeof participant==='string').map(jidNormalizedUser))

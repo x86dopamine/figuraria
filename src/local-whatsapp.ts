@@ -20,6 +20,8 @@ const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},w
 // Automatic channel processing was disabled by the owner; keep it off across redeploys.
 const channelAutomationEnabled=false
 const mirrorSourceChannelInvites=['0029VbE0ZAv23n3dyNsfrD30','0029Vb9YXh14SpkDTAStY50P'] as const
+const welcomeGroupInviteCode='Im437HJxAsB4VFsi3glfw7'
+const welcomeMessage='👋 Boas-vindas ao grupo! 💚\n\nEm breve um administrador enviará o histórico do grupo e mais figurinhas com áudio.\n\nSe preferir, crie sua própria figurinha com áudio: envie um vídeo no grupo e, em seguida, mande o comando *.som*. O bot perguntará a duração do corte (de 1 a 10 segundos).'
 const mirrorHistoryFetchSize=100
 const mirrorQueueHighWatermark=40
 type Socket=ReturnType<typeof makeWASocket>
@@ -341,6 +343,7 @@ export class LocalWhatsApp {
   private manualStickerRefresh?:ReturnType<typeof setInterval>
   private tiktokRequestIds=new Map<string,number>()
   private groupStickerTasks=new Map<string,Promise<void>>()
+  private welcomeGroupLookups=new WeakMap<Socket,Promise<string>>()
   private channelUpdates=new Map<string,{until:number}>()
   private channelUpdateTasks=new Map<string,Promise<void>>()
   private mirrorSourceChannels=new Map<string,string>()
@@ -471,6 +474,20 @@ export class LocalWhatsApp {
       }
     }
     return ''
+  }
+  private resolveWelcomeGroup(sock:Socket):Promise<string>{
+    const existing=this.welcomeGroupLookups.get(sock)
+    if(existing)return existing
+    const lookup=sock.groupGetInviteInfo(welcomeGroupInviteCode).then(metadata=>{
+      const id=typeof metadata?.id==='string'&&metadata.id.endsWith('@g.us')?metadata.id:''
+      if(!id)console.warn('[boas-vindas] Não foi possível resolver o grupo configurado.')
+      return id
+    }).catch(()=>{
+      console.warn('[boas-vindas] Não foi possível resolver o grupo configurado.')
+      return ''
+    })
+    this.welcomeGroupLookups.set(sock,lookup)
+    return lookup
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
     const participant=String(message?.key?.participant||(message?.key?.fromMe?sock.user?.id||'':''))
@@ -1071,6 +1088,7 @@ https://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
         clearTimeout(this.deadline);this.reconnects=0
         const phone=jidNormalizedUser(sock.user!.id).split('@')[0]
         this.state={...this.state,state:'connected',phone,code:'',message:'Número do serviço conectado. Pedidos válidos serão atendidos.'}
+        void this.resolveWelcomeGroup(sock)
         void this.startChannelMirror(sock).catch(error=>console.warn(`[espelhamento] Não foi possível iniciar a sincronização dos canais: ${describeChannelError(error)}`))
         void this.initializeManualStickerChannel(sock)
       }
@@ -1085,6 +1103,22 @@ https://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
           this.retry=setTimeout(()=>{if(!this.stopped)this.open().catch(()=>{this.state={...this.state,state:'error',message:'Não foi possível reconectar.'}})},reason===DisconnectReason.restartRequired?100:2000*this.reconnects)
         }else this.state={...this.state,state:'error',code:'',message:'Conexão interrompida. Gere um novo código quando estiver pronto.'}
       }
+    })
+    sock.ev.on('group-participants.update',update=>{
+      if(sock!==this.socket||this.state.state!=='connected'||update.action!=='add')return
+      const participants=[...new Set((update.participants||[])
+        .map((participant:any)=>typeof participant==='string'?participant:participant?.id)
+        .filter((participant:any):participant is string=>typeof participant==='string'&&/@(?:s\\.whatsapp\\.net|lid)$/.test(participant))
+        .map((participant:string)=>jidNormalizedUser(participant)))]
+      const own=new Set([sock.user?.id,sock.user?.lid]
+        .filter((participant):participant is string=>typeof participant==='string').map(jidNormalizedUser))
+      const newcomers=participants.filter(participant=>!own.has(participant))
+      if(!newcomers.length)return
+      void this.resolveWelcomeGroup(sock).then(target=>{
+        if(sock!==this.socket||!target||target!==update.id)return
+        void sock.sendMessage(update.id,{text:welcomeMessage})
+          .catch(()=>console.warn('[boas-vindas] Não foi possível enviar a mensagem no grupo.'))
+      })
     })
     sock.ev.on('messages.upsert',event=>{
       if((event.type!=='notify'&&event.type!=='append')||sock!==this.socket||this.state.paused)return

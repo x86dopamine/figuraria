@@ -16,6 +16,7 @@ import {channelCanPublish,channelInviteCode,describeChannelError} from './channe
 import {downloadTikTokVideo,findTikTokUrl} from './tiktok.ts'
 import {completeGroupSomUse,reserveGroupSomUse,releaseGroupSomUse} from './group-som-store.ts'
 import {completeTikTokFreeCredit,reserveTikTokFreeCredit,releaseTikTokFreeCredit} from './whatsapp-tiktok-credit-store.ts'
+import {completeFirstContactWelcome,reserveFirstContactWelcome,releaseFirstContactWelcome} from './whatsapp-welcome-store.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 // Automatic channel processing was disabled by the owner; keep it off across redeploys.
@@ -343,6 +344,7 @@ export class LocalWhatsApp {
   private manualStickerChannelCache?:{until:number,jid:string,allowed:boolean}
   private manualStickerRefresh?:ReturnType<typeof setInterval>
   private tiktokRequestIds=new Map<string,number>()
+  private firstContactWelcomeTasks=new Map<string,Promise<void>>()
   private groupStickerTasks=new Map<string,Promise<void>>()
   private welcomeGroupLookups=new WeakMap<Socket,Promise<string>>()
   private channelUpdates=new Map<string,{until:number}>()
@@ -577,6 +579,40 @@ export class LocalWhatsApp {
       console.warn('[TikTok] Falha ao baixar/enviar vídeo pelo crédito gratuito:',reason)
       await sendText(message).catch(()=>undefined)
     }
+  }
+  private async sendFirstContactWelcome(sock:Socket,jid:string,phone:string){
+    if(!phone||!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid')||
+      sock!==this.socket||this.state.state!=='connected'||this.state.paused)return
+    let reservationId=''
+    try{
+      const reservation=await reserveFirstContactWelcome(phone)
+      if('reason'in reservation)return
+      reservationId=reservation.reservationId
+      const messageId=generateMessageIDV2(sock.user?.id)
+      this.stickerCommands.trackOutgoing(messageId)
+      const text=`👻 Oi! Bem-vindo(a) à Figuraria! 💚
+
+Para criar sua própria figurinha com áudio, envie um vídeo aqui e escreva *.som* na legenda, ou mande o vídeo e depois responda a ele com *.som*.
+
+Também dá para colar um link de vídeo público do TikTok. Quando o bot devolver o vídeo sem marca-d’água, envie esse vídeo com *.som* na legenda para criar a figurinha.
+
+O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.som* é grátis! 🎁`
+      await sock.sendMessage(jid,{text},{messageId})
+      const completed=await completeFirstContactWelcome(phone,reservationId)
+      if(!completed)console.warn('[boas-vindas] A mensagem foi enviada, mas não consegui registrar o primeiro contato.')
+    }catch(error){
+      if(reservationId)await releaseFirstContactWelcome(phone,reservationId).catch(()=>undefined)
+      console.warn('[boas-vindas] Não foi possível enviar a explicação inicial:',error instanceof Error?error.message:'erro desconhecido')
+    }
+  }
+  private queueFirstContactWelcome(sock:Socket,jid:string,phone:string):Promise<void>{
+    const existing=this.firstContactWelcomeTasks.get(phone)
+    if(existing)return existing
+    const task=this.sendFirstContactWelcome(sock,jid,phone).finally(()=>{
+      if(this.firstContactWelcomeTasks.get(phone)===task)this.firstContactWelcomeTasks.delete(phone)
+    })
+    this.firstContactWelcomeTasks.set(phone,task)
+    return task
   }
   private async orderSenderPhone(order:Order){
     let key:any={}
@@ -1217,29 +1253,37 @@ https://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
           if(!self.includes(jid)&&!this.orders.isServiceMessage(message.key.id))this.flow.activity(jid,Number(message.messageTimestamp))
           continue
         }
+        const privateIncoming=event.type==='notify'&&(jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid'))
+        const firstContact=privateIncoming
+          ?this.senderPhone(jid,message.key.remoteJidAlt||'').then(async phone=>{
+            if(phone)await this.queueFirstContactWelcome(sock,jid,phone)
+            return phone
+          })
+          :undefined
         const incomingText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||content?.videoMessage?.caption||''
         const tiktokUrl=findTikTokUrl(String(incomingText))
         if(tiktokUrl&&(jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid'))&&event.type==='notify'){
           if(this.claimTikTokRequest(jid,message.key.id)){
-            void this.senderPhone(jid,message.key.remoteJidAlt||'').then(phone=>this.handleTikTokLink(sock,jid,phone,tiktokUrl))
+            void (firstContact||this.senderPhone(jid,message.key.remoteJidAlt||'')).then(phone=>this.handleTikTokLink(sock,jid,phone,tiktokUrl))
               .catch(error=>console.warn('[TikTok] Não foi possível identificar o remetente do link:',error instanceof Error?error.message:'erro desconhecido'))
           }
           continue
         }
         if(this.stickerCommands.hasMedia(message,jid,event.type==='notify')){
           const author=stickerCommandAuthorJids(message,self)
-          void this.senderPhone(...author).then(phone=>this.stickerCommands.rememberMedia(message,jid,phone,event.type==='notify',self))
+          void (firstContact||this.senderPhone(...author)).then(phone=>this.stickerCommands.rememberMedia(message,jid,phone,event.type==='notify',self))
             .catch(()=>console.warn('[comandos] Não foi possível vincular mídia recente.'))
         }
         if(this.stickerCommands.shouldInspect(message,jid,event.type==='notify')){
-          void this.senderPhone(jid,message.key.remoteJidAlt||'').then(phone=>
+          void (firstContact||this.senderPhone(jid,message.key.remoteJidAlt||'')).then(phone=>
             this.stickerCommands.handle(message,jid,phone,event.type==='notify',self)
           ).catch(error=>console.warn('[comandos] Falha ao processar uma mensagem:',error instanceof Error?error.message:'erro desconhecido'))
           continue
         }
         const text=content?.conversation||content?.extendedTextMessage?.text||''
         const ref:MessageRef={key:{id:message.key.id,remoteJid:jid,remoteJidAlt:message.key.remoteJidAlt,fromMe:!!message.key.fromMe},messageTimestamp:Number(message.messageTimestamp)}
-        void this.flow.incoming(jid,text,ref).catch(()=>{this.state.message='Um pedido não foi processado. Consulte o painel; a mensagem não será reenviada automaticamente.'})
+        void (firstContact||Promise.resolve('')).then(()=>this.flow.incoming(jid,text,ref))
+          .catch(()=>{this.state.message='Um pedido não foi processado. Consulte o painel; a mensagem não será reenviada automaticamente.'})
       }
     })
     sock.ev.on('messages.update',updates=>{

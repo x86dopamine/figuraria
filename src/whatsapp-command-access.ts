@@ -4,6 +4,11 @@ import { freeTrialPhoneHash } from './free-trial-store.ts'
 export const defaultCommandPhones=['5584921769767']
 const validPhone=(phone:string)=>/^[1-9]\d{7,14}$/.test(phone)
 
+export function hasCommandUnlimitedAccess(phone:string,phones:readonly string[]){
+  const normalized=phone.replace(/\D/g,'')
+  return validPhone(normalized)&&phones.some(candidate=>candidate.replace(/\D/g,'')===normalized)
+}
+
 export function normalizeCommandPhones(value:unknown):string[]{
   if(!Array.isArray(value)||value.length<1||value.length>20||value.some(phone=>typeof phone!=='string'))
     throw Error('Informe de 1 a 20 números com DDI, somente dígitos.')

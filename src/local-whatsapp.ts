@@ -10,7 +10,7 @@ import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,createVipLifetimeCheckout,setWalletCookie} from './cakto.ts'
 import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
 import {convertMedia,prepareSoundStickerImage,type MediaOutput} from './media.ts'
-import {listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
+import {hasCommandUnlimitedAccess,listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
 import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 import {downloadTikTokVideo,findTikTokUrl} from './tiktok.ts'
@@ -414,7 +414,7 @@ export class LocalWhatsApp {
     },policy)
     soundProtocol()
     this.stickerCommands=new WhatsAppStickerCommands({
-      allowed:async phone=>(await this.getCommandPhones()).includes(phone)||await caktoStore().hasLifetimeForPhone(phone),
+      allowed:async phone=>hasCommandUnlimitedAccess(phone,await this.getCommandPhones())||await caktoStore().hasLifetimeForPhone(phone),
       vipCheckout:()=>createVipLifetimeCheckout(),
       download:async(envelope,media)=>{
         const sock=this.requireSocket()
@@ -538,21 +538,24 @@ export class LocalWhatsApp {
     let reservationId=''
     let videoDelivered=false
     try{
-      const reservation=await reserveTikTokFreeCredit(phone)
-      if('reason'in reservation){
-        if(reservation.reason==='busy'){
-          await sendText('⏳ Seu crédito grátis de download já está sendo usado em outro pedido. Aguarde a conclusão antes de tentar novamente.')
+      const unlimited=hasCommandUnlimitedAccess(phone,await this.getCommandPhones())
+      if(!unlimited){
+        const reservation=await reserveTikTokFreeCredit(phone)
+        if('reason'in reservation){
+          if(reservation.reason==='busy'){
+            await sendText('⏳ Seu crédito grátis de download já está sendo usado em outro pedido. Aguarde a conclusão antes de tentar novamente.')
+            return
+          }
+          let checkout=''
+          try{checkout=await createVipLifetimeCheckout()}catch{}
+          const offer=checkout
+            ?`Ative o VIP vitalício pelo checkout seguro da Cakto:\n${checkout}`
+            :'Veja o VIP vitalício em https://figuraria.onrender.com/#planos'
+          await sendText(`🎁 Seu crédito grátis para baixar vídeo do TikTok já foi usado.\n\nO VIP vitalício libera a criação de *figurinhas com áudio ilimitadas* por *R$ 12,49 no PIX* — *38% OFF por tempo limitado*.\n\n👉 ${offer}\n\nInforme no checkout este mesmo número para liberar o VIP automaticamente. O VIP libera figurinhas ilimitadas; o crédito de download do TikTok é separado.`)
           return
         }
-        let checkout=''
-        try{checkout=await createVipLifetimeCheckout()}catch{}
-        const offer=checkout
-          ?`Ative o VIP vitalício pelo checkout seguro da Cakto:\n${checkout}`
-          :'Veja o VIP vitalício em https://figuraria.onrender.com/#planos'
-        await sendText(`🎁 Seu crédito grátis para baixar vídeo do TikTok já foi usado.\n\nO VIP vitalício libera a criação de *figurinhas com áudio ilimitadas* por *R$ 12,49 no PIX* — *38% OFF por tempo limitado*.\n\n👉 ${offer}\n\nInforme no checkout este mesmo número para liberar o VIP automaticamente. O VIP libera figurinhas ilimitadas; o crédito de download do TikTok é separado.`)
-        return
+        reservationId=reservation.reservationId
       }
-      reservationId=reservation.reservationId
       await sendText('⏬ Recebi o link! Baixando o vídeo do TikTok sem marca d’água…')
       const video=await downloadTikTokVideo(url,phone)
       if(sock!==this.socket||this.state.state!=='connected')throw new Error('WhatsApp desconectado antes do envio.')
@@ -560,11 +563,13 @@ export class LocalWhatsApp {
       this.stickerCommands.trackOutgoing(messageId)
       await sock.sendMessage(jid,{video:video.bytes,mimetype:video.mime,caption:'🎬 Vídeo do TikTok pronto.'},{messageId})
       videoDelivered=true
-      try{
-        const completed=await completeTikTokFreeCredit(phone,reservationId)
-        if(!completed)console.warn('[TikTok] O vídeo foi enviado, mas o crédito grátis não pôde ser marcado como consumido.')
-        else await sendText('🎁 Seu crédito grátis de download do TikTok foi usado. O crédito só é consumido depois que o vídeo é enviado.')
-      }catch(error){console.warn('[TikTok] O vídeo foi enviado, mas não consegui confirmar o crédito grátis:',error instanceof Error?error.message:'erro desconhecido')}
+      if(reservationId){
+        try{
+          const completed=await completeTikTokFreeCredit(phone,reservationId)
+          if(!completed)console.warn('[TikTok] O vídeo foi enviado, mas o crédito grátis não pôde ser marcado como consumido.')
+          else await sendText('🎁 Seu crédito grátis de download do TikTok foi usado. O crédito só é consumido depois que o vídeo é enviado.')
+        }catch(error){console.warn('[TikTok] O vídeo foi enviado, mas não consegui confirmar o crédito grátis:',error instanceof Error?error.message:'erro desconhecido')}
+      }
     }catch(error){
       if(reservationId&&!videoDelivered)await releaseTikTokFreeCredit(phone,reservationId).catch(()=>undefined)
       if(sock!==this.socket||this.state.state!=='connected')return

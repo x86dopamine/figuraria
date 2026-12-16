@@ -15,6 +15,7 @@ import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCom
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 import {downloadTikTokVideo,findTikTokUrl} from './tiktok.ts'
 import {completeGroupSomUse,reserveGroupSomUse,releaseGroupSomUse} from './group-som-store.ts'
+import {completeTikTokFreeCredit,reserveTikTokFreeCredit,releaseTikTokFreeCredit} from './whatsapp-tiktok-credit-store.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 // Automatic channel processing was disabled by the owner; keep it off across redeploys.
@@ -525,21 +526,45 @@ export class LocalWhatsApp {
   private async handleTikTokLink(sock:Socket,jid:string,phone:string,url:string){
     if(!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid'))return
     if(sock!==this.socket||this.state.state!=='connected'||this.state.paused)return
-    if(!phone||!(await this.getCommandPhones()).includes(phone))return
+    if(!phone)return
     const sendText=async(text:string)=>{
-      if(sock!==this.socket||this.state.state!=='connected')return
+      if(sock!==this.socket||this.state.state!=='connected')throw new Error('WhatsApp desconectado antes do envio.')
       const messageId=generateMessageIDV2(sock.user?.id)
       this.stickerCommands.trackOutgoing(messageId)
       await sock.sendMessage(jid,{text},{messageId})
     }
+    let reservationId=''
+    let videoDelivered=false
     try{
+      const reservation=await reserveTikTokFreeCredit(phone)
+      if('reason'in reservation){
+        if(reservation.reason==='busy'){
+          await sendText('⏳ Seu crédito grátis de download já está sendo usado em outro pedido. Aguarde a conclusão antes de tentar novamente.')
+          return
+        }
+        let checkout=''
+        try{checkout=await createVipLifetimeCheckout()}catch{}
+        const offer=checkout
+          ?`Ative o VIP vitalício pelo checkout seguro da Cakto:\n${checkout}`
+          :'Veja o VIP vitalício em https://figuraria.onrender.com/#planos'
+        await sendText(`🎁 Seu crédito grátis para baixar vídeo do TikTok já foi usado.\n\nO VIP vitalício libera a criação de *figurinhas com áudio ilimitadas* por *R$ 12,49 no PIX* — *38% OFF por tempo limitado*.\n\n👉 ${offer}\n\nInforme no checkout este mesmo número para liberar o VIP automaticamente. O VIP libera figurinhas ilimitadas; o crédito de download do TikTok é separado.`)
+        return
+      }
+      reservationId=reservation.reservationId
       await sendText('⏬ Recebi o link! Baixando o vídeo do TikTok sem marca d’água…')
       const video=await downloadTikTokVideo(url,phone)
-      if(sock!==this.socket||this.state.state!=='connected')return
+      if(sock!==this.socket||this.state.state!=='connected')throw new Error('WhatsApp desconectado antes do envio.')
       const messageId=generateMessageIDV2(sock.user?.id)
       this.stickerCommands.trackOutgoing(messageId)
       await sock.sendMessage(jid,{video:video.bytes,mimetype:video.mime,caption:'🎬 Vídeo do TikTok pronto.'},{messageId})
+      videoDelivered=true
+      try{
+        const completed=await completeTikTokFreeCredit(phone,reservationId)
+        if(!completed)console.warn('[TikTok] O vídeo foi enviado, mas o crédito grátis não pôde ser marcado como consumido.')
+        else await sendText('🎁 Seu crédito grátis de download do TikTok foi usado. O crédito só é consumido depois que o vídeo é enviado.')
+      }catch(error){console.warn('[TikTok] O vídeo foi enviado, mas não consegui confirmar o crédito grátis:',error instanceof Error?error.message:'erro desconhecido')}
     }catch(error){
+      if(reservationId&&!videoDelivered)await releaseTikTokFreeCredit(phone,reservationId).catch(()=>undefined)
       if(sock!==this.socket||this.state.state!=='connected')return
       const reason=error instanceof Error?error.message:'unavailable'
       const message=reason==='duration-too-long'?'Esse vídeo passa de 1 minuto. Envie um vídeo do TikTok de até 60 segundos.'
@@ -549,7 +574,7 @@ export class LocalWhatsApp {
         :reason==='rate-limited'?'Você já pediu vários vídeos. Aguarde um minuto para enviar outro link.'
         :reason==='timeout'?'O TikTok demorou para liberar o vídeo. Tente novamente em instantes.'
         :'Não consegui baixar uma versão sem marca d’água. Confira se o vídeo é público e tente outro link.'
-      console.warn('[TikTok] Falha ao baixar vídeo para um número autorizado:',reason)
+      console.warn('[TikTok] Falha ao baixar/enviar vídeo pelo crédito gratuito:',reason)
       await sendText(message).catch(()=>undefined)
     }
   }
@@ -621,7 +646,7 @@ export class LocalWhatsApp {
     catch(error){console.warn('[oferta] Checkout Cakto indisponível; enviando o link do site.')}
     const text=`🎉 Sua figurinha grátis foi resgatada! 💚
 
-Quer criar figurinhas sem limite? É só pagar para liberar o *VIP vitalício*: *R$ 8,48* — *58% de desconto*.
+Quer criar figurinhas sem limite? É só pagar para liberar o *VIP vitalício*: *R$ 12,49 no PIX* — *38% OFF por tempo limitado*.
 
 👉 ${checkoutLabel}:
 ${url}

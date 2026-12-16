@@ -8,18 +8,23 @@ const msg=(id:string,text:string,fromMe=true,jid=own)=>({key:{id,fromMe,remoteJi
 function fixture(allowed=true){
   const texts:string[]=[],sends:any[]=[],downloads:any[]=[],conversions:any[]=[]
   let commands:WhatsAppStickerCommands
+  let freeSomUsed=false
   commands=new WhatsAppStickerCommands({
     allowed:async number=>allowed&&number===phone,
     download:async(message,media)=>{downloads.push(message);return {...media,bytes:Buffer.from('video')}},
     convert:async(...args)=>{conversions.push(args);return [{type:'sticker',mime:'image/webp',bytes:Buffer.from('sticker')},{type:'audio',mime:'audio/ogg',bytes:Buffer.from('audio')}]},
     send:async(jid,outputs,seconds)=>{sends.push({jid,outputs,seconds});commands.trackOutgoing('sent-sticker')},
+    reserveGroupSom:async()=>freeSomUsed?{reason:'used'}:{reservationId:'free-som-reservation'},
+    completeGroupSom:async()=>{freeSomUsed=true;return true},
+    releaseGroupSom:async()=>{freeSomUsed=false},
+    vipCheckout:async()=>'https://checkout.example.test/vip',
     sendText:async(jid,text)=>{
       const id='sent-text-'+texts.length;commands.trackOutgoing(id);texts.push(text)
       assert.equal(commands.shouldInspect(msg(id,text,true,jid),jid,true),false,'automatic response echo cannot become a command')
     },
     report:error=>{throw error},
   })
-  return {commands,texts,sends,downloads,conversions}
+  return {commands,texts,sends,downloads,conversions,get freeSomUsed(){return freeSomUsed}}
 }
 const video=(id='caption',jid=own)=>({key:{id,fromMe:true,remoteJid:jid},message:{videoMessage:{caption:'.som',mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()})
 
@@ -46,7 +51,25 @@ test('own device commands are trusted even when its number is absent from the al
   assert.equal(f.downloads.length,1)
   const incoming=msg('incoming','.som',false,peer)
   assert.deepEqual(stickerCommandAuthorJids(incoming,[own]),[peer,''])
-  assert.equal(await f.commands.handle(incoming,peer,'5511888888888',true,[own]),false)
+  assert.equal(await f.commands.handle(incoming,peer,'5511888888888',true,[own]),true)
+  assert.match(f.texts.at(-1)!,/Envie o vídeo com \.som/)
+})
+
+test('private .som uses one free credit only after the sticker is sent',async()=>{
+  const f=fixture(false),customer='5511888888888',jid=customer+'@s.whatsapp.net'
+  const inboundVideo={key:{id:'customer-video-1',fromMe:false,remoteJid:jid},message:{videoMessage:{mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()}
+  assert.equal(await f.commands.rememberMedia(inboundVideo,jid,customer,true,[own]),true)
+  assert.equal(await f.commands.handle(msg('customer-som-1','.som',false,jid),jid,customer,true,[own]),true)
+  assert.match(f.texts.at(-1)!,/único uso grátis/)
+  assert.equal(await f.commands.handle(msg('customer-duration-1','4',false,jid),jid,customer,true,[own]),true)
+  assert.equal(f.sends.length,1);assert.equal(f.sends[0].jid,jid);assert.equal(f.sends[0].seconds,4)
+  assert.equal(f.freeSomUsed,true)
+  await f.commands.rememberMedia({...inboundVideo,key:{...inboundVideo.key,id:'customer-video-2'}},jid,customer,true,[own])
+  assert.equal(await f.commands.handle(msg('customer-som-2','.som',false,jid),jid,customer,true,[own]),true)
+  assert.match(f.texts.at(-1)!,/R\$ 12,49 no PIX/)
+  assert.match(f.texts.at(-1)!,/38% OFF/)
+  assert.match(f.texts.at(-1)!,/https:\/\/checkout\.example\.test\/vip/)
+  assert.equal(f.sends.length,1)
 })
 
 test('authorized sender can issue the command immediately after sending media',async()=>{

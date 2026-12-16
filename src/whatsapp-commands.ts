@@ -122,7 +122,10 @@ export class WhatsAppStickerCommands{
     if(!this.hasMedia(message,jid,live,allowNewsletter,groupSomChat)||!phone&&!trustedNewsletterAdmin)return false
     const media=descriptor(contentOf(message))!
     if(groupSomChat&&media.kind!=='video'||media.size>maxInput)return false
-    if(!trustedNewsletterAdmin&&!groupSomChat&&!isOwnAccountMessage(message,phone,ownJids)&&!await this.dependencies.allowed(phone))return false
+    // Cache videos from first-time private users so they can send .som after
+    // the media. Their authorization is checked before any conversion starts.
+    if(!trustedNewsletterAdmin&&!groupSomChat&&!isOwnAccountMessage(message,phone,ownJids)&&
+      !await this.dependencies.allowed(phone)&&media.kind!=='video')return false
     const key=jid+'\0'+(trustedNewsletterAdmin?'channel-admin':phone),now=Date.now()
     for(const [entry,value] of this.recentMedia)if(value.expires<=now)this.recentMedia.delete(entry)
     if(this.recentMedia.size>=50&&!this.recentMedia.has(key))this.recentMedia.delete(this.recentMedia.keys().next().value!)
@@ -154,7 +157,11 @@ export class WhatsAppStickerCommands{
     const allowedNumber=trustedNewsletterAdmin||(groupSomChat
       ?await this.dependencies.allowed(phone)
       :isOwnAccountMessage(message,phone,ownJids)||await this.dependencies.allowed(phone))
-    if(!allowedNumber&&!groupSomChat)return false
+    const pendingSomInput=!match&&pending?.command==='som'&&pending.expires>Date.now()
+    const pendingSomCancel=match?.[1]?.toLowerCase()==='cancelar'&&pending?.command==='som'&&pending.expires>Date.now()
+    const freePrivateSom=!groupSomChat&&!trustedNewsletterAdmin&&!allowedNumber&&
+      (match?.[1]?.toLowerCase()==='som'||pendingSomInput||pendingSomCancel)
+    if(!allowedNumber&&!groupSomChat&&!freePrivateSom)return false
     const messageId=String(message?.key?.id||'')
     if(messageId&&this.processed.has(messageId))return true
     if(messageId){
@@ -192,7 +199,8 @@ export class WhatsAppStickerCommands{
       else if(cached)this.recentMedia.delete(key)
     }
     if(!reference){
-      await this.safeText(jid,`Envie o vídeo com .${command} na legenda, responda ao vídeo ou envie .${command} logo depois neste grupo.`);return true
+      const location=groupSomChat?'neste grupo':'nesta conversa'
+      await this.safeText(jid,`Envie o vídeo com .${command} na legenda, responda ao vídeo ou envie .${command} logo depois ${location}.`);return true
     }
     let groupUse:GroupSomUse|undefined
     try{
@@ -201,7 +209,7 @@ export class WhatsAppStickerCommands{
       if(selected==='animada'&&reference.media.kind!=='video')throw Error('O comando .animada exige um vídeo.')
       if(reference.media.mime.toLowerCase().includes('webp'))reference.media.mime='image/webp'
       if(reference.media.size>maxInput)throw Error('O vídeo/foto precisa ter até 16 MiB.')
-      if(groupSomChat&&!allowedNumber){
+      if(selected==='som'&&!allowedNumber){
         let reservation:{reservationId:string}|{reason:'used'|'busy'}
         try{reservation=await this.dependencies.reserveGroupSom(phone)}
         catch(error){
@@ -216,20 +224,20 @@ export class WhatsAppStickerCommands{
             const notice=checkout
               ?`🎁 *Oferta por tempo limitado na Figuraria!*
 
-Crie *figurinhas com áudio ilimitadas* por apenas *R$ 8,48* — *58% de desconto*.
+Crie *figurinhas com áudio ilimitadas* por *R$ 12,49 no PIX* — *38% OFF*.
 
 👉 Ative seu VIP vitalício no checkout da Cakto:
 ${checkout}
 
-Use no checkout este mesmo número do WhatsApp. A liberação é automática após a confirmação do pagamento.`
+Informe neste checkout o mesmo número do WhatsApp. A liberação é automática após a confirmação do pagamento. No cartão e em parcelas, o total pode variar.`
               :`🎁 *Oferta por tempo limitado na Figuraria!*
 
-Crie *figurinhas com áudio ilimitadas* por apenas *R$ 8,48* — *58% de desconto*.
+Crie *figurinhas com áudio ilimitadas* por *R$ 12,49 no PIX* — *38% OFF*.
 
 👉 Veja os planos e ative seu VIP:
 https://figuraria.onrender.com/#planos
 
-A liberação é automática após a confirmação do pagamento.`
+Informe neste checkout o mesmo número do WhatsApp. A liberação é automática após a confirmação do pagamento. No cartão e em parcelas, o total pode variar.`
             await this.safeText(jid,notice);return true
           }
           await this.safeText(jid,'Já existe uma criação grátis com .som em andamento para este número. Aguarde ou envie .cancelar.');return true
@@ -255,7 +263,7 @@ A liberação é automática após a confirmação do pagamento.`
       if(previous){clearTimeout(previous.timer);await this.releaseGroupSomUse(previous.groupUse)}
       this.pending.set(key,pending)
       const max=selected==='som'?10:15
-      const freeNote=groupUse?' 🎁 Este é o único uso grátis de .som permitido para este número.':''
+      const freeNote=groupUse?' 🎁 Este é o único uso grátis de .som para este número, no privado e em grupos.':''
       await this.safeText(jid,`Digite um tempo de 1 a ${max} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.${freeNote}`)
       return true
     }catch(error){
@@ -282,7 +290,7 @@ A liberação é automática após a confirmação do pagamento.`
         if(created){
           try{
             const used=await this.dependencies.completeGroupSom(groupUse.phone,groupUse.reservationId)
-            if(used)await this.safeText(jid,'✅ Sua figurinha grátis com .som foi enviada. Este número já usou o único uso gratuito; o operador pode liberar usos ilimitados pelo painel.')
+            if(used)await this.safeText(jid,'✅ Sua figurinha grátis com .som foi enviada. Este número já usou seu único crédito gratuito, válido no privado e em grupos.')
             else await this.safeText(jid,'A figurinha foi enviada, mas não consegui confirmar o uso grátis. Avise o operador para evitar uma repetição.')
           }catch(error){
             this.dependencies.report(error)

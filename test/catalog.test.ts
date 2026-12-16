@@ -16,18 +16,18 @@ test('catálogo mostra o total com taxa e habilita checkout configurado',()=>{
     process.env.CAKTO_UPGRADE_OFFER_ID='upgrade-offer'
     assert.deepEqual(catalog.plans.map(plan=>({id:plan.id,price:plan.priceCents,offerPrice:plan.offerPriceCents})),[
       {id:'pack_10',price:899,offerPrice:800},
-      {id:'vip_lifetime',price:848,offerPrice:749},
+      {id:'vip_lifetime',price:1249,offerPrice:1150},
     ])
     assert.equal(caktoReady(),true)
     assert.equal(caktoUpgradeReady(),false)
     const html=renderPlanCatalog()
-    assert.match(html,/class="plan-price">R\$\s*8,48/)
+    assert.match(html,/class="plan-price">R\$\s*12,49/)
     assert.match(html,/data-plan="vip_lifetime"/)
-    assert.match(html,/Quero criar sem limites por R\$ 8,48/)
+    assert.match(html,/Quero criar sem limites por R\$ 12,49/)
     assert.match(html,/taxa de serviço de R\$\s*0,99 incluída/)
     assert.doesNotMatch(html,/data-plan="pack_10"/)
     assert.doesNotMatch(html,/billing-upgrade-button/)
-    assert.match(html,/58% OFF/)
+    assert.match(html,/38% OFF/)
     assert.match(html,/De <s>R\$ 20,00<\/s> por/)
   }finally{
     for(const key of keys){

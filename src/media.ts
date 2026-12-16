@@ -506,8 +506,10 @@ async function convertMediaImpl(
     const rate=(cap:number)=>Math.max(1,Math.min(targetFrameRate,cap))
     const settings = animatedSticker
       ? fastProfile
-        ? [[rate(12),30,320],[rate(10),26,320],[rate(10),22,288],[rate(10),18,256]]
-        : [[rate(15),58,512],[rate(12),46,448],[rate(10),34,384],[rate(10),26,320],[rate(10),20,256]]
+        ? [[rate(12),30,320],[rate(10),26,320],[rate(10),22,288],[rate(10),18,256],
+          [rate(8),15,224],[rate(6),12,192],[rate(5),10,160]]
+        : [[rate(15),58,512],[rate(12),46,448],[rate(10),34,384],[rate(10),26,320],[rate(10),20,256],
+          [rate(8),16,224],[rate(6),12,192],[rate(5),10,160]]
       : [[1,80,512],[1,45,512],[1,20,384]]
     let sticker: Buffer | undefined
     let conversionTimedOut=false
@@ -525,10 +527,10 @@ async function convertMediaImpl(
         (detail < 512 ? (animatedSticker?'':',scale='+detail+':'+detail+':flags=area')+',scale=512:512:flags=lanczos' : '')
       try{
         // Measure a short sample before paying for a full animation at this setting.
-        if(animatedSticker&&!fastProfile&&renderedDuration>2){
+        if(animatedSticker&&renderedDuration>2){
           const sample=join(directory,'sample.webp')
           await encode(['-map','0:'+index,'-an','-vf',filter,'-c:v','libwebp_anim',
-            '-threads','1','-quality',String(quality),'-compression_level','4','-loop','0',
+            '-threads','1','-quality',String(quality),'-compression_level',fastProfile?'2':'4','-loop','0',
             '-t','0.6',sample],Math.min(deadline,Date.now()+20_000),clipStart+outputDuration/3)
           const sampleSize=(await stat(sample)).size
           console.info('[mídia] Amostra',{fps,quality,detail,bytes:sampleSize})
@@ -544,7 +546,7 @@ async function convertMediaImpl(
           const estimated=frames.length>1
             ? sampleSize-frameBytes+frames[0]+(frameBytes-frames[0])/(frames.length-1)*Math.max(1,Math.ceil(fps*renderedDuration)-1)
             : sampleSize
-          if(estimated>limit*1.05&&detail>256)continue
+          if(estimated>limit*1.05&&detail>160)continue
         }
         await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
           '-threads', '1', '-quality', String(quality), '-compression_level', animatedSticker ? (fastProfile ? '2' : '4') : '1',

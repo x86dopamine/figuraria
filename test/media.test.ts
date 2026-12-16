@@ -121,11 +121,15 @@ test('recusa URL, conteúdo corrompido e MIME incorreto e remove temporários', 
   assert.deepEqual(leaked, [])
 })
 
-test('vídeo quadrado de alta complexidade cabe no limite da figurinha animada', async () => {
+test('vídeo quadrado complexo conserva 10 segundos dentro do limite nos perfis do site e do bot', async () => {
   const file = join(dir, 'detailed.mp4')
   execFileSync(ffmpeg, ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i',
     'color=gray:size=512x512:rate=10,noise=alls=70:allf=t+u', '-t', '10', '-c:v',
     'libx264', '-preset', 'veryfast', '-crf', '24', file], { windowsHide: true })
-  const [result] = await convertMedia(await readFile(file), 'video/mp4', 'silent')
+  const input = await readFile(file)
+  const [result] = await convertMedia(input, 'video/mp4', 'silent')
   assert.ok(checkAnimation(result.bytes) >= 9000)
+  const [fastResult] = await convertMedia(input, 'video/mp4', 'silent','source','contain',undefined,0,10,
+    {maxDurationSeconds:10,fast:true})
+  assert.ok(checkAnimation(fastResult.bytes) >= 9000)
 })

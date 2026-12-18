@@ -224,7 +224,7 @@ export class WhatsAppStickerCommands{
             const notice=checkout
               ?`🎁 *Oferta por tempo limitado na Figuraria!*
 
-Crie *figurinhas com áudio ilimitadas* por *R$ 12,49 no PIX* — *38% OFF*.
+Crie *figurinhas com áudio ilimitadas* por *R$ 8,48 no PIX* — *58% OFF*.
 
 👉 Ative seu VIP vitalício no checkout da Cakto:
 ${checkout}
@@ -232,7 +232,7 @@ ${checkout}
 Informe neste checkout o mesmo número do WhatsApp. A liberação é automática após a confirmação do pagamento. No cartão e em parcelas, o total pode variar.`
               :`🎁 *Oferta por tempo limitado na Figuraria!*
 
-Crie *figurinhas com áudio ilimitadas* por *R$ 12,49 no PIX* — *38% OFF*.
+Crie *figurinhas com áudio ilimitadas* por *R$ 8,48 no PIX* — *58% OFF*.
 
 👉 Veja os planos e ative seu VIP:
 https://figuraria.onrender.com/#planos

@@ -551,7 +551,7 @@ export class LocalWhatsApp {
           const offer=checkout
             ?`Ative o VIP vitalício pelo checkout seguro da Cakto:\n${checkout}`
             :'Veja o VIP vitalício em https://figuraria.onrender.com/#planos'
-          await sendText(`🎁 Seu crédito grátis para baixar vídeo do TikTok já foi usado.\n\nO VIP vitalício libera a criação de *figurinhas com áudio ilimitadas* por *R$ 12,49 no PIX* — *38% OFF por tempo limitado*.\n\n👉 ${offer}\n\nInforme no checkout este mesmo número para liberar o VIP automaticamente. O VIP libera figurinhas ilimitadas; o crédito de download do TikTok é separado.`)
+          await sendText(`🎁 Seu crédito grátis para baixar vídeo do TikTok já foi usado.\n\nO VIP vitalício libera a criação de *figurinhas com áudio ilimitadas* por *R$ 8,48 no PIX* — *58% OFF por tempo limitado*.\n\n👉 ${offer}\n\nInforme no checkout este mesmo número para liberar o VIP automaticamente. O VIP libera figurinhas ilimitadas; o crédito de download do TikTok é separado.`)
           return
         }
         reservationId=reservation.reservationId
@@ -687,7 +687,7 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
     catch(error){console.warn('[oferta] Checkout Cakto indisponível; enviando o link do site.')}
     const text=`🎉 Sua figurinha grátis foi resgatada! 💚
 
-Quer criar figurinhas sem limite? É só pagar para liberar o *VIP vitalício*: *R$ 12,49 no PIX* — *38% OFF por tempo limitado*.
+Quer criar figurinhas sem limite? É só pagar para liberar o *VIP vitalício*: *R$ 8,48 no PIX* — *58% OFF por tempo limitado*.
 
 👉 ${checkoutLabel}:
 ${url}

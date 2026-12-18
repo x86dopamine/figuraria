@@ -163,6 +163,7 @@ export type LocalTransport={
   completeFree?(order:Order):Promise<boolean>,
   releaseFree?(order:Order):Promise<boolean>,
   afterFreeRedemption?(order:Order):Promise<void>,
+  freeOfferText?():Promise<string>,
 }
 export type LocalPolicy={archive:boolean,perFiveMinutes:number,daily:number,minIntervalMs:number,excluded:Set<string>}
 export const defaultPolicy:LocalPolicy={archive:true,perFiveMinutes:10,daily:200,minIntervalMs:1200,excluded:new Set()}
@@ -257,7 +258,7 @@ export class LocalOrderFlow {
     if(this.orders.recent(jid)>=this.policy.perFiveMinutes||this.orders.today()>=this.policy.daily)return false
     const delivered=['delivered','kept','archived','archive_failed'].includes(order.state)
     const processing=['preparing','attempted','waiting','uncertain'].includes(order.state)
-    const text=order.trial_reservation&&delivered?'Seu crédito grátis já foi usado. Para criar outra figurinha, escolha um plano pago no site.'
+    const text=order.trial_reservation&&delivered?(await this.io.freeOfferText?.()||'Seu crédito grátis já foi usado. Confira o VIP em https://figuraria.onrender.com/#planos')
       :delivered?'Figurinha já resgatada. Este código é de uso único. Para fazer outra, crie uma nova figurinha no site.'
       :processing?'Este código já está em uso. Aguarde a entrega e confira sua conversa. Cada código é de uso único.'
       :'Este código já foi utilizado e não pode ser reenviado. Confira sua conversa antes de criar outra figurinha no site.'

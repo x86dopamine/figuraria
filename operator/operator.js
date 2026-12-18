@@ -94,8 +94,8 @@ el('free-trial-renewal').addEventListener('submit',async event=>{
   event.preventDefault();const button=el('free-trial-renew-button'),result=el('free-trial-renew-result');button.disabled=true;
   result.hidden=true;result.textContent='';
   try{
-    await request('/api/free-trial/renew',{phone:el('free-trial-phone').value});
-    result.textContent='Crédito renovado: este número tem 1 crédito grátis. Confirme o número novamente no WhatsApp para criar a figurinha.';result.hidden=false;
+    const data=await request('/api/free-trial/renew',{phone:el('free-trial-phone').value});
+    result.textContent=data.botRenewed&&data.siteRenewed?'Créditos renovados no bot e no site.':data.botRenewed?'Crédito renovado no bot. A pessoa pode enviar um vídeo e .som no privado ou no grupo.':'Crédito renovado no site. A pessoa deve confirmar o número no WhatsApp.';result.hidden=false;
     el('free-trial-renewal').reset();
   }catch(error){result.textContent=error.message;result.hidden=false;}
   finally{button.disabled=false;}

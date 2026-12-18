@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { pool } from './db.ts'
 import { freeTrialPhoneHash } from './free-trial-store.ts'
+import {commandPhoneHashVariants} from './whatsapp-command-access.ts'
 
 export type GroupSomReservation={reservationId:string}
 export type GroupSomReservationResult=GroupSomReservation|{reason:'used'|'busy'}
@@ -47,4 +48,12 @@ export async function releaseGroupSomUse(phone:string,reservationId:string):Prom
     "DELETE FROM whatsapp_group_som_uses WHERE phone_hash=$1 AND reservation_id=$2 AND state='pending'",
     [phoneHash(phone),reservationId]
   )
+}
+
+export async function renewUsedGroupSom(phone:string):Promise<boolean>{
+  const result=await pool.query(
+    "DELETE FROM whatsapp_group_som_uses WHERE phone_hash=ANY($1::text[]) AND state='used'",
+    [commandPhoneHashVariants(phone)]
+  )
+  return Boolean(result.rowCount)
 }

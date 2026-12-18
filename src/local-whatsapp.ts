@@ -1,3 +1,5 @@
+import {renewFreeCredits} from './free-credit-renewal.ts'
+import {freeVipNotice} from './free-vip-notice.ts'
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -411,6 +413,7 @@ export class LocalWhatsApp {
         return freeTrialStore().releaseDelivery(order.trial_reservation,order.hash,sender,await this.orderSenderJids(order))
       },
       afterFreeRedemption:order=>this.sendFreeRedemptionFollowup(order),
+      freeOfferText:()=>this.freeOfferText(),
     },policy)
     soundProtocol()
     this.stickerCommands=new WhatsAppStickerCommands({
@@ -491,6 +494,24 @@ export class LocalWhatsApp {
     })
     this.welcomeGroupLookups.set(sock,lookup)
     return lookup
+  }
+  private async renewFromSelfChat(sock:Socket,jid:string,text:string,id:string){
+    const match=/^\.renovar\s+([+\d ()-]{8,32})$/i.exec(text)
+    let response='Use .renovar seguido do número com DDI e DDD. Exemplo: .renovar 5585999999999'
+    if(match){
+      const phone=match[1].replace(/\D/g,'')
+      if(/^[1-9]\d{7,14}$/.test(phone)){
+        const result=await renewFreeCredits(phone)
+        response=result.siteRenewed||result.botRenewed
+          ?'✅ Crédito grátis renovado. A pessoa pode enviar um vídeo e .som no bot. Para usar pelo site, confirme o número novamente.'
+          :result.siteState==='not-found'?'Nenhum crédito grátis usado foi encontrado para esse número.':'O crédito já está disponível ou há uma criação em andamento.'
+      }
+    }
+    if(sock!==this.socket||this.state.paused)return
+    this.stickerCommands.trackOutgoing(id)
+    const messageId=generateMessageIDV2(sock.user?.id)
+    this.stickerCommands.trackOutgoing(messageId)
+    await sock.sendMessage(jid,{text:response},{messageId})
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
     const participant=String(message?.key?.participant||(message?.key?.fromMe?sock.user?.id||'':''))
@@ -673,6 +694,11 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
     }
     return [...new Set([pnJid,recipient.jid||'',jid].filter((value):value is string=>Boolean(value)))]
   }
+  private async freeOfferText(afterDelivery=false){
+    let checkout=''
+    try{checkout=await createVipLifetimeCheckout()}catch{console.warn('[oferta] Checkout Cakto indisponível; enviando o link do site.')}
+    return freeVipNotice(checkout,afterDelivery)
+  }
   private async sendFreeRedemptionFollowup(order:Order){
     const sock=this.socket,jid=order.requester
     if(!sock||this.state.state!=='connected'||!jid||!order.inbound)return
@@ -682,22 +708,7 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
     const ref:MessageRef={key:inboundKey,messageTimestamp:Number(order.inbound_time)||Math.floor(this.orders.now()/1000)}
     const messageId=generateMessageIDV2(sock.user?.id)
     if(!this.orders.recordNotice(jid,ref,messageId))return
-    let url='https://figuraria.onrender.com/#planos',checkoutLabel='Confira os planos da Figuraria'
-    try{url=await createVipLifetimeCheckout();checkoutLabel='Checkout seguro da Cakto'}
-    catch(error){console.warn('[oferta] Checkout Cakto indisponível; enviando o link do site.')}
-    const text=`🎉 Sua figurinha grátis foi resgatada! 💚
-
-🎁 A figurinha grátis tem até *10 segundos*. Com o *VIP vitalício*, você cria quantas figurinhas com áudio quiser, com até *20 segundos* cada!
-
-👑 Libere o acesso com pagamento único de *R$ 13,48 no PIX* — *33% OFF por tempo limitado*. No cartão e em parcelas, o total pode variar.
-
-👉 ${checkoutLabel}:
-${url}
-
-Use no checkout este mesmo número do WhatsApp. A liberação é automática após a confirmação do pagamento.
-
-💬 Nosso grupo é gratuito. Entre por aqui:
-https://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
+    const text=await this.freeOfferText(true)+`\n\n💬 Nosso grupo é gratuito. Entre por aqui:\nhttps://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
     try{await sock.sendMessage(jid,{text},{messageId})}
     catch{console.warn('[oferta] Não foi possível enviar a mensagem após o resgate grátis.')}
   }
@@ -1236,6 +1247,16 @@ https://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
         }
         if(message.key.fromMe){
           if(this.stickerCommands.isOutgoing(message.key.id))continue
+          const renewalText=String(content?.conversation||content?.extendedTextMessage?.text||'').trim()
+          if(self.map(jidNormalizedUser).includes(jidNormalizedUser(jid))&&
+            liveStickerCommandEvent(message,event.type,ownCommandsSince)&&/^\.renovar(?:\s|$)/i.test(renewalText)){
+            const id=String(message.key.id||'')
+            if(id&&!this.orders.isServiceMessage(id)&&!this.stickerCommands.isOutgoing(id)){
+              void this.renewFromSelfChat(sock,jid,renewalText,id)
+                .catch(()=>console.warn('[créditos] Não foi possível renovar o crédito pelo bot.'))
+            }
+            continue
+          }
           if(self.includes(jid)&&event.type==='notify'){
             const selfUrl=findTikTokUrl(String(content?.conversation||content?.extendedTextMessage?.text||''))
             if(selfUrl&&this.claimTikTokRequest(jid,message.key.id)){
@@ -1495,10 +1516,11 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
           const rawPhone=typeof data?.phone==='string'?data.phone:''
           const phone=rawPhone.replace(/\D/g,'')
           if(!/^[1-9]\d{7,14}$/.test(phone))throw Error('Informe um número válido com DDI e DDD.')
-          const result=await freeTrialStore().renewUsedCredit(freeTrialPhoneHash(phone))
-          if(result==='not-found'){json(res,404,{error:'Este número ainda não tem um crédito grátis registrado.'});return true}
-          if(result==='not-spent'){json(res,409,{error:'Este número ainda não consumiu o crédito grátis ou possui uma criação em andamento.'});return true}
-          json(res,200,{ok:true,credits:1});return true
+          const renewal=await renewFreeCredits(phone)
+          if(!renewal.siteRenewed&&!renewal.botRenewed){
+            json(res,renewal.siteState==='not-found'?404:409,{error:renewal.siteState==='not-found'?'Este número ainda não tem crédito grátis usado registrado no site ou no bot.':'O crédito já está disponível ou existe uma criação em andamento.'});return
+          }
+          json(res,200,{ok:true,credits:1,...renewal});return
         }
         if(path==='/operator/api/cakto/vip-code'){
           const code=await getStore().createLifetimeCode()

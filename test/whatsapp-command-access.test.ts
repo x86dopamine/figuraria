@@ -15,6 +15,7 @@ test('números brasileiros sem DDI correspondem ao mesmo número com DDI',()=>{
   assert.equal(hasCommandUnlimitedAccess(local,[international]),true)
   assert.equal(hasCommandUnlimitedAccess(international,[local]),true)
   assert.deepEqual(normalizeCommandPhones([local]),[international])
+  assert.deepEqual(normalizeCommandPhones(['+14155552671']),['+14155552671'])
 })
 
 test('hashes de acesso consultam compras antigas com e sem DDI',()=>{

@@ -51,7 +51,7 @@ export function commandPhoneHashVariants(phone:string){
 
 export async function listCommandPhones():Promise<string[]>{
   const result=await pool.query<{phone:string}>('SELECT phone FROM figuraria_whatsapp_command_phones ORDER BY phone')
-  return result.rows.map(row=>row.phone)
+  return [...new Set(result.rows.map(row=>canonicalCommandPhone(row.phone)).filter(Boolean))].sort()
 }
 
 export async function replaceCommandPhones(value:unknown):Promise<string[]>{

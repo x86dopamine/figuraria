@@ -672,7 +672,7 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
       return send()
     })
   }
-  ready(){return this.state.state==='connected'&&!this.state.paused&&!this.sends.paused&&this.orders.today()<this.flow.policy.daily}
+  ready(){return this.state.state==='connected'&&!this.state.paused&&this.orders.today()<this.flow.policy.daily}
   configure(paused:boolean,archive:boolean){
     this.orders.setSettings(paused,archive);this.state.paused=paused;this.flow.policy.archive=archive
     if(paused){this.resetChannelMirrorSession()}
@@ -1225,7 +1225,7 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
       }).catch(()=>console.warn('[boas-vindas] Não foi possível enviar a mensagem no grupo.'))
     })
     sock.ev.on('messages.upsert',event=>{
-      if((event.type!=='notify'&&event.type!=='append')||sock!==this.socket||this.state.paused||this.sends.paused)return
+      if((event.type!=='notify'&&event.type!=='append')||sock!==this.socket||this.state.paused)return
       const self=[jidNormalizedUser(sock.user?.id||''),jidNormalizedUser(sock.user?.lid||'')]
       for(const message of event.messages){
         const jid=message.key.remoteJid

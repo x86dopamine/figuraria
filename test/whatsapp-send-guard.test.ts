@@ -12,15 +12,13 @@ test('starts only one send at a time with an interval between sends', async () =
   assert.ok(starts[1] - starts[0] >= 1_490)
 })
 
-test('429 pauses queued messages and new requests without sending them', async () => {
+test('429 rejects the affected send and keeps other requests in the normal queue', async () => {
   const guard = new WhatsAppSendGuard()
   const firstSend = guard.send(async () => { throw { output: { statusCode: 429 } } })
-  const nextSend = guard.send(async () => assert.fail('queued send went through during cooldown'))
+  const nextSend = guard.send(async () => 'sent')
   const results = await Promise.allSettled([firstSend, nextSend])
   assert.equal(results[0].status, 'rejected')
-  assert.equal(results[1].status, 'rejected')
-  assert.equal(guard.paused, true)
-  await assert.rejects(guard.send(async () => assert.fail('new send went through during cooldown')), /pausados/)
+  assert.deepEqual(results[1], { status: 'fulfilled', value: 'sent' })
 })
 
 test('notice intervals apply only to the same conversation and type of notice', t => {

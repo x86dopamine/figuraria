@@ -32,7 +32,7 @@ test('authorized account can send its own sound command, duration, and receive o
   const f=fixture()
   assert.equal(f.commands.shouldInspect(video(),own,true),true)
   assert.equal(await f.commands.handle(video(),own,phone,true,[own]),true)
-  assert.match(f.texts[0],/1 a 10 segundos/)
+  assert.match(f.texts[0],/1 a 20 segundos/)
   assert.equal(f.commands.shouldInspect(msg('ordinary','Mensagem comum'),own,true),false)
   assert.equal(await f.commands.handle(msg('seconds','5'),own,phone,true,[own]),true)
   assert.equal(f.sends.length,1);assert.equal(f.sends[0].jid,own);assert.equal(f.sends[0].seconds,5)
@@ -77,7 +77,7 @@ test('authorized sender can issue the command immediately after sending media',a
   const media={key:{id:'media-first',fromMe:true,remoteJid:own},message:{videoMessage:{mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()}
   assert.equal(await f.commands.rememberMedia(media,own,phone,true,[own]),true)
   assert.equal(await f.commands.handle(msg('command-after-media','.som'),own,phone,true,[own]),true)
-  assert.match(f.texts[0],/1 a 10 segundos/)
+  assert.match(f.texts[0],/1 a 20 segundos/)
   await f.commands.handle(msg('duration-after-media','4'),own,phone,true,[own])
   assert.equal(f.sends.length,1);assert.equal(f.sends[0].seconds,4)
   assert.deepEqual(f.sends[0].outputs.map((o:any)=>o.type),['sticker','audio'])
@@ -130,13 +130,13 @@ test('admin channel updates can use .som even when WhatsApp marks the newsletter
 
 
 for(const command of ['som','animada']){
-  test(`.${command} mostra 10 segundos e aceita 20 para números com acesso ilimitado`,async()=>{
+  test(`.${command} informa o limite correto para cada acesso`,async()=>{
     for(const unlimited of [false,true]){
       const f=fixture(unlimited)
       const media=video('experimental-duration',own)
       media.message.videoMessage.caption='.'+command
       assert.equal(await f.commands.handle(media,own,phone,true,[own]),true)
-      assert.match(f.texts[0],/1 a 10 segundos/)
+      assert.match(f.texts[0],unlimited?/1 a 20 segundos/:/1 a 10 segundos/)
       await f.commands.handle(msg('experimental-too-long','21'),own,phone,true,[own])
       assert.equal(f.conversions.length,0)
       await f.commands.handle(msg('experimental-20','20'),own,phone,true,[own])

@@ -392,7 +392,7 @@ export async function downloadTikTokVideo(value:string,requester:string):Promise
   let directory:string|undefined
   try{
     directory=await mkdtemp(join(tmpdir(),'figuraria-tiktok-whatsapp-'))
-    return await downloadTikTokFile(url,directory,true)
+    return await downloadTikTokFile(url,directory)
   }finally{
     if(directory)await rm(directory,{recursive:true,force:true}).catch(()=>undefined)
     activeWhatsAppDownloads.delete(actor)

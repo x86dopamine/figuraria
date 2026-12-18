@@ -195,7 +195,7 @@ export class WhatsAppStickerCommands{
         }
       }
       if(!validDuration||duration>maxDuration){
-        await this.safeText(jid,'Digite um número inteiro de 1 a 10 segundos. Para cancelar, envie .cancelar.');return true
+        await this.safeText(jid,`Digite um número inteiro de 1 a ${maxDuration} segundos. Para cancelar, envie .cancelar.`);return true
       }
       if(this.pending.get(key)!==active)return true
       clearTimeout(active.timer);this.pending.delete(key)
@@ -281,7 +281,8 @@ Informe neste checkout o mesmo número do WhatsApp. A liberação é automática
       if(previous){clearTimeout(previous.timer);await this.releaseGroupSomUse(previous.groupUse)}
       this.pending.set(key,pending)
       const freeNote=groupUse?' 🎁 Este é o único uso grátis de .som para este número, no privado e em grupos.':''
-      await this.safeText(jid,`Digite um tempo de 1 a 10 segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.${freeNote}`)
+      const limit=allowedNumber&&!trustedNewsletterAdmin&&(!ownAccount||await this.dependencies.allowed(phone))?20:10
+      await this.safeText(jid,`Digite um tempo de 1 a ${limit} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.${freeNote}`)
       return true
     }catch(error){
       await this.releaseGroupSomUse(groupUse)

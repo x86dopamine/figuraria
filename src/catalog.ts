@@ -32,7 +32,7 @@ export const catalog = {
         'Acesso vitalício — sem mensalidade',
         'Criação pelo site para Android e iPhone',
         'Efeitos: Esquilo, Estourado, Grave e 1.4x',
-        'Áudio de até 10 segundos, 512 × 512 e Opus',
+        'Figurinhas de até 20 segundos para assinantes',
         'Atendimento no privado',
         'Liberação automática após confirmação do pagamento',
       ],

@@ -26,7 +26,6 @@ const photoTools=document.getElementById('photo-tools');
 const audioInput=document.getElementById('audio-input');
 const audioPreview=document.getElementById('audio-preview');
 const artifacts=[];
-const testingLongClips=new URLSearchParams(window.location?.search||'').get('teste20')==='1';
 let selectedFile=null;
 let selectedAudio=null;
 let selectedMode='static';
@@ -288,6 +287,7 @@ function updateClipControls() {
   const length=document.getElementById('clip-duration');
   const start=document.getElementById('clip-start');
   const startMax=Number.isFinite(duration)?Math.min(3600,Math.max(0,duration-(selectedMode==='static'?0.05:1))):0;
+  document.getElementById('clip-limit-note').textContent=window.figurariaClipLimit===20?'Seu acesso VIP permite até 20 segundos.':'Até 10 segundos. Assinantes VIP podem criar figurinhas de até 20 segundos.';
   start.max=String(startMax);
   if(Number(start.value)>startMax)start.value=String(startMax);
   if(Number.isFinite(duration)&&duration>0){
@@ -365,7 +365,6 @@ async function playClipPreview(){
   try{
     const params=new URLSearchParams({mode:selectedMode,fit:fitMode,start:document.getElementById('clip-start').value,
       duration:document.getElementById('clip-duration').value,effect:selectedEffect});
-    if(testingLongClips)params.set('teste20','1');
     if(cropActive)params.set('crop',cropQueryValue());
     const form=new FormData();form.append('media',selectedFile);
     if(selectedAudio&&selectedMode==='sound')form.append('audio',selectedAudio);
@@ -949,7 +948,6 @@ createButton.addEventListener('click',async()=>{
     const params=new URLSearchParams({mode:selectedMode,fit:fitMode,
       start:selectedFile.type.startsWith('video/')?document.getElementById('clip-start').value:'0',
       duration:document.getElementById('clip-duration').value,effect:selectedEffect});
-    if(testingLongClips)params.set('teste20','1');
     if(cropActive&&!isPhoto(selectedFile))params.set('crop',cropQueryValue());
     let body=upload;
     const headers={'Content-Type':upload.type||selectedFile.type};
@@ -1036,7 +1034,7 @@ document.getElementById('share').addEventListener('click',async event=>{
 });
 
 window.addEventListener('figuraria:billing',event=>{
-  window.figurariaClipLimit=testingLongClips&&event.detail?.lifetime===true?20:10;
+  window.figurariaClipLimit=event.detail?.lifetime===true?20:10;
   updateClipControls();
 });
 

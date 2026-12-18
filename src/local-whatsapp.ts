@@ -125,7 +125,7 @@ function soundProtocol(){
   }
   if(!codecs.Message.decode.__figurariaSoundSticker){
     const decodeMessage=codecs.Message.decode
-    const decode=function(input:any,length?:number){
+    const decode=function(this:any,input:any,length?:number){
       const reader=input&&typeof input.pos==='number'&&input.buf instanceof Uint8Array?input:undefined
       const start=reader?.pos||0
       const source=reader?.buf||input
@@ -853,7 +853,8 @@ https://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
     if(this.mirrorHistoryImported.has(jid))return Promise.resolve(true)
     const pending=this.mirrorHistoryTasks.get(jid)
     if(pending)return pending
-    const task=(async()=>{
+    let task!:Promise<boolean>
+    task=(async()=>{
       try{
         if(sock!==this.socket||this.state.paused)return false
         const socket=sock as any
@@ -1202,10 +1203,10 @@ https://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
             void this.enqueueMirrorSticker(sock,jid,jid+':'+message.key.id,message)
               .catch(()=>console.warn('[espelhamento] Falha ao enfileirar uma figurinha recebida.'))
           }else if(recent&&sticker?.audioMessage){
-            void caktoStore().isChannelMirrorPost(message.key.id).then(mirrored=>{
+            void Promise.resolve(caktoStore().isChannelMirrorPost(message.key.id)).then(mirrored=>{
               if(mirrored)return
               console.info('[canal] Figurinha recebida em uma atualização do canal.')
-              return this.queueChannelPromo(jid,message.key.id)
+              return this.queueChannelPromo(jid,String(message.key.id||''))
             }).catch(error=>console.warn('[canal] Falha ao enfileirar divulgação:',describeChannelError(error)))
           }
           const channelLive=liveNewsletterStickerCommandEvent(message,event.type,ownCommandsSince)

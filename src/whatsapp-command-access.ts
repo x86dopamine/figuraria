@@ -12,6 +12,7 @@ const validPhone=(phone:string)=>/^[1-9]\d{7,14}$/.test(phone)
 export function commandPhoneVariants(value:string):string[]{
   const digits=value.replace(/\D/g,'')
   if(!validPhone(digits))return []
+  if(/^\s*\+/.test(value))return [digits]
   const variants=new Set([digits])
   if((digits.length===10||digits.length===11)&&!digits.startsWith('55'))variants.add('55'+digits)
   if((digits.length===12||digits.length===13)&&digits.startsWith('55'))variants.add(digits.slice(2))
@@ -21,6 +22,7 @@ export function commandPhoneVariants(value:string):string[]{
 function canonicalCommandPhone(value:string){
   const variants=commandPhoneVariants(value)
   if(!variants.length) return ''
+  if(/^\s*\+/.test(value))return '+'+variants[0]
   return variants.find(phone=>phone.startsWith('55')&&(phone.length===12||phone.length===13))||variants[0]
 }
 

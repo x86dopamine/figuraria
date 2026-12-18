@@ -8,7 +8,7 @@ export const catalog = {
     {
       id:'pack_10',name:'Pacote 10',available:false,priceCents:899,offerPriceCents:800,billing:'one_time',
       credits:10,creditsExpire:false,lifetime:false,
-      formats:['static','animated','sound'],maxAudioSeconds:10,
+      formats:['static','animated','sound'],maxAudioSeconds:20,
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,
       description:'Dez criações para guardar suas melhores reações.',
       features:[
@@ -22,7 +22,7 @@ export const catalog = {
       ],
     },
     {
-      id:'vip_lifetime',name:'VIP vitalício',available:true,priceCents:848,offerPriceCents:749,previousPriceCents:2000,previousOfferPriceCents:[749,901,1901,1201],billing:'one_time',
+      id:'vip_lifetime',name:'VIP vitalício',available:true,priceCents:1348,offerPriceCents:1249,previousPriceCents:2000,previousOfferPriceCents:[1249,1150,749,901,1901,1201],billing:'one_time',
       credits:null,creditsExpire:false,lifetime:true,
       formats:['static','animated','sound'],maxAudioSeconds:10,
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,
@@ -46,14 +46,14 @@ export function renderPlanCatalog(){
   const enabled=caktoReady()
   const upgradeEnabled=caktoUpgradeReady()
   const cards=catalog.plans.filter(plan=>plan.available).map(plan=>`<article class="plan-card${plan.lifetime?' plan-vip plan-promo':''}" aria-labelledby="${plan.id}-title">
-    <div class="plan-promo-banner"><span>👑 Promoção por tempo limitado</span><strong>58% OFF</strong></div>
+    <div class="plan-promo-banner"><span>👑 Promoção por tempo limitado</span><strong>33% OFF</strong></div>
     <div class="plan-topline"><h3 id="${plan.id}-title">${escape(plan.name)}</h3><span class="plan-kind">${plan.lifetime?'Ilimitado':`${plan.credits} créditos`}</span></div>
     <p class="plan-description">${escape(plan.description)}</p>
     <p class="plan-previous-price">De <s>R$ 20,00</s> por</p>
     <p class="plan-price">${new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(plan.priceCents/100)}</p>
     <p class="plan-payment">Pagamento único no PIX <span>taxa de serviço de R$ 0,99 incluída</span></p>
     <ul class="plan-features">${plan.features.map(feature=>`<li>${escape(feature)}</li>`).join('')}</ul>
-    <button type="button" class="plan-buy" data-plan="${plan.id}" ${enabled?'':'disabled'} aria-describedby="plans-status">${enabled?'Quero criar sem limites por R$ 8,48':'Compras em breve'}</button>
+    <button type="button" class="plan-buy" data-plan="${plan.id}" ${enabled?'':'disabled'} aria-describedby="plans-status">${enabled?'Quero criar sem limites por R$ 13,48':'Compras em breve'}</button>
   </article>`).join('')
   return `<section class="pricing" id="planos" aria-labelledby="plans-title">
     <div class="pricing-heading"><div><h2 id="plans-title">VIP vitalício: promoção por tempo limitado.</h2><p>Pague uma vez e crie quantas figurinhas com áudio quiser.</p></div><span class="pricing-tag">Pagamento único</span></div>
@@ -61,6 +61,6 @@ export function renderPlanCatalog(){
     ${enabled?'<div class="billing-access"><details id="billing-restore-details"><summary>Inserir código de acesso</summary><form id="billing-restore"><label>Código privado de acesso <input name="code" autocomplete="off" required maxlength="64"></label><button type="submit">Recuperar acesso</button></form></details></div>':''}
     <div class="pricing-grid pricing-grid-promo">${cards}</div>
     ${upgradeEnabled?'<div class="billing-upgrade" id="billing-upgrade" hidden><div><strong>Já tem um pacote?</strong><p>Complete o upgrade para VIP vitalício. O valor mantém a diferença atual entre os planos; no PIX, total R$ 11,01 com a taxa de serviço. No cartão, o total pode variar.</p></div><button id="billing-upgrade-button" type="button">Fazer upgrade para VIP</button></div>':''}
-    <p class="pricing-note">${enabled?'A primeira criação é grátis após confirmar seu número no WhatsApp. No VIP, a quantidade de criações é ilimitada, sem mensalidade.':'Uma criação grátis será liberada após confirmar seu número no WhatsApp.'} Cada figurinha pode ter até 10 segundos. No cartão e em parcelas, o total pode variar. A reprodução de som depende da versão do WhatsApp.</p>
+    <p class="pricing-note">${enabled?'A primeira criação é grátis após confirmar seu número no WhatsApp. No VIP, a quantidade de criações é ilimitada, sem mensalidade.':'Uma criação grátis será liberada após confirmar seu número no WhatsApp.'} No VIP, cada figurinha pode ter até 20 segundos. A criação grátis permite até 10 segundos. No cartão e em parcelas, o total pode variar. A reprodução de som depende da versão do WhatsApp.</p>
   </section>`
 }

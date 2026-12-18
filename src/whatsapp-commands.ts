@@ -238,17 +238,21 @@ export class WhatsAppStickerCommands{
             try{checkout=await this.dependencies.vipCheckout?.()||''}
             catch(error){this.dependencies.report(error)}
             const notice=checkout
-              ?`🎁 *Oferta por tempo limitado na Figuraria!*
+              ?`🎁 *Seu crédito grátis já foi usado.*
 
-Crie *figurinhas com áudio ilimitadas* por *R$ 8,48 no PIX* — *58% OFF*.
+👑 *VIP vitalício da Figuraria*
+
+Crie *quantas figurinhas com áudio quiser*, com até *20 segundos* cada. O VIP vitalício custa *R$ 13,48 no PIX*, em pagamento único — *33% OFF*.
 
 👉 Ative seu VIP vitalício no checkout da Cakto:
 ${checkout}
 
 Informe neste checkout o mesmo número do WhatsApp. A liberação é automática após a confirmação do pagamento. No cartão e em parcelas, o total pode variar.`
-              :`🎁 *Oferta por tempo limitado na Figuraria!*
+              :`🎁 *Seu crédito grátis já foi usado.*
 
-Crie *figurinhas com áudio ilimitadas* por *R$ 8,48 no PIX* — *58% OFF*.
+👑 *VIP vitalício da Figuraria*
+
+Crie *quantas figurinhas com áudio quiser*, com até *20 segundos* cada. O VIP vitalício custa *R$ 13,48 no PIX*, em pagamento único — *33% OFF*.
 
 👉 Veja os planos e ative seu VIP:
 https://figuraria.onrender.com/#planos

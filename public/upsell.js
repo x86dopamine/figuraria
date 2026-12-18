@@ -8,7 +8,7 @@ checkoutButton?.addEventListener('click', async () => {
     const response = await fetch('/api/cakto/checkout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ plan: 'vip_lifetime' }),
+      body: JSON.stringify({ plan: checkoutButton.dataset.plan || 'vip_lifetime' }),
     })
     const result = await response.json()
     if (!response.ok) throw new Error(result.error || 'O checkout está indisponível.')

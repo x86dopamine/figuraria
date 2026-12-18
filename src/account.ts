@@ -306,6 +306,7 @@ const assets: Record<string, [string, string]> = {
   '/criador.html': ['criador.html','text/html'], '/app.css': ['app.css','text/css'], '/app.js': ['app.js','application/javascript'],
   '/upsell': ['upsell.html','text/html'], '/upsell.css': ['upsell.css','text/css'], '/upsell.js': ['upsell.js','application/javascript'],
   '/obrigado': ['obrigado.html','text/html'],
+  '/pacote-10': ['pacote-10.html','text/html'],
   '/wa-ui.js': ['wa-ui.js','application/javascript'], '/receive.js': ['receive.js','application/javascript'],
   '/previa': ['criador.html','text/html'], '/preview.js': ['preview.js','application/javascript']
 };

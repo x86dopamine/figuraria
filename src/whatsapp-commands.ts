@@ -265,7 +265,7 @@ export class WhatsAppStickerCommands{
       const previous=this.pending.get(key)
       if(previous){clearTimeout(previous.timer);await this.releaseGroupSomUse(previous.groupUse)}
       this.pending.set(key,pending)
-      const freeNote=groupUse?' 🎁 Este é o único uso grátis de .som para este número, no privado e em grupos.':''
+      const freeNote=groupUse?' 🎁 Este é o único uso grátis de .som para este número, no privado e em grupos.\n👑 Somente o VIP vitalício permite criar figurinhas com áudio de até 20 segundos.':''
       const limit=allowedNumber&&!trustedNewsletterAdmin&&(!ownAccount||await this.dependencies.allowed(phone))?20:10
       await this.safeText(jid,`Digite um tempo de 1 a ${limit} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.${freeNote}`)
       return true

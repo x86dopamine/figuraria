@@ -5,13 +5,12 @@ import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCom
 const phone='5511999999999',own=phone+'@s.whatsapp.net',peer='5511888888888@s.whatsapp.net'
 const stamp=()=>Math.floor(Date.now()/1000)
 const msg=(id:string,text:string,fromMe=true,jid=own)=>({key:{id,fromMe,remoteJid:jid},message:{conversation:text},messageTimestamp:stamp()})
-function fixture(allowed=true,lifetime=false){
+function fixture(allowed=true){
   const texts:string[]=[],sends:any[]=[],downloads:any[]=[],conversions:any[]=[]
   let commands:WhatsAppStickerCommands
   let freeSomUsed=false
   commands=new WhatsAppStickerCommands({
     allowed:async number=>allowed&&number===phone,
-    hasLifetime:async number=>lifetime&&number===phone,
     download:async(message,media)=>{downloads.push(message);return {...media,bytes:Buffer.from('video')}},
     convert:async(...args)=>{conversions.push(args);return [{type:'sticker',mime:'image/webp',bytes:Buffer.from('sticker')},{type:'audio',mime:'audio/ogg',bytes:Buffer.from('audio')}]},
     send:async(jid,outputs,seconds)=>{sends.push({jid,outputs,seconds});commands.trackOutgoing('sent-sticker')},
@@ -131,9 +130,9 @@ test('admin channel updates can use .som even when WhatsApp marks the newsletter
 
 
 for(const command of ['som','animada']){
-  test(`.${command} mostra 10 segundos e aceita 20 somente com VIP`,async()=>{
-    for(const lifetime of [false,true]){
-      const f=fixture(true,lifetime)
+  test(`.${command} mostra 10 segundos e aceita 20 para números com acesso ilimitado`,async()=>{
+    for(const unlimited of [false,true]){
+      const f=fixture(unlimited)
       const media=video('experimental-duration',own)
       media.message.videoMessage.caption='.'+command
       assert.equal(await f.commands.handle(media,own,phone,true,[own]),true)
@@ -141,15 +140,31 @@ for(const command of ['som','animada']){
       await f.commands.handle(msg('experimental-too-long','21'),own,phone,true,[own])
       assert.equal(f.conversions.length,0)
       await f.commands.handle(msg('experimental-20','20'),own,phone,true,[own])
-      if(!lifetime){
+      if(!unlimited){
         assert.equal(f.conversions.length,0)
         await f.commands.handle(msg('ordinary-10','10'),own,phone,true,[own])
       }
-      assert.equal(f.sends[0].seconds,lifetime?20:10)
-      assert.equal(f.conversions[0][8].maxDurationSeconds,lifetime?20:10)
+      assert.equal(f.sends[0].seconds,unlimited?20:10)
+      assert.equal(f.conversions[0][8].maxDurationSeconds,unlimited?20:10)
     }
   })
 }
+
+test('no grupo, só número ilimitado pode converter 20 segundos e o grátis fica intacto',async()=>{
+  const group='123@g.us',ownJids=[peer],participant=phone+'@s.whatsapp.net'
+  for(const unlimited of [false,true]){
+    const f=fixture(unlimited)
+    const media=video('group-experimental',group)
+    const key={...media.key,fromMe:false,participant}
+    assert.equal(await f.commands.handle({...media,key},group,phone,true,ownJids,false,true),true)
+    const duration={...msg('group-duration','20',false,group),key:{...key,id:'group-duration'}}
+    assert.equal(await f.commands.handle(duration,group,phone,true,ownJids,false,true),true)
+    assert.equal(f.freeSomUsed,false)
+    assert.equal(f.conversions.length,unlimited?1:0)
+    if(unlimited)assert.equal(f.conversions[0][8].maxDurationSeconds,20)
+    else assert.match(f.texts.at(-1)!,/1 a 10 segundos/)
+  }
+})
 
 test('group and channel commands remain outside private command scope',()=>{
   const f=fixture()

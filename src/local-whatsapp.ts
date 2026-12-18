@@ -415,7 +415,6 @@ export class LocalWhatsApp {
     soundProtocol()
     this.stickerCommands=new WhatsAppStickerCommands({
       allowed:async phone=>hasCommandUnlimitedAccess(phone,await this.getCommandPhones())||await caktoStore().hasLifetimeForPhone(phone),
-      hasLifetime:phone=>caktoStore().hasLifetimeForPhone(phone),
       vipCheckout:()=>createVipLifetimeCheckout(),
       download:async(envelope,media)=>{
         const sock=this.requireSocket()

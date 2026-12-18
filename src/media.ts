@@ -392,7 +392,7 @@ async function convertMediaImpl(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',
   externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
-  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,splitLongSound?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
+  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,singleLongSound?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
 ): Promise<MediaOutput[]> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > maxInput) {
     throw new MediaError('Envie um arquivo de mídia de até 16 MiB.')
@@ -402,8 +402,8 @@ async function convertMediaImpl(
   if(!isMediaEffect(effect))throw new MediaError('Escolha um efeito de vídeo válido.')
   const modifier=mediaEffects[effect]
   const fastProfile=options.fast===true
-  const splitLongSound = options.splitLongSound === true && audioMode === 'separate' && !externalAudio
-  const deadline = options.deadlineAt ?? Date.now() + (splitLongSound ? 180_000 : 90_000)
+  const singleLongSound = options.singleLongSound === true && audioMode === 'separate' && !externalAudio
+  const deadline = options.deadlineAt ?? Date.now() + (singleLongSound ? 180_000 : 90_000)
   let directory: string | undefined
   try {
     directory = await mkdtemp(join(tmpdir(), 'wa-media-'))
@@ -529,50 +529,30 @@ async function convertMediaImpl(
         '-af', audioFilter, '-b:a', '40k', '-fs', String(maxAudio), audioFile], deadline, seekStart, duration)
       return { ...(await artifact(audioFile, 'audio', 'audio/ogg', maxAudio)), duration }
     }
-    if (splitLongSound && animatedSticker && renderedDuration > 10) {
+    if (singleLongSound && animatedSticker && renderedDuration > 10) {
       if (!hasAudio) throw new MediaError('O vídeo não tem faixa de áudio.')
       const [fps, quality, detail] = settings[0]
-      const filter = stickerFilter(fps, detail)
-      const totalFrames = Math.ceil(renderedDuration * fps - 0.000001)
-      const maxParts = 10
-      const ranges = [{ start: 0, end: totalFrames }]
-      const parts: { bytes: Buffer, offset: number, duration: number }[] = []
-      for (let i = 0; i < ranges.length;) {
-        const { start, end } = ranges[i]
-        const offset = start / fps
-        const duration = Math.min(renderedDuration, end / fps) - offset
-        const seekStart = clipStart + offset * modifier.speed
-        let bytes: Buffer | undefined
-        try {
-          await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', 'libwebp_anim',
-            '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : '4',
-            '-loop', '0', file], Math.min(deadline - 15_000, Date.now() + 65_000), seekStart, duration)
-          bytes = prepareStickerAttribution(keepAnimation(await readFile(file), duration))
-        } catch (error) {
-          if (!isMediaTimeout(error)) throw error
-          if (Date.now() >= deadline - 15_000) {
-            throw new MediaError('A conversão demorou mais do que o servidor permite. Tente um trecho menor.')
-          }
-        }
-        if (bytes && bytes.length <= limit) {
-          parts.push({ bytes, offset, duration })
-          i++
-          continue
-        }
-        const available = maxParts - ranges.length + 1
-        const count = Math.min(available, end - start, Math.max(2, Math.ceil((bytes?.length ?? limit) / (limit * 0.85))))
-        if (count < 2) throw new MediaError('Não foi possível ajustar a mídia ao tamanho permitido.')
-        // Encode each part from the source so its first frame is independent.
-        const boundaries = Array.from({ length: count + 1 }, (_, part) => start + Math.round((end - start) * part / count))
-        ranges.splice(i, 1, ...boundaries.slice(0, -1).map((start, part) => ({ start, end: boundaries[part + 1] })))
+      try {
+        await encode(['-map', '0:' + index, '-an', '-vf', stickerFilter(fps, detail), '-c:v', 'libwebp_anim',
+          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : '4',
+          '-loop', '0', file], deadline - 15_000)
+      } catch (error) {
+        if (isMediaTimeout(error))
+          throw new MediaError('A conversão demorou mais do que o servidor permite. Tente um trecho menor.')
+        throw error
       }
-      const outputs: MediaOutput[] = []
-      for (const { bytes, offset, duration } of parts) {
-        outputs.push({ type: 'sticker', mime: 'image/webp', bytes, duration },
-          await encodeAudio(clipStart + offset * modifier.speed, duration))
-      }
-      console.info('[mídia] Figurinhas com som prontas', { parts: parts.length, fps, quality, detail, duration: renderedDuration })
-      return outputs
+      // Direct sound messages carry a WebP and an Opus attachment. Keep the
+      // pack size limit on the other paths and bound this upload independently.
+      const maxDirectStickerBytes = 4 * 1024 * 1024
+      if ((await stat(file)).size > maxDirectStickerBytes)
+        throw new MediaError('O trecho ficou grande demais para uma única figurinha com essa qualidade. Escolha um trecho menor.')
+      const encoded = await artifact(file, 'sticker', 'image/webp', maxDirectStickerBytes)
+      const bytes = prepareStickerAttribution(keepAnimation(encoded.bytes, renderedDuration))
+      if (bytes.length > maxDirectStickerBytes)
+        throw new MediaError('O trecho ficou grande demais para uma única figurinha com essa qualidade. Escolha um trecho menor.')
+      const audio = await encodeAudio(clipStart, renderedDuration)
+      console.info('[mídia] Figurinha única com som pronta', { bytes: bytes.length, fps, quality, detail, duration: renderedDuration })
+      return [{ ...encoded, bytes, duration: renderedDuration }, audio]
     }
     let sticker: Buffer | undefined
     let conversionTimedOut=false

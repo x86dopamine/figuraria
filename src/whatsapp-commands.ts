@@ -347,24 +347,11 @@ export class WhatsAppStickerCommands{
       const audioMode=command==='som'?'separate':'silent'
       const staticMode=command==='estatica'?'static':'source'
       const maxDurationSeconds=command==='estatica'?1:maxDuration
-      const splitLongSound=command==='som'&&seconds>10&&!jid.endsWith('@newsletter')
+      const singleLongSound=command==='som'&&seconds>10&&!jid.endsWith('@newsletter')
       const outputs=await (this.dependencies.convert||convertMedia)(media.bytes,media.mime,audioMode,staticMode,'contain',undefined,0,seconds,
-        {maxDurationSeconds,fast:command!=='estatica',splitLongSound})
+        {maxDurationSeconds,fast:command!=='estatica',singleLongSound})
       if(!outputs.some(output=>output.type==='sticker'))throw Error('Não foi possível produzir a figurinha.')
       if(command==='som'&&!outputs.some(output=>output.type==='audio'))throw Error('O vídeo não tem faixa de áudio. Use .animada ou envie outro vídeo.')
-      if(splitLongSound&&outputs.length>2){
-        const parts: { sticker: MediaOutput, audio: MediaOutput }[] = []
-        for(let i=0;i<outputs.length;i+=2){
-          const [sticker,audio]=outputs.slice(i,i+2)
-          if(sticker?.type!=='sticker'||audio?.type!=='audio')throw Error('A conversão gerou uma sequência incompleta.')
-          parts.push({sticker,audio})
-        }
-        await this.safeText(jid,`👻 Seu trecho ficou em ${parts.length} figurinhas com áudio. Vou enviar na ordem para manter a qualidade e a duração.`)
-        for(const {sticker,audio} of parts){
-          await this.dependencies.send(jid,[sticker,audio],sticker.duration??seconds)
-        }
-        return true
-      }
       await this.dependencies.send(jid,outputs,seconds)
       return true
     }catch(error){

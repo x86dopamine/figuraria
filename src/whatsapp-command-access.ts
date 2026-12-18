@@ -9,21 +9,37 @@ const validPhone=(phone:string)=>/^[1-9]\d{7,14}$/.test(phone)
  * numbers as Brazilian national numbers, and keep both forms for matching
  * older purchases that were stored before DDI normalization.
  */
+function brazilNationalVariants(national:string){
+  const variants=new Set([national])
+  if(national.length===10&&/^[1-9]\d$/.test(national.slice(0,2))&&/^[6-9]\d{7}$/.test(national.slice(2)))
+    variants.add(national.slice(0,2)+'9'+national.slice(2))
+  if(national.length===11&&/^[1-9]\d$/.test(national.slice(0,2))&&national[2]==='9'&&/^[6-9]\d{7}$/.test(national.slice(3)))
+    variants.add(national.slice(0,2)+national.slice(3))
+  return [...variants]
+}
+
 export function commandPhoneVariants(value:string):string[]{
   const digits=value.replace(/\D/g,'')
   if(!validPhone(digits))return []
-  if(/^\s*\+/.test(value))return [digits]
+  const brazilE164=digits.startsWith('55')&&(digits.length===12||digits.length===13)
+  const explicitForeign=/^\s*\+/.test(value)&&!brazilE164
+  if(explicitForeign)return [digits]
+  const national=brazilE164?digits.slice(2):(digits.length===10||digits.length===11?digits:'')
+  if(!national)return [digits]
   const variants=new Set([digits])
-  if((digits.length===10||digits.length===11)&&!digits.startsWith('55'))variants.add('55'+digits)
-  if((digits.length===12||digits.length===13)&&digits.startsWith('55'))variants.add(digits.slice(2))
+  for(const local of brazilNationalVariants(national)){
+    variants.add(local)
+    variants.add('55'+local)
+  }
   return [...variants]
 }
 
 function canonicalCommandPhone(value:string){
   const variants=commandPhoneVariants(value)
   if(!variants.length) return ''
-  if(/^\s*\+/.test(value))return '+'+variants[0]
-  return variants.find(phone=>phone.startsWith('55')&&(phone.length===12||phone.length===13))||variants[0]
+  const brazil=variants.find(phone=>phone.startsWith('55')&&(phone.length===12||phone.length===13))
+  if(/^\s*\+/.test(value))return brazil?'+'+brazil:'+'+variants[0]
+  return brazil||variants[0]
 }
 
 export function hasCommandUnlimitedAccess(phone:string,phones:readonly string[]){

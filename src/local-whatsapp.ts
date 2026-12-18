@@ -424,6 +424,9 @@ export class LocalWhatsApp {
     soundProtocol()
     this.stickerCommands=new WhatsAppStickerCommands({
       allowed:async phone=>hasCommandUnlimitedAccess(phone,await this.getCommandPhones())||await caktoStore().hasLifetimeForPhone(phone),
+      hasPackage:phone=>Promise.resolve(caktoStore().hasPackageForPhone(phone)),
+      reservePaid:phone=>Promise.resolve(caktoStore().reserveByPhone(phone)),
+      finishPaid:(id,success)=>Promise.resolve(caktoStore().finishPhoneReservation(id,success)),
       allowRepeatedOffer:phone=>this.sends.claimNotice('vip-offer:'+phone,10*60_000),
       download:async(envelope,media)=>{
         const sock=this.requireSocket()

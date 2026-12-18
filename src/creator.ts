@@ -6,7 +6,7 @@ import type { AudioMode } from './media.ts'
 import { transferRoute } from './transfers.ts'
 import { clientAddress } from './client-address.ts'
 import {isMediaEffect} from './effects.ts'
-import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,walletFromRequest} from './cakto.ts'
+import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,walletFromRequest,creditNotice} from './cakto.ts'
 import {freeTrialSessionFromRequest,freeTrialStore,FreeTrialAccessError,type FreeTrialReservation} from './free-trial-store.ts'
 
 const types = new Set([
@@ -116,7 +116,7 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     try{access=await caktoStore().status(wallet)}
     catch(error){if(caktoReady())throw error}
   }
-  const maxClip=access?.lifetime===true&&mode!=='static'?20:10
+  const maxClip=access?.active===true&&mode!=='static'?20:10
   const duration=Number(url.searchParams.get('duration')||10)
   if(!Number.isFinite(start)||start<0||start>3600||!Number.isFinite(duration)||duration<1||duration>maxClip) {
     reply(res,400,{error:`Escolha um trecho de vídeo entre 1 e ${maxClip} segundos.`}); return true
@@ -200,14 +200,17 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     }
     const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs)
       :freeReservation?await freeTrialStore().receipt(freeSession,freeReservation,outputs):undefined
+    let creditMessage:string|undefined
     if(reservation){
-      await caktoStore().finish(reservation,true)
+      await caktoStore().finish(reservation,true,undefined,true)
       reservation=undefined
+      const updated=await caktoStore().status(wallet)
+      if(!updated.lifetime&&typeof updated.credits==='number')creditMessage=creditNotice(updated.credits).replace(/\*/g,'')
     }
     if(freeReservation){await freeTrialStore().finishReservation(freeReservation.id,true);freeReservation=undefined}
     console.info('[criador] Concluído',{mode,duration,bytes:bytes.length,ms:Date.now()-creationStarted})
     const outputDuration=(outputs.find(item=>item.type==='sticker')?.duration??Number(duration))||5
-    respond(200,{generationReceipt,duration:outputDuration,outputs:outputs.map(item=>({
+    respond(200,{generationReceipt,creditMessage,duration:outputDuration,outputs:outputs.map(item=>({
       type:item.type,mime:item.mime,filename:preview?'previa.mp4':item.type==='sticker'?'figuraria.webp':
         item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4',
       bytes:item.bytes.toString('base64'),

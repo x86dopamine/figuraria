@@ -15,7 +15,7 @@ export const catalog = {
         '10 figurinhas: estáticas, animadas ou com som',
         'Créditos não expiram — use quando quiser',
         'Criação pelo site para Android e iPhone',
-        'Áudio de até 10 segundos',
+        'Figurinhas com áudio de até 20 segundos',
         'Efeitos: Esquilo, Estourado, Grave e 1.4x',
         '512 × 512 e áudio Opus',
         'Liberação automática após confirmação do pagamento',

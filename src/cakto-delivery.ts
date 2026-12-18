@@ -38,7 +38,7 @@ export function startCaktoDeliveryWorker(options:{getStore:()=>Store,getWhatsApp
           if(job.channel==='whatsapp'){
             const bot=options.getWhatsApp()
             if(!bot||!job.payload.phone)throw Error('WhatsApp indisponível.')
-            await bot.sendText(job.payload.phone,accessMessage(job.payload))
+            await bot.sendText(job.payload.phone,job.payload.notice||accessMessage(job.payload))
           }else{
             const email=job.payload.email
             if(!email)throw Error('Destinatário de e-mail indisponível.')

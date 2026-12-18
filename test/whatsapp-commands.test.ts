@@ -5,12 +5,16 @@ import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCom
 const phone='5511999999999',own=phone+'@s.whatsapp.net',peer='5511888888888@s.whatsapp.net'
 const stamp=()=>Math.floor(Date.now()/1000)
 const msg=(id:string,text:string,fromMe=true,jid=own)=>({key:{id,fromMe,remoteJid:jid},message:{conversation:text},messageTimestamp:stamp()})
-function fixture(allowed=true){
+function fixture(allowed=true,paid=false){
   const texts:string[]=[],sends:any[]=[],downloads:any[]=[],conversions:any[]=[]
   let commands:WhatsAppStickerCommands
   let freeSomUsed=false
+  let paidUsed=0,paidReserved=false
   commands=new WhatsAppStickerCommands({
     allowed:async number=>allowed&&number===phone,
+    hasPackage:async()=>paid,
+    reservePaid:async()=>{if(paidUsed>=10||paidReserved)throw Error('Seus créditos acabaram.');paidReserved=true;return 'paid-reservation'},
+    finishPaid:async(_id,success)=>{if(paidReserved&&success)paidUsed++;paidReserved=false;return 10-paidUsed},
     download:async(message,media)=>{downloads.push(message);return {...media,bytes:Buffer.from('video')}},
     convert:async(...args)=>{conversions.push(args);return [{type:'sticker',mime:'image/webp',bytes:Buffer.from('sticker')},{type:'audio',mime:'audio/ogg',bytes:Buffer.from('audio')}]},
     send:async(jid,outputs,seconds)=>{sends.push({jid,outputs,seconds});commands.trackOutgoing('sent-sticker')},
@@ -23,9 +27,25 @@ function fixture(allowed=true){
     },
     report:error=>{throw error},
   })
-  return {commands,texts,sends,downloads,conversions,get freeSomUsed(){return freeSomUsed}}
+  return {commands,texts,sends,downloads,conversions,get freeSomUsed(){return freeSomUsed},get paidUsed(){return paidUsed}}
 }
 const video=(id='caption',jid=own)=>({key:{id,fromMe:true,remoteJid:jid},message:{videoMessage:{caption:'.som',mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()})
+
+test('Pacote 10 usa saldo pago no privado e avisa após cada criação',async()=>{
+  const f=fixture(false,true),customer='5511888888888',jid=customer+'@s.whatsapp.net'
+  for(let n=1;n<=10;n++){
+    const incoming={...video('paid-video-'+n,jid),key:{id:'paid-video-'+n,fromMe:false,remoteJid:jid}}
+    await f.commands.handle(incoming,jid,customer,true,[own])
+    assert.match(f.texts.at(-1)!,/1 a 20 segundos/)
+    await f.commands.handle(msg('paid-time-'+n,'20',false,jid),jid,customer,true,[own])
+    assert.equal(f.paidUsed,n)
+    assert.match(f.texts.at(-1)!,new RegExp(`Restam \\*${10-n} `))
+  }
+  assert.equal(f.freeSomUsed,false)
+  await f.commands.handle({...video('paid-extra',jid),key:{id:'paid-extra',fromMe:false,remoteJid:jid}},jid,customer,true,[own])
+  assert.equal(f.sends.length,10)
+  assert.equal(f.paidUsed,10)
+})
 
 test('authorized account can send its own sound command, duration, and receive one sticker',async()=>{
   const f=fixture()
@@ -69,7 +89,7 @@ test('private .som uses one free credit only after the sticker is sent',async()=
   assert.equal(await f.commands.rememberMedia(inboundVideo,jid,customer,true,[own]),true)
   assert.equal(await f.commands.handle(msg('customer-som-1','.som',false,jid),jid,customer,true,[own]),true)
   assert.match(f.texts.at(-1)!,/único uso grátis/)
-  assert.match(f.texts.at(-1)!,/Somente o VIP vitalício.*20 segundos/)
+  assert.match(f.texts.at(-1)!,/VIP vitalício.*20 segundos/)
   assert.equal(await f.commands.handle(msg('customer-duration-1','4',false,jid),jid,customer,true,[own]),true)
   assert.equal(f.sends.length,1);assert.equal(f.sends[0].jid,jid);assert.equal(f.sends[0].seconds,4)
   assert.equal(f.freeSomUsed,true)

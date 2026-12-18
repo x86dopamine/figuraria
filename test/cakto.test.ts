@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash,createHmac} from 'node:crypto'
-import {CaktoStore,validCaktoSignature,caktoReady,setWalletCookie,isChannelOwnerWallet} from '../src/cakto.ts'
+import {CaktoStore,validCaktoSignature,caktoReady,setWalletCookie,isChannelOwnerWallet,creditNotice} from '../src/cakto.ts'
 
 test('Cakto: HMAC cobre corpo bruto, rejeita timestamp antigo e assinatura adulterada',()=>{
   const raw=Buffer.from('{"event":"purchase_approved"}')
@@ -12,6 +12,26 @@ test('Cakto: HMAC cobre corpo bruto, rejeita timestamp antigo e assinatura adult
   assert.equal(validCaktoSignature(raw,timestamp,signature,secret,Date.now()+360000),false)
   assert.equal(validCaktoSignature(raw,'NaN',signature,secret),false)
   assert.equal(validCaktoSignature(raw,timestamp,'ç'.repeat(67),secret),false)
+})
+
+test('Pacote 10 compartilha saldo entre carteira e WhatsApp e libera reservas canceladas',()=>{
+  process.env.CAKTO_PACK_OFFER_ID='pack-offer'
+  const store=new CaktoStore(':memory:')
+  try{
+    const wallet=store.createWallet(),phone='5584988367303'
+    const callback=store.intent(wallet,'pack_10')
+    const order={id:'pack-shared',status:'paid',currency:'BRL',amount:8.99,baseAmount:8,offer_type:'main',product:{type:'unique'},offer:{id:'pack-offer',price:8},callback,customer:{phone}}
+    assert.equal(store.apply('purchase_approved',order),'approved')
+    assert.equal(store.hasPackageForPhone('558488367303'),true)
+    const cancelled=store.reserveByPhone(phone);store.finishPhoneReservation(cancelled,false)
+    assert.equal(store.status(wallet).credits,10)
+    const first=store.reserveByPhone(phone);assert.equal(store.finishPhoneReservation(first,true),9)
+    const second=store.reserve(wallet);store.finish(second,true)
+    assert.equal(store.status(wallet).credits,8)
+    assert.equal(store.finishPhoneReservation(first,true),null)
+    assert.match(creditNotice(1),/1 figurinha\*/)
+    assert.match(creditNotice(0),/0 figurinhas/)
+  }finally{store.db.close();delete process.env.CAKTO_PACK_OFFER_ID}
 })
 
 test('Cakto: cookie de acesso persiste por um ano e é seguro atrás do proxy HTTPS',()=>{

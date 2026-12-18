@@ -5,12 +5,13 @@ import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCom
 const phone='5511999999999',own=phone+'@s.whatsapp.net',peer='5511888888888@s.whatsapp.net'
 const stamp=()=>Math.floor(Date.now()/1000)
 const msg=(id:string,text:string,fromMe=true,jid=own)=>({key:{id,fromMe,remoteJid:jid},message:{conversation:text},messageTimestamp:stamp()})
-function fixture(allowed=true){
+function fixture(allowed=true,lifetime=false){
   const texts:string[]=[],sends:any[]=[],downloads:any[]=[],conversions:any[]=[]
   let commands:WhatsAppStickerCommands
   let freeSomUsed=false
   commands=new WhatsAppStickerCommands({
     allowed:async number=>allowed&&number===phone,
+    hasLifetime:async number=>lifetime&&number===phone,
     download:async(message,media)=>{downloads.push(message);return {...media,bytes:Buffer.from('video')}},
     convert:async(...args)=>{conversions.push(args);return [{type:'sticker',mime:'image/webp',bytes:Buffer.from('sticker')},{type:'audio',mime:'audio/ogg',bytes:Buffer.from('audio')}]},
     send:async(jid,outputs,seconds)=>{sends.push({jid,outputs,seconds});commands.trackOutgoing('sent-sticker')},
@@ -129,14 +130,26 @@ test('admin channel updates can use .som even when WhatsApp marks the newsletter
 })
 
 
-test('animated commands accept up to 15 seconds while sound commands stay capped at 10',async()=>{
-  const f=fixture()
-  const animated={...video('animated',own),message:{videoMessage:{caption:'.animada',mimetype:'video/mp4',fileLength:5}}}
-  assert.equal(await f.commands.handle(animated,own,phone,true,[own]),true)
-  assert.match(f.texts[0],/1 a 15 segundos/)
-  assert.equal(await f.commands.handle(msg('animated-duration','15',true,own),own,phone,true,[own]),true)
-  assert.equal(f.sends[0].seconds,15)
-})
+for(const command of ['som','animada']){
+  test(`.${command} mostra 10 segundos e aceita 20 somente com VIP`,async()=>{
+    for(const lifetime of [false,true]){
+      const f=fixture(true,lifetime)
+      const media=video('experimental-duration',own)
+      media.message.videoMessage.caption='.'+command
+      assert.equal(await f.commands.handle(media,own,phone,true,[own]),true)
+      assert.match(f.texts[0],/1 a 10 segundos/)
+      await f.commands.handle(msg('experimental-too-long','21'),own,phone,true,[own])
+      assert.equal(f.conversions.length,0)
+      await f.commands.handle(msg('experimental-20','20'),own,phone,true,[own])
+      if(!lifetime){
+        assert.equal(f.conversions.length,0)
+        await f.commands.handle(msg('ordinary-10','10'),own,phone,true,[own])
+      }
+      assert.equal(f.sends[0].seconds,lifetime?20:10)
+      assert.equal(f.conversions[0][8].maxDurationSeconds,lifetime?20:10)
+    }
+  })
+}
 
 test('group and channel commands remain outside private command scope',()=>{
   const f=fixture()

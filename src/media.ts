@@ -409,7 +409,7 @@ async function convertMediaImpl(
     const source = join(directory, 'input')
     await writeFile(source, input)
     const clipStart = Math.max(0, Math.min(3600, Number(startSeconds) || 0))
-    const clipDuration = Math.max(1, Math.min(Math.max(1,Math.min(10,options.maxDurationSeconds??10)), Number(durationSeconds) || 10))
+    const clipDuration = Math.max(1, Math.min(Math.max(1,Math.min(20,options.maxDurationSeconds??10)), Number(durationSeconds) || 10))
     const probeOptions = ['-v', 'error', '-max_alloc', '134217728', '-protocol_whitelist', 'file',
       '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', '1', '-max_pixels', String(maxPixels),
       '-f', format.demuxer, '-i', source]

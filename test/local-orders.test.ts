@@ -223,3 +223,25 @@ test('fila persistente não reenvia um pedido com tentativa registrada após rei
   assert.equal(reopened.isServiceMessage('notice-persisted'),true)
   reopened.close()
 })
+
+test('resgate grátis oferece VIP depois da confirmação e em nova tentativa do código',async t=>{
+  const notices:string[]=[]
+  const run=setup({
+    authorizeFree:async()=>'authorized',
+    completeFree:async()=>true,
+    afterFreeRedemption:async()=>{notices.push('entregue')},
+    freeOfferText:async()=> 'VIP vitalício · 20 segundos · R$ 13,48 · https://checkout.example.test/vip',
+  })
+  t.after(()=>run.orders.close())
+  const code=run.orders.createFree([{type:'sticker',mime:'image/webp',bytes:Buffer.from('sticker')}],5,'ABC-123','reservation')
+  await run.flow.incoming(jid,code,ref)
+  await run.flow.receipt('outbound-1',2)
+  assert.deepEqual(notices,[])
+  await run.flow.receipt('outbound-1',3)
+  await run.flow.receipt('outbound-1',4)
+  assert.deepEqual(notices,['entregue'])
+  await run.flow.incoming(jid,code,{...ref,key:{...ref.key,id:'new-attempt'}})
+  const messages=run.calls.filter(x=>x.type==='send').map(x=>x.content as any)
+  assert.match(messages.at(-1).extendedTextMessage.text,/20 segundos.*13,48/)
+  assert.match(messages.at(-1).extendedTextMessage.text,/https:\/\/checkout\.example\.test\/vip/)
+})

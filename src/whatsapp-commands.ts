@@ -1,3 +1,4 @@
+import {freeVipNotice} from './free-vip-notice.ts'
 import { convertMedia, type MediaOutput } from './media.ts'
 import { normalizeMessageContent,jidNormalizedUser } from 'baileys'
 
@@ -237,27 +238,7 @@ export class WhatsAppStickerCommands{
             let checkout=''
             try{checkout=await this.dependencies.vipCheckout?.()||''}
             catch(error){this.dependencies.report(error)}
-            const notice=checkout
-              ?`🎁 *Seu crédito grátis já foi usado.*
-
-👑 *VIP vitalício da Figuraria*
-
-Crie *quantas figurinhas com áudio quiser*, com até *20 segundos* cada. O VIP vitalício custa *R$ 13,48 no PIX*, em pagamento único — *33% OFF*.
-
-👉 Ative seu VIP vitalício no checkout da Cakto:
-${checkout}
-
-Informe neste checkout o mesmo número do WhatsApp. A liberação é automática após a confirmação do pagamento. No cartão e em parcelas, o total pode variar.`
-              :`🎁 *Seu crédito grátis já foi usado.*
-
-👑 *VIP vitalício da Figuraria*
-
-Crie *quantas figurinhas com áudio quiser*, com até *20 segundos* cada. O VIP vitalício custa *R$ 13,48 no PIX*, em pagamento único — *33% OFF*.
-
-👉 Veja os planos e ative seu VIP:
-https://figuraria.onrender.com/#planos
-
-Informe neste checkout o mesmo número do WhatsApp. A liberação é automática após a confirmação do pagamento. No cartão e em parcelas, o total pode variar.`
+            const notice=freeVipNotice(checkout)
             await this.safeText(jid,notice);return true
           }
           await this.safeText(jid,'Já existe uma criação grátis com .som em andamento para este número. Aguarde ou envie .cancelar.');return true
@@ -324,7 +305,11 @@ Informe neste checkout o mesmo número do WhatsApp. A liberação é automática
             if(created){
               try{
                 const used=await this.dependencies.completeGroupSom(groupUse.phone,groupUse.reservationId)
-                if(used)await this.safeText(jid,'✅ Sua figurinha grátis com .som foi enviada. Este número já usou seu único crédito gratuito, válido no privado e em grupos.')
+                if(used){
+                  let checkout=''
+                  try{checkout=await this.dependencies.vipCheckout?.()||''}catch(error){this.dependencies.report(error)}
+                  await this.safeText(jid,freeVipNotice(checkout,true))
+                }
                 else await this.safeText(jid,'A figurinha foi enviada, mas não consegui confirmar o uso grátis. Avise o operador para evitar uma repetição.')
               }catch(error){
                 this.dependencies.report(error)

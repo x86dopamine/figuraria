@@ -392,7 +392,7 @@ async function convertMediaImpl(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',
   externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
-  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
+  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,allowSoundVideoFallback?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
 ): Promise<MediaOutput[]> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > maxInput) {
     throw new MediaError('Envie um arquivo de mídia de até 16 MiB.')
@@ -402,7 +402,8 @@ async function convertMediaImpl(
   if(!isMediaEffect(effect))throw new MediaError('Escolha um efeito de vídeo válido.')
   const modifier=mediaEffects[effect]
   const fastProfile=options.fast===true
-  const deadline = options.deadlineAt ?? Date.now() + 90_000
+  const allowSoundVideoFallback = options.allowSoundVideoFallback === true && audioMode === 'separate'
+  const deadline = options.deadlineAt ?? Date.now() + (allowSoundVideoFallback ? 180_000 : 90_000)
   let directory: string | undefined
   try {
     directory = await mkdtemp(join(tmpdir(), 'wa-media-'))
@@ -472,36 +473,40 @@ async function convertMediaImpl(
 
     if(options.preview&&(!format.animated||stickerMode==='static'))throw new MediaError('Escolha um vídeo animado para reproduzir o trecho.')
     if(options.preview&&audioMode!=='silent'&&!hasAudio)throw new MediaError('Não encontramos som no vídeo. Escolha uma faixa de áudio para continuar.')
-    if (format.animated && (options.preview || (hasAudio && audioMode === 'video' && stickerMode === 'source'))) {
-      const file = join(directory, 'video.mp4')
-      const includeAudio=hasAudio&&audioMode!=='silent'
-      const videoSettings:[[number,number,string],[number,number,string],[number,number,string]]=[
-        [frameRateFor(25),24,'veryfast'],[frameRateFor(20),27,'superfast'],[frameRateFor(15),30,'ultrafast'],
-      ]
-      let videoOutput:MediaOutput|undefined
+    const videoFile = join(directory, 'video.mp4')
+    const encodeVideo = async (includeAudio: boolean, useFallback = false): Promise<MediaOutput[]> => {
+      const videoSettings: [number | undefined, number, string][] = useFallback
+        ? [[undefined, 20, 'veryfast']]
+        : [[frameRateFor(25),24,'veryfast'],[frameRateFor(20),27,'superfast'],[frameRateFor(15),30,'ultrafast']]
       let videoTimedOut=false
       for(const [fps,crf,preset] of videoSettings){
         try{
-          await encode(['-map', '0:' + index, ...(includeAudio?audioMap:['-an']), '-vf', timing+'fps='+fps+',' + frameFit, '-c:v', 'libx264',
+          await encode(['-map', '0:' + index, ...(includeAudio?audioMap:['-an']),
+            '-vf', timing + (fps === undefined ? '' : 'fps=' + fps + ',') + frameFit,
+            ...(useFallback ? ['-fps_mode', 'vfr'] : []), '-c:v', 'libx264',
             '-threads', '2', '-preset', preset, '-profile:v', 'baseline', '-bf', '0',
-            '-pix_fmt', 'yuv420p', '-crf', String(crf), '-maxrate', '1800k',
-            '-bufsize', '3600k', ...(includeAudio?['-c:a','aac','-ac','1','-ar','48000','-b:a','64k','-af',audioFilter]:[]),
-            '-movflags', '+faststart', '-fs', String(maxVideo), file])
-          videoOutput=await artifact(file,'video','video/mp4',maxVideo)
-          break
+            '-pix_fmt', 'yuv420p', '-crf', String(crf), '-maxrate', useFallback ? '2500k' : '1800k',
+            '-bufsize', '3600k', ...(includeAudio?['-c:a','aac','-ar','48000','-b:a',useFallback?'128k':'64k',
+              ...(useFallback?[]:['-ac','1']),'-af',audioFilter]:[]),
+            '-movflags', '+faststart', ...(useFallback ? [] : ['-fs', String(maxVideo)]), videoFile])
+          return [await artifact(videoFile,'video','video/mp4',maxVideo)]
         }catch(error){
           if(isMediaTimeout(error)){videoTimedOut=true;continue}
           if(error instanceof MediaError&&error.message.includes('tamanho permitido'))continue
           throw error
         }
       }
-      if(videoOutput)return [videoOutput]
       if(videoTimedOut)throw new MediaError('A conversão do vídeo demorou mais do que o servidor permite. Tente um trecho menor.')
       throw new MediaError('Não foi possível ajustar o vídeo. Tente um trecho menor.')
+    }
+    if (format.animated && (options.preview || (hasAudio && audioMode === 'video' && stickerMode === 'source'))) {
+      return await encodeVideo(hasAudio && audioMode !== 'silent')
     }
 
     const file = join(directory, 'sticker.webp')
     const animatedSticker = format.animated && stickerMode === 'source'
+    const preserveLongSound = allowSoundVideoFallback && animatedSticker && renderedDuration > 10
+    if (preserveLongSound && !hasAudio) throw new MediaError('O vídeo não tem faixa de áudio.')
     const limit = animatedSticker ? 500 * 1024 : 100 * 1024
     const rate=(cap:number)=>Math.max(1,Math.min(targetFrameRate,cap))
     const settings = animatedSticker
@@ -513,8 +518,9 @@ async function convertMediaImpl(
       : [[1,80,512],[1,45,512],[1,20,384]]
     let sticker: Buffer | undefined
     let conversionTimedOut=false
-    for (const [fps, quality, detail] of settings) {
-      options.onProgress?.(`Codificando a animação: tentativa ${settings.findIndex(s=>s[0]===fps&&s[1]===quality)+1} de ${settings.length}.`)
+    const selectedSettings = preserveLongSound ? settings.slice(0, 1) : settings
+    for (const [fps, quality, detail] of selectedSettings) {
+      options.onProgress?.(`Codificando a animação: tentativa ${selectedSettings.findIndex(s=>s[0]===fps&&s[1]===quality)+1} de ${selectedSettings.length}.`)
       const attemptStarted=Date.now()
       const fastFrameFit=animatedSticker
         ? crop?cropFilter(crop,width,height,detail,'lanczos')
@@ -527,7 +533,7 @@ async function convertMediaImpl(
         (detail < 512 ? (animatedSticker?'':',scale='+detail+':'+detail+':flags=area')+',scale=512:512:flags=lanczos' : '')
       try{
         // Measure a short sample before paying for a full animation at this setting.
-        if(animatedSticker&&renderedDuration>2){
+        if(animatedSticker&&renderedDuration>2&&!preserveLongSound){
           const sample=join(directory,'sample.webp')
           await encode(['-map','0:'+index,'-an','-vf',filter,'-c:v','libwebp_anim',
             '-threads','1','-quality',String(quality),'-compression_level',fastProfile?'2':'4','-loop','0',
@@ -548,9 +554,12 @@ async function convertMediaImpl(
             : sampleSize
           if(estimated>limit*1.05&&detail>160)continue
         }
+        const attemptDeadline = preserveLongSound
+          ? Math.min(Date.now() + 120_000, deadline - 45_000)
+          : Math.min(deadline, Date.now() + (fastProfile ? 18_000 : 35_000))
         await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
           '-threads', '1', '-quality', String(quality), '-compression_level', animatedSticker ? (fastProfile ? '2' : '4') : '1',
-          ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file], Math.min(deadline,Date.now()+(fastProfile?18_000:35_000)))
+          ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file], attemptDeadline)
       }catch(error){
         if(isMediaTimeout(error)){
           conversionTimedOut=true
@@ -567,7 +576,7 @@ async function convertMediaImpl(
       let attributed = candidate.length ? prepareStickerAttribution(candidate) : Buffer.alloc(0)
       const isLastSetting=quality===settings[settings.length-1][1]
       let trimAttempts=0
-      while(animatedSticker&&isLastSetting&&attributed.length>limit&&renderedDuration>0.25&&trimAttempts<4&&deadline-Date.now()>2_000){
+      while(animatedSticker&&!preserveLongSound&&isLastSetting&&attributed.length>limit&&renderedDuration>0.25&&trimAttempts<4&&deadline-Date.now()>2_000){
         const previousDuration=renderedDuration
         const nextDuration=Math.max(0.2,Math.min(previousDuration-0.05,previousDuration*limit/attributed.length*0.995))
         if(nextDuration>=previousDuration-0.01)break
@@ -591,6 +600,10 @@ async function convertMediaImpl(
       if(attributed.length<=limit&&candidate.length){sticker=attributed;break}
     }
     if (!sticker) {
+      if (preserveLongSound) {
+        console.info('[mídia] Trecho longo será entregue como MP4.', { duration: renderedDuration, conversionTimedOut })
+        return await encodeVideo(true, true)
+      }
       if(conversionTimedOut)throw new MediaError('A conversão demorou mais do que o servidor permite. Tente um trecho menor.')
       throw new MediaError('Não foi possível ajustar a mídia ao tamanho permitido.')
     }

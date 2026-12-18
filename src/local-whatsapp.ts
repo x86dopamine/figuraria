@@ -444,6 +444,12 @@ export class LocalWhatsApp {
           await this.publishStickerToChannel(sticker.bytes,jid,messageId,audio?.bytes,seconds)
           return
         }
+        const video=outputs.find(output=>output.type==='video')
+        if(video){
+          await sock.sendMessage(jid,{video:video.bytes,mimetype:video.mime,
+            caption:'🎬 Seu trecho com áudio está pronto! Usei o formato de vídeo para preservar a duração e a fluidez dentro dos limites do WhatsApp.'},{messageId})
+          return
+        }
         const content=await this.prepareCommand(outputs,seconds)
         await sock.relayMessage(jid,content as any,{messageId})
       },

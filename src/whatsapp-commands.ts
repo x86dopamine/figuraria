@@ -8,7 +8,6 @@ type Pending={command:Exclude<StickerCommand,'estatica'>,media:CommandMedia,expi
 type RecentMedia={envelope:any,media:CommandMedia,expires:number}
 type Dependencies={
   allowed(phone:string):Promise<boolean>
-  hasLifetime?(phone:string):Promise<boolean>
   download(message:any,media:CommandMedia):Promise<CommandMedia>
   send(jid:string,outputs:MediaOutput[],seconds:number):Promise<void>
   sendText(jid:string,text:string):Promise<void>
@@ -155,9 +154,8 @@ export class WhatsAppStickerCommands{
     const text=messageText(message),match=commandPattern.exec(text)
     const key=jid+'\0'+(trustedNewsletterAdmin?'channel-admin':phone),pending=this.pending.get(key)
     if(!match&&!pending)return false
-    const allowedNumber=trustedNewsletterAdmin||(groupSomChat
-      ?await this.dependencies.allowed(phone)
-      :isOwnAccountMessage(message,phone,ownJids)||await this.dependencies.allowed(phone))
+    const ownAccount=!groupSomChat&&!trustedNewsletterAdmin&&isOwnAccountMessage(message,phone,ownJids)
+    const allowedNumber=trustedNewsletterAdmin||ownAccount||await this.dependencies.allowed(phone)
     const pendingSomInput=!match&&pending?.command==='som'&&pending.expires>Date.now()
     const pendingSomCancel=match?.[1]?.toLowerCase()==='cancelar'&&pending?.command==='som'&&pending.expires>Date.now()
     const freePrivateSom=!groupSomChat&&!trustedNewsletterAdmin&&!allowedNumber&&
@@ -183,9 +181,9 @@ export class WhatsAppStickerCommands{
       const duration=Number(text)
       const validDuration=/^\d+$/.test(text)&&Number.isInteger(duration)&&duration>=1&&duration<=20
       let maxDuration=10
-      if(validDuration&&duration>10&&allowedNumber&&!trustedNewsletterAdmin&&!active.groupUse){
+      if(validDuration&&duration>10&&allowedNumber&&!trustedNewsletterAdmin){
         try{
-          if(await this.dependencies.hasLifetime?.(phone))maxDuration=20
+          if(!ownAccount||await this.dependencies.allowed(phone))maxDuration=20
         }catch(error){
           this.dependencies.report(error)
           await this.safeText(jid,'Não consegui confirmar seu acesso agora. Tente novamente em instantes.');return true
@@ -196,7 +194,9 @@ export class WhatsAppStickerCommands{
       }
       if(this.pending.get(key)!==active)return true
       clearTimeout(active.timer);this.pending.delete(key)
-      await this.execute(jid,active.command,active.media,duration,active.groupUse,maxDuration)
+      // A number can become unlimited while its free request is waiting for a duration.
+      if(maxDuration===20)await this.releaseGroupSomUse(active.groupUse)
+      await this.execute(jid,active.command,active.media,duration,maxDuration===20?undefined:active.groupUse,maxDuration)
       return true
     }
     if(!match)return false

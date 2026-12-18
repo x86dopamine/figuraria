@@ -50,8 +50,8 @@ function renderCommandPhones(){
   }
 }
 el('command-phone-add').addEventListener('click',()=>{
-  const input=el('command-phone-input'),digits=input.value.replace(/\D/g,'');
-  const phone=(digits.length===10||digits.length===11)&&!digits.startsWith('55')?'55'+digits:digits;
+  const input=el('command-phone-input'),raw=input.value.trim(),digits=raw.replace(/\D/g,'');
+  const phone=raw.startsWith('+')?'+'+digits:(digits.length===10||digits.length===11)&&!digits.startsWith('55')?'55'+digits:digits;
   if(!/^[1-9]\d{7,14}$/.test(phone)){el('command-phones-feedback').textContent='Digite DDI, DDD e número, somente dígitos. Sem DDI, o painel assume Brasil.';return;}
   if(commandPhones.includes(phone)){el('command-phones-feedback').textContent='Este número já está autorizado.';return;}
   if(commandPhones.length>=20){el('command-phones-feedback').textContent='O painel aceita até 20 números.';return;}

@@ -22,16 +22,11 @@ a { color: inherit; text-underline-offset: .22em; }
 :focus-visible { outline: 2px solid var(--neon); outline-offset: 5px; }
 .offer-shell { max-width: 1200px; margin-inline: auto; padding-inline: clamp(20px, 5vw, 54px); }
 .offer-header {
-  min-height: 81px; display: flex; justify-content: space-between; align-items: center; gap: 14px;
+  min-height: 81px; display: flex; align-items: center;
   border-bottom: 1px solid var(--line);
 }
 .offer-brand { display: inline-flex; width: 138px; flex: none; }
 .offer-brand img { display: block; width: 155px; height: auto; max-width: none; }
-.back-link {
-  border: 1px solid var(--line); border-radius: 999px; padding: 10px 15px;
-  text-decoration: none; font-size: .86rem; white-space: nowrap; color: var(--muted);
-}
-.back-link:hover { border-color: var(--mint); color: var(--ink); }
 .offer-layout {
   min-height: 650px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   align-items: center; gap: clamp(32px, 7vw, 94px); padding-block: clamp(40px, 7vw, 90px);
@@ -97,9 +92,6 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.38rem); line-height: 1.08; letter-spacing:
 .offer-status:empty { display: none; }
 .offer-card-footer { display: flex; flex-wrap: wrap; gap: 4px 13px; color: var(--muted); font-size: .77rem; margin-top: 15px; }
 .offer-card-footer span + span::before { content: "•"; color: var(--mint); margin-right: 8px; }
-.offer-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding-block: 20px 30px; border-top: 1px solid var(--line); font-size: .89rem; color: var(--muted); }
-.offer-footer p { margin: 0; }
-.offer-footer a:hover { color: var(--neon); }
 @media (max-width: 760px) {
   .offer-header { min-height: 65px; }
   .offer-layout { grid-template-columns: 1fr; min-height: 0; padding-block: 28px 42px; gap: 30px; }
@@ -113,7 +105,6 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.38rem); line-height: 1.08; letter-spacing:
 }
 @media (max-width: 360px) {
   .offer-shell { padding-inline: 15px; }
-  .back-link { padding-inline: 10px; }
   .offer-card { padding: 17px; }
   .offer-discount { padding-inline: 7px; }
 }

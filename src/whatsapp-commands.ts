@@ -59,6 +59,7 @@ function safeError(error:unknown):string{
   if(message.includes('pausada'))return 'A criação de figurinhas está pausada pelo operador. Tente novamente mais tarde.'
   if(message.includes('desconectada'))return 'O WhatsApp da Figuraria está desconectado. Tente novamente mais tarde.'
   if(message.includes('tamanho permitido'))return 'Não consegui ajustar a figurinha aos limites do WhatsApp. Tente um trecho mais curto.'
+  if(message.includes('fila de criação'))return message
   if(message.includes('créditos')||message.includes('crédito')||message.includes('plano'))return message
   return 'Não consegui criar ou enviar a figurinha. Tente novamente com outro arquivo.'
 }
@@ -99,7 +100,11 @@ export class WhatsAppStickerCommands{
   private recentMedia=new Map<string,RecentMedia>()
   private processed=new Map<string,number>()
   private outgoing=new Map<string,number>()
-  private inFlight=0
+  private running=false
+  private waiting:{priority:boolean,run:()=>Promise<void>,resolve:()=>void}[]=[]
+  private priorityStreak=0
+  private queuedByPhone=new Map<string,number>()
+  private queuedBytes=0
   private dependencies:Dependencies
   constructor(dependencies:Dependencies){this.dependencies=dependencies}
   trackOutgoing(messageId:string){
@@ -196,7 +201,7 @@ export class WhatsAppStickerCommands{
       clearTimeout(active.timer);this.pending.delete(key)
       // A number can become unlimited while its free request is waiting for a duration.
       if(maxDuration===20)await this.releaseGroupSomUse(active.groupUse)
-      await this.execute(jid,active.command,active.media,duration,maxDuration===20?undefined:active.groupUse,maxDuration)
+      await this.execute(jid,active.command,active.media,duration,maxDuration===20?undefined:active.groupUse,maxDuration,allowedNumber,phone)
       return true
     }
     if(!match)return false
@@ -258,10 +263,12 @@ Informe neste checkout o mesmo número do WhatsApp. A liberação é automática
       const media=await this.dependencies.download(reference.envelope,reference.media)
       if(!media.bytes.length)throw Error('Arquivo vazio.')
       if(media.bytes.length>maxInput)throw Error('O vídeo/foto precisa ter até 16 MiB.')
+      const pendingBytes=[...this.pending.values()].reduce((total,item)=>total+item.media.bytes.length,0)
+      if(this.queuedBytes+pendingBytes+media.bytes.length>48*1024*1024)throw Error('A fila de criação está cheia. Tente novamente em alguns instantes.')
       if(selected==='estatica'){
-        await this.execute(jid,selected,media,1);return true
+        await this.execute(jid,selected,media,1,undefined,10,allowedNumber,phone);return true
       }
-      if(this.pending.size>=4&&!this.pending.has(key))throw Error('Há muitas edições aguardando resposta. Tente novamente em alguns minutos.')
+      if(this.pending.size>=8&&!this.pending.has(key))throw Error('Há muitas edições aguardando resposta. Tente novamente em alguns minutos.')
       const pending:Pending={command:selected,media,groupUse,expires:Date.now()+120_000,timer:setTimeout(()=>{
         if(this.pending.get(key)===pending){
           this.pending.delete(key)
@@ -287,28 +294,61 @@ Informe neste checkout o mesmo número do WhatsApp. A liberação é automática
     try{await this.dependencies.releaseGroupSom(use.phone,use.reservationId)}
     catch(error){this.dependencies.report(error)}
   }
-  private async execute(jid:string,command:StickerCommand,media:CommandMedia,seconds:number,groupUse?:GroupSomUse,maxDuration=10){
-    if(this.inFlight>=4){
+  private async execute(jid:string,command:StickerCommand,media:CommandMedia,seconds:number,groupUse?:GroupSomUse,maxDuration=10,priority=false,phone=''){
+    // Leave room for subscribers even when the free queue is full.
+    const limit=priority?24:18
+    const count=this.queuedByPhone.get(phone)||0
+    if(count>=(priority?2:1)||this.waiting.length>=limit){
       await this.releaseGroupSomUse(groupUse)
-      await this.safeText(jid,'Há várias figurinhas sendo criadas agora. Tente novamente em alguns instantes.')
+      await this.safeText(jid,'A fila de criação está cheia. Tente novamente em alguns instantes.')
       return
     }
-    this.inFlight++
-    try{
-      const created=await this.create(jid,command,media,seconds,maxDuration)
-      if(groupUse){
-        if(created){
-          try{
-            const used=await this.dependencies.completeGroupSom(groupUse.phone,groupUse.reservationId)
-            if(used)await this.safeText(jid,'✅ Sua figurinha grátis com .som foi enviada. Este número já usou seu único crédito gratuito, válido no privado e em grupos.')
-            else await this.safeText(jid,'A figurinha foi enviada, mas não consegui confirmar o uso grátis. Avise o operador para evitar uma repetição.')
-          }catch(error){
-            this.dependencies.report(error)
-            await this.safeText(jid,'A figurinha foi enviada, mas não consegui confirmar o uso grátis. Avise o operador para evitar uma repetição.')
+    this.queuedByPhone.set(phone,count+1)
+    this.queuedBytes+=media.bytes.length
+    const position=this.waiting.length+1
+    const completion=new Promise<void>(resolve=>{
+      this.waiting.push({priority,resolve:()=>{
+        this.queuedBytes-=media.bytes.length
+        const remaining=(this.queuedByPhone.get(phone)||1)-1
+        if(remaining)this.queuedByPhone.set(phone,remaining)
+        else this.queuedByPhone.delete(phone)
+        resolve()
+      },run:async()=>{
+        const created=await this.create(jid,command,media,seconds,maxDuration)
+          if(groupUse){
+            if(created){
+              try{
+                const used=await this.dependencies.completeGroupSom(groupUse.phone,groupUse.reservationId)
+                if(used)await this.safeText(jid,'✅ Sua figurinha grátis com .som foi enviada. Este número já usou seu único crédito gratuito, válido no privado e em grupos.')
+                else await this.safeText(jid,'A figurinha foi enviada, mas não consegui confirmar o uso grátis. Avise o operador para evitar uma repetição.')
+              }catch(error){
+                this.dependencies.report(error)
+                await this.safeText(jid,'A figurinha foi enviada, mas não consegui confirmar o uso grátis. Avise o operador para evitar uma repetição.')
+              }
+            }else await this.releaseGroupSomUse(groupUse)
           }
-        }else await this.releaseGroupSomUse(groupUse)
+    
+      }})
+    })
+    if(this.running)await this.safeText(jid,`⏳ Sua criação entrou na fila. Posição aproximada ${position}.${priority?' ⭐ Prioridade ativa.':''}`)
+    void this.processQueue()
+    await completion
+  }
+  private async processQueue(){
+    if(this.running)return
+    this.running=true
+    try{
+      while(this.waiting.length){
+        const priorityIndex=this.waiting.findIndex(job=>job.priority)
+        const regularIndex=this.waiting.findIndex(job=>!job.priority)
+        const usePriority=priorityIndex>=0&&(regularIndex<0||this.priorityStreak<3)
+        const index=usePriority?priorityIndex:regularIndex
+        const [job]=this.waiting.splice(index,1)
+        this.priorityStreak=usePriority?this.priorityStreak+1:0
+        try{await job.run()}catch(error){this.dependencies.report(error)}
+        finally{job.resolve()}
       }
-    }finally{this.inFlight--}
+    }finally{this.running=false}
   }
   private async create(jid:string,command:StickerCommand,media:CommandMedia,seconds:number,maxDuration:number):Promise<boolean>{
     try{

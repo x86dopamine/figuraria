@@ -171,3 +171,50 @@ test('group and channel commands remain outside private command scope',()=>{
   assert.equal(f.commands.shouldInspect(video('group','123@g.us'),'123@g.us',true),false)
   assert.equal(f.commands.shouldInspect(video('channel','123@newsletter'),'123@newsletter',true),false)
 })
+
+test('fila processa uma criação por vez e prioriza números autorizados',async()=>{
+  let release!:()=>void
+  let started!:()=>void
+  const startedPromise=new Promise<void>(resolve=>{started=resolve})
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  const order:string[]=[]
+  const commands=new WhatsAppStickerCommands({
+    allowed:async number=>number===phone,
+    download:async(_message,media)=>({...media,bytes:Buffer.from('video')}),
+    convert:async()=>[{type:'sticker',mime:'image/webp',bytes:Buffer.from('sticker')},{type:'audio',mime:'audio/ogg',bytes:Buffer.from('audio')}],
+    send:async jid=>{
+      order.push(jid)
+      if(order.length===1){started();await gate}
+    },
+    sendText:async()=>{},
+    report:error=>{throw error},
+    reserveGroupSom:async()=>({reservationId:'free'}),
+    completeGroupSom:async()=>true,
+    releaseGroupSom:async()=>{},
+  })
+  const submit=(id:string,number:string)=>{
+    const jid=number+'@s.whatsapp.net'
+    const media={...video(id,jid),key:{id,fromMe:false,remoteJid:jid},
+      message:{videoMessage:{caption:'.som',mimetype:'video/mp4',fileLength:5}}}
+    return commands.handle(media,jid,number,true,[])
+  }
+  // Free users can use .som; use .som with an audio output for those requests.
+  const first=submit('first',phone)
+  await new Promise(resolve=>setImmediate(resolve))
+  const duration=(number:string,id:string)=>commands.handle(msg(id,'5',false,number+'@s.whatsapp.net'),number+'@s.whatsapp.net',number,true,[])
+  const firstResult=duration(phone,'first-duration')
+  await startedPromise
+  const free='5511777777777',vip='5511666666666'
+  // The panel's authorized number is represented by the fixture's phone.
+  const freeSubmit=submit('free',free)
+  await new Promise(resolve=>setImmediate(resolve))
+  const freeResult=duration(free,'free-duration')
+  await new Promise(resolve=>setImmediate(resolve))
+  const vipSubmit=submit('vip',phone)
+  await new Promise(resolve=>setImmediate(resolve))
+  const vipResult=duration(phone,'vip-duration')
+  await new Promise(resolve=>setImmediate(resolve))
+  release()
+  await Promise.all([first,firstResult,freeSubmit,freeResult,vipSubmit,vipResult])
+  assert.deepEqual(order,[phone+'@s.whatsapp.net',phone+'@s.whatsapp.net',free+'@s.whatsapp.net'])
+})

@@ -42,6 +42,21 @@ export const catalog = {
 
 const escape=(text:string)=>text.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!))
 
+export function renderVipOffer(){
+  const plan=catalog.plans.find(item=>item.lifetime)!
+  const money=(cents:number)=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(cents/100)
+  const discount=Math.round(100*(1-plan.priceCents/plan.previousPriceCents))
+  const enabled=caktoReady()
+  return `<div class="offer-summary">
+    <div><p class="offer-previous">De <s>${money(plan.previousPriceCents)}</s></p>
+    <p class="offer-price">${money(plan.priceCents)} <small>no PIX</small></p></div>
+    <span class="offer-discount">${discount}% OFF</span>
+  </div>
+  <p class="offer-details">Pagamento único. Taxa de serviço de ${money(plan.priceCents-plan.offerPriceCents)} incluída. No cartão e em parcelas, o total pode variar.</p>
+  <button type="button" class="offer-cta" id="vip-checkout" ${enabled?'':'disabled'}>Ir para o checkout <span aria-hidden="true">↗</span></button>
+  <p id="offer-status" class="offer-status" role="status">${enabled?'':'Pagamento temporariamente indisponível.'}</p>`
+}
+
 export function renderPlanCatalog(){
   const enabled=caktoReady()
   const upgradeEnabled=caktoUpgradeReady()
@@ -60,6 +75,7 @@ export function renderPlanCatalog(){
     <p class="pricing-preview" id="plans-status" role="status">${enabled?'Pagamento seguro pelo checkout da Cakto. Seu acesso é liberado após a confirmação do pagamento.':'O checkout da Cakto está sendo configurado. A primeira criação grátis pode ser ativada com a confirmação do WhatsApp.'}</p>
     ${enabled?'<div class="billing-access"><details id="billing-restore-details"><summary>Inserir código de acesso</summary><form id="billing-restore"><label>Código privado de acesso <input name="code" autocomplete="off" required maxlength="64"></label><button type="submit">Recuperar acesso</button></form></details></div>':''}
     <div class="pricing-grid pricing-grid-promo">${cards}</div>
+    ${enabled?'<p class="pricing-note"><a href="/upsell">Conheça a oferta VIP vitalício</a></p>':''}
     ${upgradeEnabled?'<div class="billing-upgrade" id="billing-upgrade" hidden><div><strong>Já tem um pacote?</strong><p>Complete o upgrade para VIP vitalício. O valor mantém a diferença atual entre os planos; no PIX, total R$ 11,01 com a taxa de serviço. No cartão, o total pode variar.</p></div><button id="billing-upgrade-button" type="button">Fazer upgrade para VIP</button></div>':''}
     <p class="pricing-note">${enabled?'A primeira criação é grátis após confirmar seu número no WhatsApp. No VIP, a quantidade de criações é ilimitada, sem mensalidade.':'Uma criação grátis será liberada após confirmar seu número no WhatsApp.'} No VIP, cada figurinha pode ter até 20 segundos. A criação grátis permite até 10 segundos. No cartão e em parcelas, o total pode variar. A reprodução de som depende da versão do WhatsApp.</p>
   </section>`

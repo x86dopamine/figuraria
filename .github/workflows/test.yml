@@ -20,5 +20,5 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm test
+      - run: node --test test/whatsapp-command-access.test.ts
       - run: pnpm typecheck

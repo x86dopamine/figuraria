@@ -5,7 +5,7 @@ import type {IncomingMessage,ServerResponse} from 'node:http'
 import {catalog} from './catalog.ts'
 import {clientAddress} from './client-address.ts'
 import {pool,transaction} from './db.ts'
-import {commandPhoneHash} from './whatsapp-command-access.ts'
+import {commandPhoneHash,commandPhoneHashVariants} from './whatsapp-command-access.ts'
 
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
 const channelAutomationWallet=hash('figuraria:channel-automation')
@@ -333,19 +333,19 @@ export class CaktoStore{
   hasLifetimeForPhone(raw:string){
     const phone=normalizedPhone(raw)
     if(!phone)return false
-    const phoneHash=commandPhoneHash(phone)
-    return Boolean(this.db.prepare("SELECT 1 FROM purchases WHERE phone_hash=? AND plan='vip_lifetime' AND state='paid' LIMIT 1").get(phoneHash))
+    const hashes=commandPhoneHashVariants(phone),placeholders=hashes.map(()=>'?').join(',')
+    return Boolean(this.db.prepare(`SELECT 1 FROM purchases WHERE phone_hash IN (${placeholders}) AND plan='vip_lifetime' AND state='paid' LIMIT 1`).get(...hashes))
   }
   reserveByPhone(raw:string){
     const phone=normalizedPhone(raw)
     if(!phone)throw new CaktoCreditsError('O número do WhatsApp não é válido para consultar créditos.')
     this.db.exec('BEGIN IMMEDIATE')
     try{
-      const phoneHash=commandPhoneHash(phone),now=this.now()
-      const row=this.db.prepare(`SELECT p.id,p.wallet FROM purchases p WHERE p.phone_hash=? AND p.state='paid' AND
+      const phoneHashes=commandPhoneHashVariants(phone),placeholders=phoneHashes.map(()=>'?').join(','),now=this.now()
+      const row=this.db.prepare(`SELECT p.id,p.wallet FROM purchases p WHERE p.phone_hash IN (${placeholders}) AND p.state='paid' AND
         (p.plan='vip_lifetime' OR (p.plan IN ('pack_10','pack_15') AND p.used+
           (SELECT count(*) FROM conversions c WHERE c.purchase_id=p.id AND c.state='reserved' AND c.created>?)<CASE p.plan WHEN 'pack_10' THEN 10 ELSE 15 END))
-        ORDER BY CASE p.plan WHEN 'vip_lifetime' THEN 0 ELSE 1 END,p.id LIMIT 1`).get(phoneHash,now-600000) as any
+        ORDER BY CASE p.plan WHEN 'vip_lifetime' THEN 0 ELSE 1 END,p.id LIMIT 1`).get(...phoneHashes,now-600000) as any
       if(!row?.wallet)throw new CaktoCreditsError('Este número não tem créditos disponíveis. Escolha um plano na Figuraria.')
       const id=token()
       this.db.prepare("INSERT INTO conversions(id,wallet,purchase_id,state,created) VALUES(?,?,?,'reserved',?)").run(id,String(row.wallet),String(row.id),now)
@@ -724,20 +724,20 @@ export class PostgresCaktoStore{
     if(!phone)return false
     return this.persist(async()=>{
       await this.ready
-      const result=await pool.query("SELECT 1 FROM cakto_purchases WHERE phone_hash=$1 AND plan='vip_lifetime' AND state='paid' LIMIT 1",[commandPhoneHash(phone)])
+      const result=await pool.query("SELECT 1 FROM cakto_purchases WHERE phone_hash=ANY($1::text[]) AND plan='vip_lifetime' AND state='paid' LIMIT 1",[commandPhoneHashVariants(phone)])
       return Boolean(result.rowCount)
     })
   }
   async reserveByPhone(raw:string){
     const phone=normalizedPhone(raw)
     if(!phone)throw new CaktoCreditsError('O número do WhatsApp não é válido para consultar créditos.')
-    const phoneHash=commandPhoneHash(phone)
+    const phoneHashes=commandPhoneHashVariants(phone)
     return this.persist(async()=>{
       await this.ready
       return transaction(async client=>{
         const now=Date.now()
         const purchases=await client.query<{id:string,plan:string,used:number,wallet:string|null}>(`SELECT id,plan,used,wallet FROM cakto_purchases
-          WHERE phone_hash=$1 AND state='paid' ORDER BY CASE plan WHEN 'vip_lifetime' THEN 0 ELSE 1 END FOR UPDATE`,[phoneHash])
+          WHERE phone_hash=ANY($1::text[]) AND state='paid' ORDER BY CASE plan WHEN 'vip_lifetime' THEN 0 ELSE 1 END FOR UPDATE`,[phoneHashes])
         const reserved=await client.query<{purchase_id:string,count:number}>(`SELECT purchase_id,
           (COUNT(*) FILTER (WHERE state='reserved' AND created>$2))::integer AS count
           FROM cakto_conversions WHERE purchase_id=ANY($1::text[]) GROUP BY purchase_id`,[purchases.rows.map(x=>x.id),now-600000])

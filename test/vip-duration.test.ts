@@ -18,7 +18,7 @@ function webpDuration(bytes:Buffer){
   return duration/1000
 }
 
-test('editor VIP aceita 20 s no teste e mantém o limite normal de 10 s',async()=>{
+test('editor VIP aceita 20 s publicamente e mantém o limite normal de 10 s',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'figuraria-vip-duration-'))
   process.env.CAKTO_DATABASE_PATH=join(directory,'billing.sqlite')
   const server=createServer((req,res)=>{
@@ -46,14 +46,14 @@ test('editor VIP aceita 20 s no teste e mantém o limite normal de 10 s',async()
       `${origin}/api/${path}?mode=sound&duration=${duration}${experimental?'&teste20=1':''}`,
       {method:'POST',headers:{origin,'Content-Type':'video/mp4',cookie:`figuraria_wallet=${code}`},body:input}
     )
-    assert.equal((await post('create',20,vip)).status,400)
-    assert.equal((await post('create',20,'',true)).status,400)
-    assert.equal((await post('create',20,pack,true)).status,400)
-    assert.equal((await post('create',21,vip,true)).status,400)
-    const preview=await post('preview',20,vip,true)
+    assert.equal((await post('create',20,vip)).status,200)
+    assert.equal((await post('create',20,'')).status,400)
+    assert.equal((await post('create',20,pack)).status,400)
+    assert.equal((await post('create',21,vip)).status,400)
+    const preview=await post('preview',20,vip)
     assert.equal(preview.status,200,await preview.clone().text())
     assert.equal((await preview.json()).outputs[0].type,'video')
-    const response=await post('create',20,vip,true)
+    const response=await post('create',20,vip)
     assert.equal(response.status,200,await response.clone().text())
     const {duration,outputs}=await response.json()
     assert.equal(duration,20)

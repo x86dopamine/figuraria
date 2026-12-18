@@ -6,8 +6,8 @@ const validPhone=(phone:string)=>/^[1-9]\d{7,14}$/.test(phone)
 
 /**
  * Brasil is the default in the Figuraria phone forms. Treat 10- and 11-digit
- * numbers as Brazilian national numbers, and keep both forms for matching
- * older purchases that were stored before DDI normalization.
+ * numbers as Brazilian national numbers and map the optional ninth digit so
+ * checkout and WhatsApp can match older stored phone formats.
  */
 function brazilNationalVariants(national:string){
   const variants=new Set([national])
@@ -37,7 +37,7 @@ export function commandPhoneVariants(value:string):string[]{
 function canonicalCommandPhone(value:string){
   const variants=commandPhoneVariants(value)
   if(!variants.length) return ''
-  const brazil=variants.find(phone=>phone.startsWith('55')&&(phone.length===12||phone.length===13))
+  const brazil=variants.find(phone=>phone.startsWith('55')&&phone.length===13)||variants.find(phone=>phone.startsWith('55')&&phone.length===12)
   if(/^\s*\+/.test(value))return brazil?'+'+brazil:'+'+variants[0]
   return brazil||variants[0]
 }

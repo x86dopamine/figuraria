@@ -61,6 +61,7 @@ test('private .som uses one free credit only after the sticker is sent',async()=
   assert.equal(await f.commands.rememberMedia(inboundVideo,jid,customer,true,[own]),true)
   assert.equal(await f.commands.handle(msg('customer-som-1','.som',false,jid),jid,customer,true,[own]),true)
   assert.match(f.texts.at(-1)!,/único uso grátis/)
+  assert.match(f.texts.at(-1)!,/Somente o VIP vitalício.*20 segundos/)
   assert.equal(await f.commands.handle(msg('customer-duration-1','4',false,jid),jid,customer,true,[own]),true)
   assert.equal(f.sends.length,1);assert.equal(f.sends[0].jid,jid);assert.equal(f.sends[0].seconds,4)
   assert.equal(f.freeSomUsed,true)

@@ -40,8 +40,8 @@ for (const [ext, mime] of [['png', 'image/png'], ['jpg', 'image/jpeg'], ['webp',
   })
 }
 
-function checkAnimation(bytes: Buffer) {
-  assert.ok(bytes.length <= 500000)
+function checkAnimation(bytes: Buffer, maxDurationMs = 10000, minFrames = 2) {
+  assert.ok(bytes.length <= 500 * 1024)
   assert.equal(bytes.toString('ascii', 8, 12), 'WEBP')
   const durations: number[] = []
   for (let pos = 12; pos + 8 <= bytes.length;) {
@@ -53,9 +53,9 @@ function checkAnimation(bytes: Buffer) {
     }
     pos += 8 + size + size % 2
   }
-  assert.ok(durations.length > 1)
+  assert.ok(durations.length >= minFrames, String(durations.length))
   const duration = durations.reduce((sum, ms) => sum + ms, 0)
-  assert.ok(duration > 0 && duration <= 10000, String(duration))
+  assert.ok(duration > 0 && duration <= maxDurationMs, String(duration))
   return duration
 }
 
@@ -134,29 +134,32 @@ test('vídeo quadrado complexo conserva 10 segundos dentro do limite nos perfis 
   assert.ok(checkAnimation(fastResult.bytes) >= 9000)
 })
 
-test('som VIP mantém 20 segundos e usa MP4 com áudio e movimento quando o WebP não cabe', async () => {
-  const motion = 'testsrc2=size=640x480:rate=30,noise=alls=35:allf=t+u'
+test('som VIP entrega os 20 s como WebP e Opus, divididos quando o limite de tamanho exige', async () => {
   for (const complex of [false, true]) {
     const file = join(dir, complex ? 'vip-motion.mp4' : 'vip-still.mp4')
     execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i',
-      complex ? motion : 'color=blue:size=320x240:rate=30',
+      complex ? 'testsrc2=size=640x480:rate=30,noise=alls=35:allf=t+u' : 'color=blue:size=320x240:rate=30',
       '-f', 'lavfi', '-i', 'sine=frequency=550:sample_rate=48000',
       '-t', '21', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '24',
-      '-maxrate', '3500k', '-bufsize', '7000k', '-c:a', 'aac', file],
-    { windowsHide: true })
+      '-maxrate', '3500k', '-bufsize', '7000k', '-c:a', 'aac', file], { windowsHide: true })
     const outputs = await convertMedia(await readFile(file), 'video/mp4', 'separate', 'source', 'contain', undefined, 0, 20,
-      { maxDurationSeconds: 20, fast: true, allowSoundVideoFallback: true })
-    if (complex) {
-      assert.deepEqual(outputs.map(o => o.type), ['video'])
-      await writeFile(file, outputs[0].bytes)
+      { maxDurationSeconds: 20, fast: true, splitLongSound: true })
+    assert.equal(outputs.length > 2, complex)
+    let videoMs = 0
+    let audioSeconds = 0
+    for (let i = 0; i < outputs.length; i += 2) {
+      const [sticker, audio] = outputs.slice(i, i + 2)
+      assert.deepEqual([sticker.type, audio.type], ['sticker', 'audio'])
+      assert.equal(audio.duration, sticker.duration)
+      videoMs += checkAnimation(sticker.bytes, 20_100, complex ? Math.floor(sticker.duration! * 12) - 1 : 2)
+      const audioFile = join(dir, 'vip-part.ogg')
+      await writeFile(audioFile, audio.bytes)
       const { streams, format } = JSON.parse(execFileSync(ffprobe, ['-v', 'error', '-show_format', '-show_streams',
-        '-of', 'json', file], { encoding: 'utf8', windowsHide: true }))
-      assert.deepEqual(streams.map((s: { codec_name: string }) => s.codec_name), ['h264', 'aac'])
-      assert.equal(streams[0].avg_frame_rate, '30/1')
-      assert.ok(Number(format.duration) >= 19.99 && Number(format.duration) <= 20.04, format.duration)
-    } else {
-      assert.deepEqual(outputs.map(o => [o.type, o.duration]), [['sticker', 20], ['audio', 20]])
-      assert.ok(outputs[0].bytes.length <= 500 * 1024)
+        '-of', 'json', audioFile], { encoding: 'utf8', windowsHide: true }))
+      assert.equal(streams[0].codec_name, 'opus')
+      audioSeconds += Number(format.duration)
     }
+    assert.ok(Math.abs(videoMs - 20_000) <= 84, String(videoMs))
+    assert.ok(Math.abs(audioSeconds - 20) < 0.1, String(audioSeconds))
   }
 })

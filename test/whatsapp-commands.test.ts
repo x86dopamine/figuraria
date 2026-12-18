@@ -5,7 +5,7 @@ import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCom
 const phone='5511999999999',own=phone+'@s.whatsapp.net',peer='5511888888888@s.whatsapp.net'
 const stamp=()=>Math.floor(Date.now()/1000)
 const msg=(id:string,text:string,fromMe=true,jid=own)=>({key:{id,fromMe,remoteJid:jid},message:{conversation:text},messageTimestamp:stamp()})
-function fixture(allowed=true,videoFallback=false){
+function fixture(allowed=true, splitSound=false){
   const texts:string[]=[],sends:any[]=[],downloads:any[]=[],conversions:any[]=[]
   let commands:WhatsAppStickerCommands
   let freeSomUsed=false
@@ -14,8 +14,10 @@ function fixture(allowed=true,videoFallback=false){
     download:async(message,media)=>{downloads.push(message);return {...media,bytes:Buffer.from('video')}},
     convert:async(...args)=>{
       conversions.push(args)
-      if(videoFallback)return [{type:'video',mime:'video/mp4',bytes:Buffer.from('video')}]
-      return [{type:'sticker',mime:'image/webp',bytes:Buffer.from('sticker')},{type:'audio',mime:'audio/ogg',bytes:Buffer.from('audio')}]
+      return (splitSound?[8,12]:[undefined]).flatMap(duration=>[
+        {type:'sticker' as const,mime:'image/webp',bytes:Buffer.from('sticker'),duration},
+        {type:'audio' as const,mime:'audio/ogg',bytes:Buffer.from('audio'),duration},
+      ])
     },
     send:async(jid,outputs,seconds)=>{sends.push({jid,outputs,seconds});commands.trackOutgoing('sent-sticker')},
     reserveGroupSom:async()=>freeSomUsed?{reason:'used'}:{reservationId:'free-som-reservation'},
@@ -46,14 +48,14 @@ test('authorized account can send its own sound command, duration, and receive o
   assert.equal(f.commands.shouldInspect(msg('sent-sticker','.som'),own,true),false)
 })
 
-test('som VIP de 20 segundos envia o MP4 quando a figurinha não cabe',async()=>{
+test('som VIP envia cada figurinha com seu áudio na ordem do trecho',async()=>{
   const f=fixture(true,true)
   await f.commands.handle(video(),own,phone,true,[own])
   await f.commands.handle(msg('vip-duration','20'),own,phone,true,[own])
-  assert.equal(f.conversions[0][8].allowSoundVideoFallback,true)
-  assert.equal(f.sends.length,1)
-  assert.equal(f.sends[0].seconds,20)
-  assert.deepEqual(f.sends[0].outputs.map((output:{type:string})=>output.type),['video'])
+  assert.equal(f.conversions[0][8].splitLongSound,true)
+  assert.match(f.texts.at(-1)!,/2 figurinhas com áudio/)
+  assert.deepEqual(f.sends.map(sent=>[sent.seconds,...sent.outputs.map((output:{type:string})=>output.type)]),
+    [[8,'sticker','audio'],[12,'sticker','audio']])
 })
 
 test('own device commands are trusted even when its number is absent from the allowlist',async()=>{

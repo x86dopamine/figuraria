@@ -177,7 +177,7 @@ test('Cakto: elegibilidade e webhook do upgrade preservam compra e créditos do 
   }
 })
 
-test('Cakto: compra aprovada libera o comando .som com o mesmo número sem DDI',()=>{
+test('Cakto: compra aprovada libera .som com o nono dígito diferente',()=>{
   const previousSecret=process.env.LOCAL_WHATSAPP_ADMIN_SECRET
   process.env.LOCAL_WHATSAPP_ADMIN_SECRET='test-secret-for-phone-hash-tests-0123456789'
   process.env.CAKTO_VIP_OFFER_ID='vip-offer'
@@ -186,10 +186,10 @@ test('Cakto: compra aprovada libera o comando .som com o mesmo número sem DDI',
     const wallet=store.createWallet(),callback=store.intent(wallet,'vip_lifetime')
     const purchase={id:'vip-phone-match',status:'paid',currency:'BRL',amount:8.48,baseAmount:7.49,
       offer_type:'main',product:{type:'unique'},offer:{id:'vip-offer',price:7.49},callback,
-      customer:{phone:'5584921769767'}}
+      customer:{phone:'5584988367303'}}
     assert.equal(store.apply('purchase_approved',purchase),'approved')
-    assert.equal(store.hasLifetimeForPhone('84921769767'),true)
-    assert.equal(typeof store.reserveByPhone('84921769767'),'string')
+    assert.equal(store.hasLifetimeForPhone('558488367303'),true)
+    assert.equal(typeof store.reserveByPhone('558488367303'),'string')
   }finally{
     store.db.close()
     if(previousSecret===undefined)delete process.env.LOCAL_WHATSAPP_ADMIN_SECRET

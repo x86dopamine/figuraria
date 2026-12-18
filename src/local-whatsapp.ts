@@ -19,6 +19,7 @@ import {downloadTikTokVideo,findTikTokUrl} from './tiktok.ts'
 import {completeGroupSomUse,reserveGroupSomUse,releaseGroupSomUse} from './group-som-store.ts'
 import {completeTikTokFreeCredit,reserveTikTokFreeCredit,releaseTikTokFreeCredit} from './whatsapp-tiktok-credit-store.ts'
 import {completeFirstContactWelcome,reserveFirstContactWelcome,releaseFirstContactWelcome} from './whatsapp-welcome-store.ts'
+import { WhatsAppSendGuard } from './whatsapp-send-guard.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 // Automatic channel processing was disabled by the owner; keep it off across redeploys.
@@ -335,6 +336,7 @@ export class LocalWhatsApp {
   orders:LocalOrders
   flow:LocalOrderFlow
   private stickerCommands:WhatsAppStickerCommands
+  private sends = new WhatsAppSendGuard()
   private stopped=true
   private reconnects=0
   private requested=false
@@ -372,7 +374,10 @@ export class LocalWhatsApp {
       excluded:new Set((process.env.LOCAL_WHATSAPP_EXCLUDED_PHONES||'').split(',').map(x=>x.trim()).filter(Boolean))}
     this.flow=new LocalOrderFlow(this.orders,{
       prepare:order=>this.prepare(order),
-      relay:async(jid,content,id)=>{await this.requireSocket().relayMessage(jid,content as any,{messageId:id})},
+      relay:async(jid,content,id)=>{
+        const sock=this.requireSocket()
+        await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId:id}))
+      },
       archive:async(jid,refs)=>{
         if(!this.socket||this.state.state!=='connected')throw Error('Conexão interrompida.')
         await this.socket.chatModify({archive:true,lastMessages:refs},jid)
@@ -419,6 +424,7 @@ export class LocalWhatsApp {
     this.stickerCommands=new WhatsAppStickerCommands({
       allowed:async phone=>hasCommandUnlimitedAccess(phone,await this.getCommandPhones())||await caktoStore().hasLifetimeForPhone(phone),
       vipCheckout:()=>createVipLifetimeCheckout(),
+      allowRepeatedOffer:phone=>this.sends.claimNotice('vip-offer:'+phone,10*60_000),
       download:async(envelope,media)=>{
         const sock=this.requireSocket()
         if(String(envelope?.key?.remoteJid||'').endsWith('@newsletter')){
@@ -445,7 +451,7 @@ export class LocalWhatsApp {
           return
         }
         const content=await this.prepareCommand(outputs,seconds)
-        await sock.relayMessage(jid,content as any,{messageId})
+        await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId}))
       },
       sendText:async(jid,text)=>{
         const sock=this.requireSocket(),messageId=generateMessageIDV2(sock.user?.id)
@@ -455,7 +461,7 @@ export class LocalWhatsApp {
           await this.publishTextToChannel(text,jid,messageId)
           return
         }
-        await sock.sendMessage(jid,{text},{messageId})
+        await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
       },
       report:error=>console.warn('[comandos] Falha ao criar figurinha:',error instanceof Error?error.message:'erro desconhecido'),
       reserveGroupSom:phone=>reserveGroupSomUse(phone),
@@ -511,7 +517,7 @@ export class LocalWhatsApp {
     this.stickerCommands.trackOutgoing(id)
     const messageId=generateMessageIDV2(sock.user?.id)
     this.stickerCommands.trackOutgoing(messageId)
-    await sock.sendMessage(jid,{text:response},{messageId})
+    await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text:response},{messageId}))
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
     const participant=String(message?.key?.participant||(message?.key?.fromMe?sock.user?.id||'':''))
@@ -554,7 +560,7 @@ export class LocalWhatsApp {
       if(sock!==this.socket||this.state.state!=='connected')throw new Error('WhatsApp desconectado antes do envio.')
       const messageId=generateMessageIDV2(sock.user?.id)
       this.stickerCommands.trackOutgoing(messageId)
-      await sock.sendMessage(jid,{text},{messageId})
+      await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
     }
     let reservationId=''
     let videoDelivered=false
@@ -567,6 +573,7 @@ export class LocalWhatsApp {
             await sendText('⏳ Seu crédito grátis de download já está sendo usado em outro pedido. Aguarde a conclusão antes de tentar novamente.')
             return
           }
+          if(!this.sends.claimNotice('vip-offer:'+phone,10*60_000))return
           let checkout=''
           try{checkout=await createVipLifetimeCheckout()}catch{}
           const offer=checkout
@@ -582,7 +589,7 @@ export class LocalWhatsApp {
       if(sock!==this.socket||this.state.state!=='connected')throw new Error('WhatsApp desconectado antes do envio.')
       const messageId=generateMessageIDV2(sock.user?.id)
       this.stickerCommands.trackOutgoing(messageId)
-      await sock.sendMessage(jid,{video:video.bytes,mimetype:video.mime,caption:'🎬 Vídeo do TikTok pronto.'},{messageId})
+      await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{video:video.bytes,mimetype:video.mime,caption:'🎬 Vídeo do TikTok pronto.'},{messageId}))
       videoDelivered=true
       if(reservationId){
         try{
@@ -623,7 +630,7 @@ Para criar sua própria figurinha com áudio, envie um vídeo aqui e escreva *.s
 Também dá para colar um link de vídeo público do TikTok. Quando o bot devolver o vídeo sem marca-d’água, envie esse vídeo com *.som* na legenda para criar a figurinha.
 
 O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.som* é grátis! 🎁`
-      await sock.sendMessage(jid,{text},{messageId})
+      await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
       const completed=await completeFirstContactWelcome(phone,reservationId)
       if(!completed)console.warn('[boas-vindas] A mensagem foi enviada, mas não consegui registrar o primeiro contato.')
     }catch(error){
@@ -634,6 +641,7 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
   private queueFirstContactWelcome(sock:Socket,jid:string,phone:string):Promise<void>{
     const existing=this.firstContactWelcomeTasks.get(phone)
     if(existing)return existing
+    if(this.firstContactWelcomeTasks.size>=8)return Promise.resolve()
     const task=this.sendFirstContactWelcome(sock,jid,phone).finally(()=>{
       if(this.firstContactWelcomeTasks.get(phone)===task)this.firstContactWelcomeTasks.delete(phone)
     })
@@ -658,7 +666,13 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
     return remoteAdminEnabled()?replaceCommandPhones(phones):Promise.resolve(this.orders.setCommandPhones(phones))
   }
   private requireSocket(){if(!this.socket||this.state.state!=='connected'||this.state.paused)throw Error('Entrega pausada ou desconectada.');return this.socket}
-  ready(){return this.state.state==='connected'&&!this.state.paused&&this.orders.today()<this.flow.policy.daily}
+  private sendWhileConnected<T>(sock:Socket,send:()=>Promise<T>){
+    return this.sends.send(()=>{
+      if(this.requireSocket()!==sock)throw Error('Conexão interrompida antes do envio.')
+      return send()
+    })
+  }
+  ready(){return this.state.state==='connected'&&!this.state.paused&&!this.sends.paused&&this.orders.today()<this.flow.policy.daily}
   configure(paused:boolean,archive:boolean){
     this.orders.setSettings(paused,archive);this.state.paused=paused;this.flow.policy.archive=archive
     if(paused){this.resetChannelMirrorSession()}
@@ -675,10 +689,10 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
   async sendText(phone:string,text:string):Promise<string[]>{
     const normalized=phone.replace(/\D/g,'')
     if(!/^[1-9]\d{7,14}$/.test(normalized))throw Error('Número de WhatsApp inválido.')
-    if(!this.socket||this.state.state!=='connected')throw Error('WhatsApp do serviço está desconectado.')
+    const sock=this.requireSocket()
     const pnJid=`${normalized}@s.whatsapp.net`
     let matches
-    try{matches=await this.socket.onWhatsApp(pnJid)}
+    try{matches=await this.sendWhileConnected(sock,()=>sock.onWhatsApp(pnJid))}
     catch{
       console.warn('[whatsapp] Não foi possível consultar o destinatário da mensagem.')
       throw Error('Não foi possível consultar esse número no WhatsApp agora. Tente novamente.')
@@ -686,8 +700,8 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
     const recipient=matches?.find(entry=>entry.exists)
     if(!recipient)throw new WhatsAppRecipientNotFoundError()
     let jid=recipient.jid||pnJid
-    try{jid=await this.socket.signalRepository.lidMapping.getLIDForPN(pnJid)||jid}catch{}
-    try{await this.socket.sendMessage(jid,{text})}
+    try{jid=await sock.signalRepository.lidMapping.getLIDForPN(pnJid)||jid}catch{}
+    try{await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text}))}
     catch{
       console.warn('[whatsapp] O WhatsApp recusou ou não aceitou o envio para um destinatário.')
       throw Error('O WhatsApp não aceitou o envio para esse número. Confira se ele pode receber mensagens.')
@@ -709,7 +723,7 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
     const messageId=generateMessageIDV2(sock.user?.id)
     if(!this.orders.recordNotice(jid,ref,messageId))return
     const text=await this.freeOfferText(true)+`\n\n💬 Nosso grupo é gratuito. Entre por aqui:\nhttps://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
-    try{await sock.sendMessage(jid,{text},{messageId})}
+    try{await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))}
     catch{console.warn('[oferta] Não foi possível enviar a mensagem após o resgate grátis.')}
   }
   private async initializeManualStickerChannel(sock:Socket){
@@ -1054,8 +1068,11 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
     await this.publishChannelMessage(jid,{text},messageId)
   }
   private async publishChannelMessage(jid:string,content:unknown,messageId:string,useRelay=false){
-    if(!jid.endsWith('@newsletter')||!messageId)throw Error('Destino do Canal inválido.')
     const sock=this.requireSocket()
+    return this.sendWhileConnected(sock,()=>this.publishChannelMessageNow(jid,content,messageId,useRelay,sock))
+  }
+  private async publishChannelMessageNow(jid:string,content:unknown,messageId:string,useRelay:boolean,sock:Socket){
+    if(!jid.endsWith('@newsletter')||!messageId)throw Error('Destino do Canal inválido.')
     let removeAck=()=>{}
     const acknowledgment=new Promise<void>((resolve,reject)=>{
       const events=sock.ev as any
@@ -1175,12 +1192,19 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
       if(update.connection==='close'){
         clearTimeout(this.deadline);this.socket=null;this.resetChannelMirrorSession()
         const reason=(update.lastDisconnect?.error as any)?.output?.statusCode
-        if([DisconnectReason.loggedOut,DisconnectReason.forbidden,DisconnectReason.connectionReplaced,DisconnectReason.badSession].includes(reason)){
-          this.stopped=true;this.state={...this.state,state:'error',code:'',message:'Conexão encerrada. Verifique o WhatsApp antes de reconectar.'};return
+        if([DisconnectReason.loggedOut,DisconnectReason.forbidden,DisconnectReason.connectionReplaced,DisconnectReason.badSession,429].includes(reason)){
+          this.stopped=true
+          const restricted=reason===DisconnectReason.forbidden||reason===429
+          this.state={...this.state,state:'error',code:'',message:restricted
+            ?'O WhatsApp recusou a conexão. Confira o status do número no aplicativo antes de reconectar.'
+            :'Conexão encerrada. Verifique o WhatsApp antes de reconectar.'}
+          if(restricted)console.warn('[whatsapp] Conexão recusada pelo WhatsApp. Reconexão automática interrompida.',{status:reason})
+          return
         }
-        if(reason===DisconnectReason.restartRequired||(state.creds.registered&&this.reconnects<3)){
+        if(this.reconnects<3&&(reason===DisconnectReason.restartRequired||state.creds.registered)){
           this.reconnects++;this.state={...this.state,state:'connecting',code:'',message:'Restabelecendo a conexão…'}
-          this.retry=setTimeout(()=>{if(!this.stopped)this.open().catch(()=>{this.state={...this.state,state:'error',message:'Não foi possível reconectar.'}})},reason===DisconnectReason.restartRequired?100:2000*this.reconnects)
+          const delay=reason===DisconnectReason.restartRequired&&this.reconnects===1?100:15_000*2**(this.reconnects-1)
+          this.retry=setTimeout(()=>{if(!this.stopped)this.open().catch(()=>{this.state={...this.state,state:'error',message:'Não foi possível reconectar.'}})},delay)
         }else this.state={...this.state,state:'error',code:'',message:'Conexão interrompida. Gere um novo código quando estiver pronto.'}
       }
     })
@@ -1196,12 +1220,12 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
       if(!newcomers.length)return
       void this.resolveWelcomeGroup(sock).then(target=>{
         if(sock!==this.socket||!target||target!==update.id)return
-        void sock.sendMessage(update.id,{text:welcomeMessage})
-          .catch(()=>console.warn('[boas-vindas] Não foi possível enviar a mensagem no grupo.'))
-      })
+        if(!this.sends.claimNotice('group-welcome:'+target,15*60_000))return
+        return this.sendWhileConnected(sock,()=>sock.sendMessage(target,{text:welcomeMessage}))
+      }).catch(()=>console.warn('[boas-vindas] Não foi possível enviar a mensagem no grupo.'))
     })
     sock.ev.on('messages.upsert',event=>{
-      if((event.type!=='notify'&&event.type!=='append')||sock!==this.socket||this.state.paused)return
+      if((event.type!=='notify'&&event.type!=='append')||sock!==this.socket||this.state.paused||this.sends.paused)return
       const self=[jidNormalizedUser(sock.user?.id||''),jidNormalizedUser(sock.user?.lid||'')]
       for(const message of event.messages){
         const jid=message.key.remoteJid
@@ -1257,7 +1281,7 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
             }
             continue
           }
-          if(self.includes(jid)&&event.type==='notify'){
+          if(self.includes(jid)&&event.type==='notify'&&liveStickerCommandEvent(message,event.type,ownCommandsSince)){
             const selfUrl=findTikTokUrl(String(content?.conversation||content?.extendedTextMessage?.text||''))
             if(selfUrl&&this.claimTikTokRequest(jid,message.key.id)){
               void this.senderPhone(...stickerCommandAuthorJids(message,self)).then(phone=>this.handleTikTokLink(sock,jid,phone,selfUrl))
@@ -1282,7 +1306,9 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
           if(!self.includes(jid)&&!this.orders.isServiceMessage(message.key.id))this.flow.activity(jid,Number(message.messageTimestamp))
           continue
         }
-        const privateIncoming=event.type==='notify'&&(jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid'))
+        const sentAt=Number(message.messageTimestamp)*1000
+        const privateIncoming=event.type==='notify'&&(jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid'))&&
+          sentAt>=ownCommandsSince-5_000&&sentAt<=Date.now()+300_000
         const firstContact=privateIncoming
           ?this.senderPhone(jid,message.key.remoteJidAlt||'').then(async phone=>{
             if(phone)await this.queueFirstContactWelcome(sock,jid,phone)
@@ -1291,21 +1317,21 @@ O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.s
           :undefined
         const incomingText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||content?.videoMessage?.caption||''
         const tiktokUrl=findTikTokUrl(String(incomingText))
-        if(tiktokUrl&&(jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid'))&&event.type==='notify'){
+        if(tiktokUrl&&privateIncoming){
           if(this.claimTikTokRequest(jid,message.key.id)){
             void (firstContact||this.senderPhone(jid,message.key.remoteJidAlt||'')).then(phone=>this.handleTikTokLink(sock,jid,phone,tiktokUrl))
               .catch(error=>console.warn('[TikTok] Não foi possível identificar o remetente do link:',error instanceof Error?error.message:'erro desconhecido'))
           }
           continue
         }
-        if(this.stickerCommands.hasMedia(message,jid,event.type==='notify')){
+        if(this.stickerCommands.hasMedia(message,jid,privateIncoming)){
           const author=stickerCommandAuthorJids(message,self)
-          void (firstContact||this.senderPhone(...author)).then(phone=>this.stickerCommands.rememberMedia(message,jid,phone,event.type==='notify',self))
+          void (firstContact||this.senderPhone(...author)).then(phone=>this.stickerCommands.rememberMedia(message,jid,phone,privateIncoming,self))
             .catch(()=>console.warn('[comandos] Não foi possível vincular mídia recente.'))
         }
-        if(this.stickerCommands.shouldInspect(message,jid,event.type==='notify')){
+        if(this.stickerCommands.shouldInspect(message,jid,privateIncoming)){
           void (firstContact||this.senderPhone(jid,message.key.remoteJidAlt||'')).then(phone=>
-            this.stickerCommands.handle(message,jid,phone,event.type==='notify',self)
+            this.stickerCommands.handle(message,jid,phone,privateIncoming,self)
           ).catch(error=>console.warn('[comandos] Falha ao processar uma mensagem:',error instanceof Error?error.message:'erro desconhecido'))
           continue
         }

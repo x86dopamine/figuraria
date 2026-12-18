@@ -14,6 +14,7 @@ type Dependencies={
   sendText(jid:string,text:string):Promise<void>
   report(error:unknown):void
   vipCheckout?():Promise<string>
+  allowRepeatedOffer?(phone:string):boolean
   convert?:typeof convertMedia
   reserveGroupSom(phone:string):Promise<{reservationId:string}|{reason:'used'|'busy'}>
   completeGroupSom(phone:string,reservationId:string):Promise<boolean>
@@ -235,6 +236,7 @@ export class WhatsAppStickerCommands{
         }
         if('reason'in reservation){
           if(reservation.reason==='used'){
+            if(this.dependencies.allowRepeatedOffer?.(phone)===false)return true
             let checkout=''
             try{checkout=await this.dependencies.vipCheckout?.()||''}
             catch(error){this.dependencies.report(error)}
@@ -258,7 +260,6 @@ export class WhatsAppStickerCommands{
         if(this.pending.get(key)===pending){
           this.pending.delete(key)
           void this.releaseGroupSomUse(pending.groupUse)
-          void this.safeText(jid,'O pedido expirou. Envie o comando e a mídia novamente quando estiver pronto.')
         }
       },120_000)}
       pending.timer.unref?.()

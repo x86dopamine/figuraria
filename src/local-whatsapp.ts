@@ -26,7 +26,8 @@ const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},w
 const channelAutomationEnabled=false
 const mirrorSourceChannelInvites=['0029VbE0ZAv23n3dyNsfrD30','0029Vb9YXh14SpkDTAStY50P'] as const
 const welcomeGroupInviteCode='Im437HJxAsB4VFsi3glfw7'
-const welcomeMessage='👋 Boas-vindas ao grupo! 💚\n\nEm breve um administrador enviará o histórico do grupo e mais figurinhas com áudio.\n\nSe preferir, crie sua própria figurinha com áudio: envie um vídeo no grupo e, em seguida, mande o comando *.som*. O bot perguntará a duração do corte (de 1 a 10 segundos).'
+const stickerCommandGuide='🖼️ *.estatica* para foto ou vídeo\n🎞️ *.animada* para vídeo sem som\n🔊 *.som* para vídeo com áudio'
+const welcomeMessage=`👋 Boas-vindas ao grupo! 💚\n\nEm breve um administrador enviará o histórico do grupo e mais figurinhas com áudio.\n\nPara criar sua primeira figurinha grátis, envie uma foto ou um vídeo com um destes comandos na legenda ou responda à mídia com o comando.\n\n${stickerCommandGuide}`
 const mirrorHistoryFetchSize=100
 const mirrorQueueHighWatermark=40
 type Socket=ReturnType<typeof makeWASocket>
@@ -509,7 +510,7 @@ export class LocalWhatsApp {
       if(/^[1-9]\d{7,14}$/.test(phone)){
         const result=await renewFreeCredits(phone)
         response=result.siteRenewed||result.botRenewed
-          ?'✅ Crédito grátis renovado. A pessoa pode enviar um vídeo e .som no bot. Para usar pelo site, confirme o número novamente.'
+          ?'✅ Crédito grátis renovado. No bot, a pessoa pode usar .estatica, .animada ou .som. Para usar pelo site, confirme o número novamente.'
           :result.siteState==='not-found'?'Nenhum crédito grátis usado foi encontrado para esse número.':'O crédito já está disponível ou há uma criação em andamento.'
       }
     }
@@ -524,7 +525,7 @@ export class LocalWhatsApp {
     const key=jid+'\\0'+participant
     const previous=this.groupStickerTasks.get(key)||Promise.resolve()
     const task=previous.then(()=>this.processGroupStickerCommand(sock,message,jid,eventType,self,connectedAt))
-      .catch(error=>console.warn('[comandos] Falha ao processar .som em grupo:',error instanceof Error?error.message:'erro desconhecido'))
+      .catch(error=>console.warn('[comandos] Falha ao processar figurinha em grupo:',error instanceof Error?error.message:'erro desconhecido'))
     this.groupStickerTasks.set(key,task)
     void task.finally(()=>{if(this.groupStickerTasks.get(key)===task)this.groupStickerTasks.delete(key)})
   }
@@ -625,11 +626,13 @@ export class LocalWhatsApp {
       this.stickerCommands.trackOutgoing(messageId)
       const text=`👻 Oi! Bem-vindo(a) à Figuraria! 💚
 
-Para criar sua própria figurinha com áudio, envie um vídeo aqui e escreva *.som* na legenda, ou mande o vídeo e depois responda a ele com *.som*.
+Envie uma foto ou um vídeo com um destes comandos na legenda. Você também pode responder à mídia com o comando.
 
-Também dá para colar um link de vídeo público do TikTok. Quando o bot devolver o vídeo sem marca-d’água, envie esse vídeo com *.som* na legenda para criar a figurinha.
+${stickerCommandGuide}
 
-O bot pergunta a duração do corte, de 1 a 10 segundos. Seu primeiro uso de *.som* é grátis! 🎁`
+🎁 Sua primeira figurinha no bot é grátis em qualquer um dos três formatos. Para *.animada* e *.som*, vou pedir a duração do trecho.
+
+Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, envie-o com o comando de figurinha que quiser.`
       await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
       const completed=await completeFirstContactWelcome(phone,reservationId)
       if(!completed)console.warn('[boas-vindas] A mensagem foi enviada, mas não consegui registrar o primeiro contato.')

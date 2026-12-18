@@ -7,6 +7,7 @@ import {join} from 'node:path'
 import test from 'node:test'
 import {CaktoStore,caktoStore} from '../src/cakto.ts'
 import {creatorRoute} from '../src/creator.ts'
+import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from '../src/free-trial-store.ts'
 
 function webpDuration(bytes:Buffer){
   let duration=0
@@ -21,6 +22,7 @@ function webpDuration(bytes:Buffer){
 test('editor VIP aceita 20 s publicamente e mantém o limite normal de 10 s',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'figuraria-vip-duration-'))
   process.env.CAKTO_DATABASE_PATH=join(directory,'billing.sqlite')
+  process.env.FREE_TRIAL_DATABASE_PATH=':memory:'
   const server=createServer((req,res)=>{
     void creatorRoute(req,res,new URL(req.url||'/','http://localhost')).catch(()=>res.writeHead(500).end())
   })
@@ -66,6 +68,24 @@ test('editor VIP aceita 20 s publicamente e mantém o limite normal de 10 s',asy
       '-v','error','-show_entries','format=duration','-of','csv=p=0',sound,
     ]).toString().trim())
     assert.ok(Math.abs(audioDuration-20)<0.1)
+    for (const [index, mode] of ['static','animated'].entries()){
+      const session=String(index+1).repeat(64)
+      const phoneHash=freeTrialPhoneHash('558499999000'+index)
+      const codeHash=freeTrialCodeHash('12345678')
+      const trials=freeTrialStore()
+      assert.equal(await trials.startChallenge(phoneHash,codeHash,'test-'+index),'created')
+      assert.equal(await trials.verifyChallenge(phoneHash,codeHash,session),'verified')
+      for (const cookie of [`figuraria_free_trial=${session}`,`figuraria_wallet=${vip}`]){
+        const created=await fetch(`${origin}/api/create?mode=${mode}&duration=2`,
+          {method:'POST',headers:{origin,'Content-Type':'video/mp4',cookie},body:input})
+        assert.equal(created.status,200,await created.clone().text())
+        const {outputs}=await created.json()
+        assert.deepEqual(outputs.map((output:{type:string})=>output.type),['sticker'])
+        const animation=webpDuration(Buffer.from(outputs[0].bytes,'base64'))
+        assert.ok(mode==='animated'?animation>0:animation===0)
+      }
+      assert.equal((await trials.status(session)).state,'reserved')
+    }
   }finally{
     await new Promise<void>(resolve=>server.close(()=>resolve()))
     store.db.close()

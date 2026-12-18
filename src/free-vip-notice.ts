@@ -3,7 +3,7 @@ export function freeVipNotice(checkout:string,afterDelivery=false){
   const link=checkout?`👉 Checkout seguro da Cakto:\n${checkout}`:'👉 Confira os planos da Figuraria:\nhttps://figuraria.onrender.com/#planos'
   return `${heading}
 
-👑 Com o *VIP vitalício*, você cria quantas figurinhas com áudio quiser, com até *20 segundos* cada!
+👑 Com o *VIP vitalício*, você cria figurinhas estáticas, animadas e com áudio à vontade. As figurinhas com áudio podem ter até *20 segundos*!
 
 💰 Pagamento único de *R$ 13,48 no PIX* — *33% OFF por tempo limitado*. No cartão e em parcelas, o total pode variar.
 

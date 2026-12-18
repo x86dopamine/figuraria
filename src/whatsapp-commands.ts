@@ -121,18 +121,14 @@ export class WhatsAppStickerCommands{
     const ownChannel=allowNewsletter&&jid.endsWith('@newsletter')
     const groupSomChat=allowGroupSom&&jid.endsWith('@g.us')
     const media=descriptor(contentOf(message))
-    return live&&(privateChat||ownChannel||groupSomChat)&&Boolean(media)&&(!groupSomChat||media?.kind==='video')
+    return live&&(privateChat||ownChannel||groupSomChat)&&Boolean(media)
   }
   async rememberMedia(message:any,jid:string,phone:string,live:boolean,ownJids:string[],allowNewsletter=false,allowGroupSom=false){
     const trustedNewsletterAdmin=allowNewsletter&&jid.endsWith('@newsletter')
     const groupSomChat=allowGroupSom&&jid.endsWith('@g.us')
     if(!this.hasMedia(message,jid,live,allowNewsletter,groupSomChat)||!phone&&!trustedNewsletterAdmin)return false
     const media=descriptor(contentOf(message))!
-    if(groupSomChat&&media.kind!=='video'||media.size>maxInput)return false
-    // Cache videos from first-time private users so they can send .som after
-    // the media. Their authorization is checked before any conversion starts.
-    if(!trustedNewsletterAdmin&&!groupSomChat&&!isOwnAccountMessage(message,phone,ownJids)&&
-      !await this.dependencies.allowed(phone)&&media.kind!=='video')return false
+    if(media.size>maxInput)return false
     const key=jid+'\0'+(trustedNewsletterAdmin?'channel-admin':phone),now=Date.now()
     for(const [entry,value] of this.recentMedia)if(value.expires<=now)this.recentMedia.delete(entry)
     if(this.recentMedia.size>=50&&!this.recentMedia.has(key))this.recentMedia.delete(this.recentMedia.keys().next().value!)
@@ -149,7 +145,7 @@ export class WhatsAppStickerCommands{
     const pending=groupSomChat
       ?this.pending.has(jid+'\0'+phone)
       :[...this.pending.keys()].some(key=>key.startsWith(jid+'\0'))
-    if(groupSomChat&&!/^\.som(?:\s|$)/i.test(text)&&!pending)return false
+    if(groupSomChat&&!command&&!pending)return false
     // In our own conversations, ordinary sent text is never an answer from a customer.
     if(message?.key?.fromMe&&!command&&!/^\d+$/.test(text))return false
     return command||pending
@@ -163,11 +159,6 @@ export class WhatsAppStickerCommands{
     if(!match&&!pending)return false
     const ownAccount=!groupSomChat&&!trustedNewsletterAdmin&&isOwnAccountMessage(message,phone,ownJids)
     const allowedNumber=trustedNewsletterAdmin||ownAccount||await this.dependencies.allowed(phone)
-    const pendingSomInput=!match&&pending?.command==='som'&&pending.expires>Date.now()
-    const pendingSomCancel=match?.[1]?.toLowerCase()==='cancelar'&&pending?.command==='som'&&pending.expires>Date.now()
-    const freePrivateSom=!groupSomChat&&!trustedNewsletterAdmin&&!allowedNumber&&
-      (match?.[1]?.toLowerCase()==='som'||pendingSomInput||pendingSomCancel)
-    if(!allowedNumber&&!groupSomChat&&!freePrivateSom)return false
     const messageId=String(message?.key?.id||'')
     if(messageId&&this.processed.has(messageId))return true
     if(messageId){
@@ -202,14 +193,13 @@ export class WhatsAppStickerCommands{
       if(this.pending.get(key)!==active)return true
       clearTimeout(active.timer);this.pending.delete(key)
       // A number can become unlimited while its free request is waiting for a duration.
-      if(maxDuration===20)await this.releaseGroupSomUse(active.groupUse)
-      await this.execute(jid,active.command,active.media,duration,maxDuration===20?undefined:active.groupUse,maxDuration,allowedNumber,phone)
+      if(allowedNumber)await this.releaseGroupSomUse(active.groupUse)
+      await this.execute(jid,active.command,active.media,duration,allowedNumber?undefined:active.groupUse,maxDuration,allowedNumber,phone)
       return true
     }
     if(!match)return false
     const command=match[1].toLowerCase()
     if(command==='cancelar')return false
-    if(groupSomChat&&command!=='som')return false
     let reference=mediaReference(message,ownJids)
     if(!reference){
       const cached=this.recentMedia.get(key)
@@ -218,7 +208,8 @@ export class WhatsAppStickerCommands{
     }
     if(!reference){
       const location=groupSomChat?'neste grupo':'nesta conversa'
-      await this.safeText(jid,`Envie o vídeo com .${command} na legenda, responda ao vídeo ou envie .${command} logo depois ${location}.`);return true
+      const media=command==='estatica'?'a foto ou o vídeo':'o vídeo'
+      await this.safeText(jid,`Envie ${media} com .${command} na legenda, responda à mídia ou envie .${command} logo depois ${location}.`);return true
     }
     let groupUse:GroupSomUse|undefined
     try{
@@ -227,7 +218,7 @@ export class WhatsAppStickerCommands{
       if(selected==='animada'&&reference.media.kind!=='video')throw Error('O comando .animada exige um vídeo.')
       if(reference.media.mime.toLowerCase().includes('webp'))reference.media.mime='image/webp'
       if(reference.media.size>maxInput)throw Error('O vídeo/foto precisa ter até 16 MiB.')
-      if(selected==='som'&&!allowedNumber){
+      if(!allowedNumber){
         let reservation:{reservationId:string}|{reason:'used'|'busy'}
         try{reservation=await this.dependencies.reserveGroupSom(phone)}
         catch(error){
@@ -243,7 +234,7 @@ export class WhatsAppStickerCommands{
             const notice=freeVipNotice(checkout)
             await this.safeText(jid,notice);return true
           }
-          await this.safeText(jid,'Já existe uma criação grátis com .som em andamento para este número. Aguarde ou envie .cancelar.');return true
+          await this.safeText(jid,'Já existe uma criação grátis em andamento para este número. Aguarde ou envie .cancelar.');return true
         }
         groupUse={phone,reservationId:reservation.reservationId}
       }
@@ -253,7 +244,7 @@ export class WhatsAppStickerCommands{
       const pendingBytes=[...this.pending.values()].reduce((total,item)=>total+item.media.bytes.length,0)
       if(this.queuedBytes+pendingBytes+media.bytes.length>48*1024*1024)throw Error('A fila de criação está cheia. Tente novamente em alguns instantes.')
       if(selected==='estatica'){
-        await this.execute(jid,selected,media,1,undefined,10,allowedNumber,phone);return true
+        await this.execute(jid,selected,media,1,groupUse,10,allowedNumber,phone);return true
       }
       if(this.pending.size>=8&&!this.pending.has(key))throw Error('Há muitas edições aguardando resposta. Tente novamente em alguns minutos.')
       const pending:Pending={command:selected,media,groupUse,expires:Date.now()+120_000,timer:setTimeout(()=>{
@@ -266,7 +257,7 @@ export class WhatsAppStickerCommands{
       const previous=this.pending.get(key)
       if(previous){clearTimeout(previous.timer);await this.releaseGroupSomUse(previous.groupUse)}
       this.pending.set(key,pending)
-      const freeNote=groupUse?' 🎁 Este é o único uso grátis de .som para este número, no privado e em grupos.\n👑 Somente o VIP vitalício permite criar figurinhas com áudio de até 20 segundos.':''
+      const freeNote=groupUse?' 🎁 Este é o único uso grátis no bot para este número, compartilhado entre os três formatos no privado e em grupos.\n👑 Somente o VIP vitalício permite criar figurinhas com áudio de até 20 segundos.':''
       const limit=allowedNumber&&!trustedNewsletterAdmin&&(!ownAccount||await this.dependencies.allowed(phone))?20:10
       await this.safeText(jid,`Digite um tempo de 1 a ${limit} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.${freeNote}`)
       return true

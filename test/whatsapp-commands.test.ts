@@ -86,6 +86,38 @@ test('private .som uses one free credit only after the sticker is sent',async()=
   assert.equal(f.sends.length,1)
 })
 
+for(const command of ['estatica','animada'] as const){
+  for(const inGroup of [false,true]){
+    for(const vip of [false,true]){
+      test(`.${command} atende ${vip?'VIP':'grátis'} ${inGroup?'no grupo':'no privado'}`,async()=>{
+        const f=fixture(vip),jid=inGroup?'123@g.us':own
+        const key={id:'source',fromMe:false,remoteJid:jid,...(inGroup?{participant:own}:{})}
+        const message={key,message:command==='estatica'
+          ?{imageMessage:{mimetype:'image/jpeg',fileLength:5}}
+          :{videoMessage:{mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()}
+        assert.equal(await f.commands.rememberMedia(message,jid,phone,true,[peer],false,inGroup),true)
+        assert.equal(await f.commands.handle(msg('create','.'+command,false,jid),jid,phone,true,[peer],false,inGroup),true)
+        if(command==='animada'){
+          assert.equal(f.freeSomUsed,false)
+          assert.match(f.texts.at(-1)!,vip?/1 a 20 segundos/:/1 a 10 segundos/)
+          await f.commands.handle(msg('length','5',false,jid),jid,phone,true,[peer],false,inGroup)
+        }
+        assert.equal(f.sends.length,1)
+        assert.equal(f.freeSomUsed,!vip)
+        assert.equal(f.conversions[0][2],'silent')
+        assert.equal(f.conversions[0][3],command==='estatica'?'static':'source')
+        if(!vip){
+          const otherChat=inGroup?own:'123@g.us'
+          await f.commands.handle({...video('different-format',otherChat),
+            key:{id:'different-format',fromMe:false,remoteJid:otherChat}},otherChat,phone,true,[peer],false,!inGroup)
+          assert.match(f.texts.at(-1)!,/crédito grátis já foi usado/)
+          assert.equal(f.sends.length,1)
+        }
+      })
+    }
+  }
+}
+
 test('authorized sender can issue the command immediately after sending media',async()=>{
   const f=fixture()
   const media={key:{id:'media-first',fromMe:true,remoteJid:own},message:{videoMessage:{mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()}

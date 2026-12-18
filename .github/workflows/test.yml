@@ -20,4 +20,4 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: node --test test/whatsapp-command-access.test.ts
+      - run: node --test test/whatsapp-command-access.test.ts test/cakto.test.ts

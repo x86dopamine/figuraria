@@ -13,7 +13,6 @@ type Dependencies={
   send(jid:string,outputs:MediaOutput[],seconds:number):Promise<void>
   sendText(jid:string,text:string):Promise<void>
   report(error:unknown):void
-  vipCheckout?():Promise<string>
   allowRepeatedOffer?(phone:string):boolean
   convert?:typeof convertMedia
   reserveGroupSom(phone:string):Promise<{reservationId:string}|{reason:'used'|'busy'}>
@@ -228,10 +227,7 @@ export class WhatsAppStickerCommands{
         if('reason'in reservation){
           if(reservation.reason==='used'){
             if(this.dependencies.allowRepeatedOffer?.(phone)===false)return true
-            let checkout=''
-            try{checkout=await this.dependencies.vipCheckout?.()||''}
-            catch(error){this.dependencies.report(error)}
-            const notice=freeVipNotice(checkout)
+            const notice=freeVipNotice()
             await this.safeText(jid,notice);return true
           }
           await this.safeText(jid,'Já existe uma criação grátis em andamento para este número. Aguarde ou envie .cancelar.');return true
@@ -298,9 +294,7 @@ export class WhatsAppStickerCommands{
               try{
                 const used=await this.dependencies.completeGroupSom(groupUse.phone,groupUse.reservationId)
                 if(used){
-                  let checkout=''
-                  try{checkout=await this.dependencies.vipCheckout?.()||''}catch(error){this.dependencies.report(error)}
-                  await this.safeText(jid,freeVipNotice(checkout,true))
+                  await this.safeText(jid,freeVipNotice(true))
                 }
                 else await this.safeText(jid,'A figurinha foi enviada, mas não consegui confirmar o uso grátis. Avise o operador para evitar uma repetição.')
               }catch(error){

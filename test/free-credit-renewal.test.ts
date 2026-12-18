@@ -25,12 +25,15 @@ test('renova crédito do site com formato brasileiro legado e preserva ausência
   assert.equal(result.botRenewed,false)
 })
 
-test('aviso após entrega e aviso de nova tentativa incluem benefício e checkout',()=>{
+test('aviso após entrega e nova tentativa apontam para as páginas sem checkout direto',()=>{
   for(const delivered of [true,false]){
-    const message=freeVipNotice('https://checkout.example.test/vip',delivered)
+    const message=freeVipNotice(delivered)
     assert.match(message,/20 segundos/)
     assert.match(message,/13,48 no PIX/)
-    assert.match(message,/https:\/\/checkout\.example\.test\/vip/)
+    assert.doesNotMatch(message,/pay\.cakto\.com\.br|checkout\.example\.test|callback=/)
+    assert.match(message,/https:\/\/figuraria\.onrender\.com\/pacote-10/)
+    assert.match(message,/https:\/\/figuraria\.onrender\.com\/upsell/)
+    assert.ok(message.indexOf('/pacote-10')<message.indexOf('/upsell'))
     assert.match(message,delivered?/foi entregue/:/já foi usado/)
   }
 })

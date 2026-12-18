@@ -424,7 +424,6 @@ export class LocalWhatsApp {
     soundProtocol()
     this.stickerCommands=new WhatsAppStickerCommands({
       allowed:async phone=>hasCommandUnlimitedAccess(phone,await this.getCommandPhones())||await caktoStore().hasLifetimeForPhone(phone),
-      vipCheckout:()=>createVipLifetimeCheckout(),
       allowRepeatedOffer:phone=>this.sends.claimNotice('vip-offer:'+phone,10*60_000),
       download:async(envelope,media)=>{
         const sock=this.requireSocket()
@@ -712,9 +711,7 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
     return [...new Set([pnJid,recipient.jid||'',jid].filter((value):value is string=>Boolean(value)))]
   }
   private async freeOfferText(afterDelivery=false){
-    let checkout=''
-    try{checkout=await createVipLifetimeCheckout()}catch{console.warn('[oferta] Checkout Cakto indisponível; enviando o link do site.')}
-    return freeVipNotice(checkout,afterDelivery)
+    return freeVipNotice(afterDelivery)
   }
   private async sendFreeRedemptionFollowup(order:Order){
     const sock=this.socket,jid=order.requester

@@ -17,7 +17,6 @@ function fixture(allowed=true){
     reserveGroupSom:async()=>freeSomUsed?{reason:'used'}:{reservationId:'free-som-reservation'},
     completeGroupSom:async()=>{freeSomUsed=true;return true},
     releaseGroupSom:async()=>{freeSomUsed=false},
-    vipCheckout:async()=>'https://checkout.example.test/vip',
     sendText:async(jid,text)=>{
       const id='sent-text-'+texts.length;commands.trackOutgoing(id);texts.push(text)
       assert.equal(commands.shouldInspect(msg(id,text,true,jid),jid,true),false,'automatic response echo cannot become a command')
@@ -77,12 +76,16 @@ test('private .som uses one free credit only after the sticker is sent',async()=
   assert.match(f.texts.at(-1)!,/figurinha grátis foi entregue/)
   assert.match(f.texts.at(-1)!,/20 segundos/)
   assert.match(f.texts.at(-1)!,/R\$ 13,48 no PIX/)
-  assert.match(f.texts.at(-1)!,/https:\/\/checkout\.example\.test\/vip/)
+  assert.match(f.texts.at(-1)!,/https:\/\/figuraria\.onrender\.com\/pacote-10/)
+  assert.match(f.texts.at(-1)!,/https:\/\/figuraria\.onrender\.com\/upsell/)
+  assert.doesNotMatch(f.texts.at(-1)!,/pay\.cakto\.com\.br|callback=/)
   await f.commands.rememberMedia({...inboundVideo,key:{...inboundVideo.key,id:'customer-video-2'}},jid,customer,true,[own])
   assert.equal(await f.commands.handle(msg('customer-som-2','.som',false,jid),jid,customer,true,[own]),true)
   assert.match(f.texts.at(-1)!,/R\$ 13,48 no PIX/)
   assert.match(f.texts.at(-1)!,/33% OFF/)
-  assert.match(f.texts.at(-1)!,/https:\/\/checkout\.example\.test\/vip/)
+  assert.match(f.texts.at(-1)!,/https:\/\/figuraria\.onrender\.com\/pacote-10/)
+  assert.match(f.texts.at(-1)!,/https:\/\/figuraria\.onrender\.com\/upsell/)
+  assert.doesNotMatch(f.texts.at(-1)!,/pay\.cakto\.com\.br|callback=/)
   assert.equal(f.sends.length,1)
 })
 

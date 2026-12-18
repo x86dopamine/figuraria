@@ -26,6 +26,7 @@ const photoTools=document.getElementById('photo-tools');
 const audioInput=document.getElementById('audio-input');
 const audioPreview=document.getElementById('audio-preview');
 const artifacts=[];
+const testingLongClips=new URLSearchParams(window.location?.search||'').get('teste20')==='1';
 let selectedFile=null;
 let selectedAudio=null;
 let selectedMode='static';
@@ -364,6 +365,7 @@ async function playClipPreview(){
   try{
     const params=new URLSearchParams({mode:selectedMode,fit:fitMode,start:document.getElementById('clip-start').value,
       duration:document.getElementById('clip-duration').value,effect:selectedEffect});
+    if(testingLongClips)params.set('teste20','1');
     if(cropActive)params.set('crop',cropQueryValue());
     const form=new FormData();form.append('media',selectedFile);
     if(selectedAudio&&selectedMode==='sound')form.append('audio',selectedAudio);
@@ -947,6 +949,7 @@ createButton.addEventListener('click',async()=>{
     const params=new URLSearchParams({mode:selectedMode,fit:fitMode,
       start:selectedFile.type.startsWith('video/')?document.getElementById('clip-start').value:'0',
       duration:document.getElementById('clip-duration').value,effect:selectedEffect});
+    if(testingLongClips)params.set('teste20','1');
     if(cropActive&&!isPhoto(selectedFile))params.set('crop',cropQueryValue());
     let body=upload;
     const headers={'Content-Type':upload.type||selectedFile.type};
@@ -1032,5 +1035,8 @@ document.getElementById('share').addEventListener('click',async event=>{
   await openShare(artifacts);
 });
 
-window.addEventListener("figuraria:billing",event=>{window.figurariaClipLimit=10;updateClipControls();});
+window.addEventListener('figuraria:billing',event=>{
+  window.figurariaClipLimit=testingLongClips&&event.detail?.lifetime===true?20:10;
+  updateClipControls();
+});
 

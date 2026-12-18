@@ -8,6 +8,7 @@ type Pending={command:Exclude<StickerCommand,'estatica'>,media:CommandMedia,expi
 type RecentMedia={envelope:any,media:CommandMedia,expires:number}
 type Dependencies={
   allowed(phone:string):Promise<boolean>
+  hasLifetime?(phone:string):Promise<boolean>
   download(message:any,media:CommandMedia):Promise<CommandMedia>
   send(jid:string,outputs:MediaOutput[],seconds:number):Promise<void>
   sendText(jid:string,text:string):Promise<void>
@@ -180,12 +181,22 @@ export class WhatsAppStickerCommands{
     }
     if(active&&!match){
       const duration=Number(text)
-      const max=active.command==='som'?10:15
-      if(!/^\d+$/.test(text)||!Number.isInteger(duration)||duration<1||duration>max){
-        await this.safeText(jid,`Digite um número inteiro de 1 a ${max} segundos. Para cancelar, envie .cancelar.`);return true
+      const validDuration=/^\d+$/.test(text)&&Number.isInteger(duration)&&duration>=1&&duration<=20
+      let maxDuration=10
+      if(validDuration&&duration>10&&allowedNumber&&!trustedNewsletterAdmin&&!active.groupUse){
+        try{
+          if(await this.dependencies.hasLifetime?.(phone))maxDuration=20
+        }catch(error){
+          this.dependencies.report(error)
+          await this.safeText(jid,'Não consegui confirmar seu acesso agora. Tente novamente em instantes.');return true
+        }
       }
+      if(!validDuration||duration>maxDuration){
+        await this.safeText(jid,'Digite um número inteiro de 1 a 10 segundos. Para cancelar, envie .cancelar.');return true
+      }
+      if(this.pending.get(key)!==active)return true
       clearTimeout(active.timer);this.pending.delete(key)
-      await this.execute(jid,active.command,active.media,duration,active.groupUse)
+      await this.execute(jid,active.command,active.media,duration,active.groupUse,maxDuration)
       return true
     }
     if(!match)return false
@@ -262,9 +273,8 @@ Informe neste checkout o mesmo número do WhatsApp. A liberação é automática
       const previous=this.pending.get(key)
       if(previous){clearTimeout(previous.timer);await this.releaseGroupSomUse(previous.groupUse)}
       this.pending.set(key,pending)
-      const max=selected==='som'?10:15
       const freeNote=groupUse?' 🎁 Este é o único uso grátis de .som para este número, no privado e em grupos.':''
-      await this.safeText(jid,`Digite um tempo de 1 a ${max} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.${freeNote}`)
+      await this.safeText(jid,`Digite um tempo de 1 a 10 segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.${freeNote}`)
       return true
     }catch(error){
       await this.releaseGroupSomUse(groupUse)
@@ -277,7 +287,7 @@ Informe neste checkout o mesmo número do WhatsApp. A liberação é automática
     try{await this.dependencies.releaseGroupSom(use.phone,use.reservationId)}
     catch(error){this.dependencies.report(error)}
   }
-  private async execute(jid:string,command:StickerCommand,media:CommandMedia,seconds:number,groupUse?:GroupSomUse){
+  private async execute(jid:string,command:StickerCommand,media:CommandMedia,seconds:number,groupUse?:GroupSomUse,maxDuration=10){
     if(this.inFlight>=4){
       await this.releaseGroupSomUse(groupUse)
       await this.safeText(jid,'Há várias figurinhas sendo criadas agora. Tente novamente em alguns instantes.')
@@ -285,7 +295,7 @@ Informe neste checkout o mesmo número do WhatsApp. A liberação é automática
     }
     this.inFlight++
     try{
-      const created=await this.create(jid,command,media,seconds)
+      const created=await this.create(jid,command,media,seconds,maxDuration)
       if(groupUse){
         if(created){
           try{
@@ -300,13 +310,13 @@ Informe neste checkout o mesmo número do WhatsApp. A liberação é automática
       }
     }finally{this.inFlight--}
   }
-  private async create(jid:string,command:StickerCommand,media:CommandMedia,seconds:number):Promise<boolean>{
+  private async create(jid:string,command:StickerCommand,media:CommandMedia,seconds:number,maxDuration:number):Promise<boolean>{
     try{
       const label=command==='som'?'figurinha com som':command==='animada'?'figurinha animada':'figurinha estática'
       await this.safeText(jid, `👻 *FIGURARIA · 𝙂𝙝𝙤𝙨𝙩 𝘽𝙤𝙩* ✨\n\n⏳ _Produzindo sua ${label}..._\n🎨 Ajustando o recorte e preparando o arquivo.\n💚 Já te envio!`)
       const audioMode=command==='som'?'separate':'silent'
       const staticMode=command==='estatica'?'static':'source'
-      const maxDurationSeconds=command==='estatica'?1:10
+      const maxDurationSeconds=command==='estatica'?1:maxDuration
       const outputs=await (this.dependencies.convert||convertMedia)(media.bytes,media.mime,audioMode,staticMode,'contain',undefined,0,seconds,{maxDurationSeconds,fast:command!=='estatica'})
       if(!outputs.some(output=>output.type==='sticker'))throw Error('Não foi possível produzir a figurinha.')
       if(command==='som'&&!outputs.some(output=>output.type==='audio'))throw Error('O vídeo não tem faixa de áudio. Use .animada ou envie outro vídeo.')

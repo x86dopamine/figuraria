@@ -89,7 +89,6 @@ export function renderPlanCatalog(){
           </tbody>
         </table>
       </div>
-      <a class="comparison-link" href="#vip_lifetime-title">Ver oferta VIP vitalício <span aria-hidden="true">↗</span></a>
     </div>
   </section>
   <section class="pricing" id="planos" aria-labelledby="plans-title">

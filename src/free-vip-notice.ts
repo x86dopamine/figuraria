@@ -6,11 +6,11 @@ export function freeVipNotice(afterDelivery=false){
 
 💰 Pagamento único de *R$ 13,48 no PIX* — *33% OFF por tempo limitado*. No cartão e em parcelas, o total pode variar.
 
-🎟️ Conheça o *Pacote 10*:
-https://figuraria.onrender.com/pacote-10
+🎟️ Checkout do *Pacote 10*:
+https://pay.cakto.com.br/tcqdbwy_1444596?sck=pagina-de-vendas
 
-👑 Conheça a oferta *VIP vitalício*:
-https://figuraria.onrender.com/upsell
+👑 Checkout do *VIP vitalício*:
+https://pay.cakto.com.br/7iineny_1444616?sck=pagina-de-vendas
 
 Informe no checkout o mesmo número do WhatsApp. A liberação é automática após a confirmação do pagamento.`
 }

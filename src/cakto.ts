@@ -71,6 +71,8 @@ const contactPayload=(code:string,plan:string,test:boolean,contacts:any):Deliver
   ...(normalizedPhone(contacts?.phone)?{phone:normalizedPhone(contacts.phone)}:{}),
   ...(validEmail(contacts?.email)?{email:contacts.email.trim().toLowerCase()}:{}),
 })
+const directCheckout=(callback:unknown)=>callback===undefined||callback===null||callback===''
+const directPlan=(plan:string)=>plan==='pack_10'||plan==='vip_lifetime'
 const channelPayload=(payload:DeliveryPayload,channel:DeliveryChannel)=>channel==='email'
   ?{code:payload.code,plan:payload.plan,test:payload.test,email:payload.email}
   :{code:payload.code,plan:payload.plan,test:payload.test,phone:payload.phone}
@@ -271,6 +273,21 @@ export class CaktoStore{
     }
     const plan=[...caktoOffers(),caktoUpgradeOffer()].find(x=>x.offerId&&x.offerId===data.offer?.id)
     if(!plan||data.status!=='paid'||data.currency!=='BRL'||!matchesPlanPrice(plan,data)||data.offer_type!=='main'||data.product?.type!=='unique')return 'ignored'
+    if(directCheckout(data.callback)&&directPlan(plan.id)){
+      const contacts=contactPayload('',plan.id,false,data.customer)
+      if(!contacts.phone&&!contacts.email)return 'unmatched'
+      this.db.exec('BEGIN IMMEDIATE')
+      try{
+        const existing=this.db.prepare('SELECT state FROM purchases WHERE id=?').get(data.id) as any
+        if(existing){this.db.exec('COMMIT');return existing.state==='paid'?'duplicate':'ignored'}
+        const raw=this.createWallet(),phoneHash=contacts.phone?commandPhoneHash(contacts.phone):null
+        this.db.prepare("INSERT INTO purchases(id,wallet,plan,state,phone_hash) VALUES(?,?,?,'paid',?)").run(data.id,hash(raw),plan.id,phoneHash)
+        const planId=data.smart_installment?.plan_id
+        if(typeof planId==='string'&&planId.length>0&&planId.length<=200)this.db.prepare('INSERT OR IGNORE INTO cakto_installment_plans(plan_id,purchase_id) VALUES(?,?)').run(planId,data.id)
+        this.queueDelivery(data.id,{...contacts,code:raw})
+        this.db.exec('COMMIT');return 'approved'
+      }catch(error){this.db.exec('ROLLBACK');throw error}
+    }
     if(typeof data.callback!=='string')return 'unmatched'
     const intent=this.db.prepare('SELECT wallet,plan,wallet_code_enc FROM checkout_intents WHERE callback=?').get(data.callback) as any
     const legacyIntent=plan.id==='pack_10'&&intent?.plan==='pack_15'
@@ -654,6 +671,27 @@ export class PostgresCaktoStore{
       }
       const plan=[...caktoOffers(),caktoUpgradeOffer()].find(x=>x.offerId&&x.offerId===data.offer?.id)
       if(!plan||data.status!=='paid'||data.currency!=='BRL'||!matchesPlanPrice(plan,data)||data.offer_type!=='main'||data.product?.type!=='unique')return 'ignored'
+      if(directCheckout(data.callback)&&directPlan(plan.id)){
+        const contacts=contactPayload('',plan.id,false,data.customer)
+        if(!contacts.phone&&!contacts.email)return 'unmatched'
+        return transaction(async client=>{
+          const raw=token(),wallet=hash(raw),phoneHash=contacts.phone?commandPhoneHash(contacts.phone):null
+          await client.query('INSERT INTO cakto_wallets(id,created) VALUES($1,$2)',[wallet,Date.now()])
+          const inserted=await client.query("INSERT INTO cakto_purchases(id,wallet,plan,state,phone_hash) VALUES($1,$2,$3,'paid',$4) ON CONFLICT DO NOTHING RETURNING id",[data.id,wallet,plan.id,phoneHash])
+          if(!inserted.rowCount){
+            await client.query('DELETE FROM cakto_wallets WHERE id=$1',[wallet])
+            const existing=await client.query('SELECT state FROM cakto_purchases WHERE id=$1',[data.id])
+            return existing.rows[0]?.state==='paid'?'duplicate':'ignored'
+          }
+          if(contacts.phone&&plan.id==='pack_10')
+            await client.query('UPDATE cakto_purchases SET notification_phone_enc=$2 WHERE id=$1',[data.id,encryptDelivery({phone:contacts.phone},`${data.id}:notice-phone`)])
+          const planId=data.smart_installment?.plan_id
+          if(typeof planId==='string'&&planId.length>0&&planId.length<=200)
+            await client.query('INSERT INTO cakto_installment_plans(plan_id,purchase_id) VALUES($1,$2) ON CONFLICT(plan_id) DO NOTHING',[planId,data.id])
+          await this.enqueueDelivery(client,data.id,{...contacts,code:raw})
+          return 'approved'
+        })
+      }
       if(typeof data.callback!=='string')return 'unmatched'
       const intent=await pool.query<{wallet:string,plan:string,wallet_code_enc:string|null}>('SELECT wallet,plan,wallet_code_enc FROM cakto_checkout_intents WHERE callback=$1',[data.callback])
       const matched=intent.rows[0]

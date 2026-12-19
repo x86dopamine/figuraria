@@ -25,15 +25,15 @@ test('renova crédito do site com formato brasileiro legado e preserva ausência
   assert.equal(result.botRenewed,false)
 })
 
-test('aviso após entrega e nova tentativa apontam para as páginas sem checkout direto',()=>{
+test('aviso após entrega e nova tentativa apontam para os checkouts diretos',()=>{
   for(const delivered of [true,false]){
     const message=freeVipNotice(delivered)
     assert.match(message,/20 segundos/)
     assert.match(message,/13,48 no PIX/)
-    assert.doesNotMatch(message,/pay\.cakto\.com\.br|checkout\.example\.test|callback=/)
-    assert.match(message,/https:\/\/figuraria\.onrender\.com\/pacote-10/)
-    assert.match(message,/https:\/\/figuraria\.onrender\.com\/upsell/)
-    assert.ok(message.indexOf('/pacote-10')<message.indexOf('/upsell'))
+    assert.doesNotMatch(message,/figuraria\.onrender\.com|callback=/)
+    assert.ok(message.includes('https://pay.cakto.com.br/tcqdbwy_1444596?sck=pagina-de-vendas'))
+    assert.ok(message.includes('https://pay.cakto.com.br/7iineny_1444616?sck=pagina-de-vendas'))
+    assert.ok(message.indexOf('tcqdbwy')<message.indexOf('7iineny'))
     assert.match(message,delivered?/foi entregue/:/já foi usado/)
   }
 })

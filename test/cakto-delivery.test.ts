@@ -3,6 +3,38 @@ import assert from 'node:assert/strict'
 import {CaktoStore} from '../src/cakto.ts'
 import {sendAccessEmail} from '../src/cakto-delivery.ts'
 
+test('checkout direto entrega o acesso de cada plano uma única vez',()=>{
+  process.env.CAKTO_PACK_OFFER_ID='direct-pack'
+  process.env.CAKTO_VIP_OFFER_ID='direct-vip'
+  const store=new CaktoStore(':memory:')
+  try{
+    for(const [offer,price,plan] of [['direct-pack',8,'pack_10'],['direct-vip',12.49,'vip_lifetime']] as const){
+      const order={id:offer,status:'paid',currency:'BRL',amount:price+0.99,baseAmount:price,
+        offer_type:'main',product:{type:'unique'},offer:{id:offer,price},callback:null,
+        customer:{phone:'5584988367303',email:'buyer@example.test'}}
+      assert.equal(store.apply('purchase_approved',{...order,customer:{}}),'unmatched')
+      assert.equal(store.apply('purchase_approved',{...order,callback:'unknown'}),'unmatched')
+      assert.equal(store.apply('purchase_approved',order),'approved')
+      assert.equal(store.apply('purchase_approved',order),'duplicate')
+      const jobs=[store.claimDelivery()!,store.claimDelivery()!]
+      assert.ok(jobs.every(job=>job.payload.plan===plan))
+      assert.equal(jobs[0].payload.code,jobs[1].payload.code)
+      const status=store.status(jobs[0].payload.code)
+      assert.equal(status.active,true)
+      assert.equal(status.lifetime,plan==='vip_lifetime')
+      if(plan==='pack_10')assert.equal(status.credits,10)
+      for(const job of jobs)store.finishDelivery(job.id,true)
+      store.apply('refund',order)
+      assert.equal(store.status(jobs[0].payload.code).active,false)
+      assert.equal(store.apply('purchase_approved',order),'ignored')
+    }
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM wallets').get()!.n,2)
+  }finally{
+    store.db.close()
+    delete process.env.CAKTO_PACK_OFFER_ID;delete process.env.CAKTO_VIP_OFFER_ID
+  }
+})
+
 test('entrega: cada canal recebe payload descriptografado sem persistir código ou contato em texto puro',()=>{
   process.env.LOCAL_WHATSAPP_ADMIN_SECRET='delivery-test-secret-'.padEnd(48,'x')
   process.env.CAKTO_PACK_OFFER_ID='delivery-pack'

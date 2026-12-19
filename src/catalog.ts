@@ -24,7 +24,7 @@ export const catalog = {
     {
       id:'vip_lifetime',name:'VIP vitalício',available:true,priceCents:1348,offerPriceCents:1249,previousPriceCents:2000,previousOfferPriceCents:[1249,1150,749,901,1901,1201],billing:'one_time',
       credits:null,creditsExpire:false,lifetime:true,
-      formats:['static','animated','sound'],maxAudioSeconds:10,
+      formats:['static','animated','sound'],maxAudioSeconds:20,
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,
       description:'Crie quantas figurinhas com áudio quiser. É ilimitado, para sempre.',
       features:[

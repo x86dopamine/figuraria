@@ -202,7 +202,7 @@ function clearPreview() {
   timelineVersion++;
   selectedEffect='normal';
   document.getElementById('clip-start').value='0';
-  document.getElementById('clip-duration').max='10';
+  document.getElementById('clip-duration').max='20';
   document.getElementById('clip-duration').value='5';
   if(previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl='';
@@ -287,11 +287,11 @@ function updateClipControls() {
   const length=document.getElementById('clip-duration');
   const start=document.getElementById('clip-start');
   const startMax=Number.isFinite(duration)?Math.min(3600,Math.max(0,duration-(selectedMode==='static'?0.05:1))):0;
-  document.getElementById('clip-limit-note').textContent=window.figurariaClipLimit===20?'Seu acesso VIP permite até 20 segundos.':'Até 10 segundos. Assinantes VIP podem criar figurinhas de até 20 segundos.';
+  document.getElementById('clip-limit-note').textContent=window.figurariaHasAccess?'Seu plano permite selecionar até 20 segundos.':'Selecione até 20 segundos. Para criar a figurinha, ative um plano pago.';
   start.max=String(startMax);
   if(Number(start.value)>startMax)start.value=String(startMax);
   if(Number.isFinite(duration)&&duration>0){
-    length.max=String(Math.max(1,Math.min(window.figurariaClipLimit||10,Math.floor((duration-Number(start.value))*10)/10)));
+    length.max=String(Math.max(1,Math.min(20,Math.floor((duration-Number(start.value))*10)/10)));
     if(Number(length.value)>Number(length.max))length.value=length.max;
   }
   document.getElementById('clip-start-value').textContent=formatTime(start.value);
@@ -1034,7 +1034,7 @@ document.getElementById('share').addEventListener('click',async event=>{
 });
 
 window.addEventListener('figuraria:billing',event=>{
-  window.figurariaClipLimit=event.detail?.active===true?20:10;
+  window.figurariaHasAccess=event.detail?.active===true;
   updateClipControls();
 });
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from '../src/whatsapp-commands.ts'
+import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids,stickerCommand,stickerDuration} from '../src/whatsapp-commands.ts'
 
 const phone='5511999999999',own=phone+'@s.whatsapp.net',peer='5511888888888@s.whatsapp.net'
 const stamp=()=>Math.floor(Date.now()/1000)
@@ -30,6 +30,25 @@ function fixture(allowed=true,paid=false){
   return {commands,texts,sends,downloads,conversions,get freeSomUsed(){return freeSomUsed},get paidUsed(){return paidUsed}}
 }
 const video=(id='caption',jid=own)=>({key:{id,fromMe:true,remoteJid:jid},message:{videoMessage:{caption:'.som',mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()})
+
+test('aceita variações de comandos e durações sem interpretar frases comuns',()=>{
+  for(const text of ['som','Som','SOM','.Som','som.','!som','/som','\\som','barra som',' !SOM! '])assert.equal(stickerCommand(text),'som',text)
+  for(const text of ['estática','.ESTATICA','!estática','/estatica'])assert.equal(stickerCommand(text),'estatica',text)
+  for(const text of ['animada','!Animada','/ANIMADA'])assert.equal(stickerCommand(text),'animada',text)
+  for(const text of ['cancelar','!CANCELAR','.cancelar'])assert.equal(stickerCommand(text),'cancelar',text)
+  for(const text of ['10','10s','10 S','10 segundos','10 segundo','10 seg','10 segs.'])assert.equal(stickerDuration(text),10,text)
+  for(const text of ['que som bonito','somente','som de música','!sombra','10abc','10.5']){
+    assert.equal(stickerCommand(text),null,text);assert.equal(stickerDuration(text),null,text)
+  }
+})
+
+test('comando e duração alternativos funcionam em uma conversa',async()=>{
+  const f=fixture(),media=video('variant-video')
+  media.message.videoMessage.caption='!SoM'
+  await f.commands.handle(media,own,phone,true,[own])
+  await f.commands.handle(msg('variant-time','10 segundos'),own,phone,true,[own])
+  assert.equal(f.sends.length,1);assert.equal(f.sends[0].seconds,10)
+})
 
 test('Pacote 10 usa saldo pago no privado e avisa após cada criação',async()=>{
   const f=fixture(false,true),customer='5511888888888',jid=customer+'@s.whatsapp.net'

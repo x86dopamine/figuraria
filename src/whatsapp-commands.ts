@@ -24,7 +24,18 @@ type Dependencies={
   finishPaid?(id:string,success:boolean):Promise<number|null>
 }
 const maxInput=16*1024*1024
-const commandPattern=/^\.(estatica|animada|som|cancelar)(?:\s|$)/i
+// Accept common command prefixes and punctuation while keeping ordinary sentences inert.
+export function stickerCommand(text:string):StickerCommand|'cancelar'|null{
+  const normalized=text.trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+  const match=/^(?:[.!/\\]+\s*|barra\s+)?(estatica|animada|som|cancelar)[.!?]?$/.exec(normalized)
+  return match?match[1] as StickerCommand|'cancelar':null
+}
+export function stickerDuration(text:string):number|null{
+  const match=/^(\d+)\s*(?:s|seg|segs|segundo|segundos)?\.?$/i.exec(text.trim())
+  if(!match)return null
+  const seconds=Number(match[1])
+  return Number.isSafeInteger(seconds)?seconds:null
+}
 
 function contentOf(message:any){
   return normalizeMessageContent(message?.message)||{}
@@ -144,20 +155,20 @@ export class WhatsAppStickerCommands{
     const groupSomChat=allowGroupSom&&jid.endsWith('@g.us')
     if(!live||!privateChat&&!ownChannel&&!groupSomChat)return false
     if(this.isOutgoing(String(message?.key?.id||'')))return false
-    const text=messageText(message),command=commandPattern.test(text)
+    const text=messageText(message),command=stickerCommand(text)
     const pending=groupSomChat
       ?this.pending.has(jid+'\0'+phone)
       :[...this.pending.keys()].some(key=>key.startsWith(jid+'\0'))
     if(groupSomChat&&!command&&!pending)return false
     // In our own conversations, ordinary sent text is never an answer from a customer.
-    if(message?.key?.fromMe&&!command&&!/^\d+$/.test(text))return false
-    return command||pending
+    if(message?.key?.fromMe&&!command&&stickerDuration(text)===null)return false
+    return Boolean(command||pending)
   }
   async handle(message:any,jid:string,phone:string,live:boolean,ownJids:string[],allowNewsletter=false,allowGroupSom=false):Promise<boolean>{
     const trustedNewsletterAdmin=allowNewsletter&&jid.endsWith('@newsletter')
     const groupSomChat=allowGroupSom&&jid.endsWith('@g.us')
     if(!this.shouldInspect(message,jid,live,allowNewsletter,groupSomChat,phone)||!phone&&!trustedNewsletterAdmin)return false
-    const text=messageText(message),match=commandPattern.exec(text)
+    const text=messageText(message),match=stickerCommand(text)
     const key=jid+'\0'+(trustedNewsletterAdmin?'channel-admin':phone),pending=this.pending.get(key)
     if(!match&&!pending)return false
     const ownAccount=!groupSomChat&&!trustedNewsletterAdmin&&isOwnAccountMessage(message,phone,ownJids)
@@ -175,14 +186,14 @@ export class WhatsAppStickerCommands{
       await this.releaseGroupSomUse(pending.groupUse)
     }
     const active=this.pending.get(key)
-    if(active&&match?.[1]?.toLowerCase()==='cancelar'){
+    if(active&&match==='cancelar'){
       clearTimeout(active.timer);this.pending.delete(key)
       await this.releaseGroupSomUse(active.groupUse)
       await this.safeText(jid,'Pedido cancelado. A criação gratuita não foi consumida.');return true
     }
     if(active&&!match){
-      const duration=Number(text)
-      const validDuration=/^\d+$/.test(text)&&Number.isInteger(duration)&&duration>=1&&duration<=20
+      const duration=stickerDuration(text)??0
+      const validDuration=duration>=1&&duration<=20
       let maxDuration=10
       if(validDuration&&duration>10&&allowedNumber&&!trustedNewsletterAdmin){
         try{
@@ -204,7 +215,7 @@ export class WhatsAppStickerCommands{
       return true
     }
     if(!match)return false
-    const command=match[1].toLowerCase()
+    const command=match
     if(command==='cancelar')return false
     let reference=mediaReference(message,ownJids)
     if(!reference){

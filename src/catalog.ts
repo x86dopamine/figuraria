@@ -60,6 +60,14 @@ export function renderVipOffer(){
 export function renderPlanCatalog(){
   const enabled=caktoReady()
   const upgradeEnabled=caktoUpgradeReady()
+  const comparisonRows=[
+    ['Áudio conforme o app ou bot','Figurinhas com áudio incluídas'],
+    ['Duração varia por ferramenta','Até 20 segundos no VIP'],
+    ['Efeitos dependem da ferramenta','Esquilo, Estourado, Grave e 1.4x'],
+    ['Recorte depende do editor','Editor com recorte no site'],
+    ['Limites variam por serviço','Criações ilimitadas no VIP'],
+    ['Cobrança varia por serviço','R$ 13,48 no PIX, pagamento único'],
+  ]
   const cards=catalog.plans.filter(plan=>plan.available).map(plan=>`<article class="plan-card${plan.lifetime?' plan-vip plan-promo':''}" aria-labelledby="${plan.id}-title">
     ${plan.lifetime?'<div class="plan-promo-banner"><span>👑 Promoção por tempo limitado</span><strong>66% OFF</strong></div>':''}
     <div class="plan-topline"><h3 id="${plan.id}-title">${escape(plan.name)}</h3><span class="plan-kind">${plan.lifetime?'Ilimitado':`${plan.credits} créditos`}</span></div>
@@ -76,14 +84,9 @@ export function renderPlanCatalog(){
       <div class="comparison-heading"><div><h2 id="comparison-title">Por que escolher a Figuraria?</h2><p>Compare os recursos e veja o que o VIP vitalício inclui.</p></div><span>👑 Figuraria VIP</span></div>
       <div class="comparison-scroll" tabindex="0" role="region" aria-label="Comparação de ferramentas">
         <table>
-          <thead><tr><th scope="col">Recurso</th><th scope="col">WhatsApp</th><th scope="col">Outros bots</th><th scope="col" class="comparison-vip">👑 Figuraria VIP</th></tr></thead>
+          <thead><tr><th scope="col">WhatsApp / Outros bots</th><th scope="col" class="comparison-vip">👑 Figuraria VIP</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Figurinhas com áudio</th><td>Disponível conforme a versão</td><td>Varia por bot</td><td class="comparison-vip">✓ Incluídas</td></tr>
-            <tr><th scope="row">Duração</th><td>Limite do app</td><td>Varia por bot</td><td class="comparison-vip">✓ Até 20 segundos</td></tr>
-            <tr><th scope="row">Efeitos de voz</th><td>Opções do app</td><td>Varia por bot</td><td class="comparison-vip">✓ Esquilo, Grave e mais</td></tr>
-            <tr><th scope="row">Editor com recorte</th><td>Editor do app</td><td>Varia por bot</td><td class="comparison-vip">✓ No site</td></tr>
-            <tr><th scope="row">Criações ilimitadas</th><td>Conforme o recurso</td><td>Varia por bot</td><td class="comparison-vip">✓ No VIP</td></tr>
-            <tr><th scope="row">Pagamento</th><td>Recursos do app</td><td>Varia por bot</td><td class="comparison-vip">✓ R$ 13,48 no PIX, uma vez</td></tr>
+            ${comparisonRows.map(([other,vip])=>`<tr><td><span class="comparison-marker" aria-hidden="true">–</span> ${escape(other)}</td><td class="comparison-vip"><span class="comparison-marker" aria-hidden="true">✓</span> ${escape(vip)}</td></tr>`).join('')}
           </tbody>
         </table>
       </div>

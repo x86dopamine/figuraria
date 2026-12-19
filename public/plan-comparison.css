@@ -61,3 +61,20 @@
   .comparison-heading { flex-wrap:wrap; }
   .plan-preference { padding:7px; font-size:11px; }
 }
+
+/* Two columns keep the comparison readable on both phones and desktops. */
+.plan-comparison .comparison-scroll { overflow:visible; border:1px solid #30483a; border-radius:12px; }
+.plan-comparison .comparison-scroll table { min-width:0; table-layout:fixed; font-size:15px; }
+.plan-comparison .comparison-scroll th,
+.plan-comparison .comparison-scroll td { width:50%; padding:14px clamp(10px,2vw,22px); line-height:1.4; overflow-wrap:anywhere; vertical-align:middle; }
+.plan-comparison .comparison-scroll thead th:first-child { color:#ff8296; }
+.plan-comparison .comparison-scroll tbody td:first-child { color:#c0cfc5; }
+.plan-comparison .comparison-scroll tbody tr:last-child td { border-bottom:0; }
+.comparison-marker { display:inline-block; margin-right:4px; font-weight:800; color:#ff8296; }
+.comparison-vip .comparison-marker { color:#69ee99; }
+@media(max-width:600px) {
+  .plan-comparison .comparison-scroll table { font-size:13px; }
+  .plan-comparison .comparison-scroll th,
+  .plan-comparison .comparison-scroll td { padding:11px 8px; }
+  .comparison-marker { margin-right:2px; }
+}

@@ -9,6 +9,8 @@
   <link rel="icon" type="image/svg+xml" href="/figuraria-mark.svg">
   <link rel="stylesheet" href="/plan-comparison.css">
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/showcase.css">
+  <script src="/showcase.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/country-codes.js" defer></script>
   <script src="/billing.js" defer></script>
@@ -23,18 +25,27 @@
   </header>
 
   <main>
-    <section class="intro">
+    <section class="intro showcase-hero" aria-labelledby="hero-title">
       <div class="intro-copy">
-        <p class="intro-kicker"><span class="status-dot" aria-hidden="true"></span> Figuraria · Figurinhas com áudio</p>
-        <h1>Figurinhas com áudio de até 20 segundos.</h1>
-        <p class="intro-text">Transforme seus vídeos em figurinhas com áudio em alta qualidade. Escolha o trecho, ajuste o enquadramento e receba no WhatsApp.</p>
-        <div class="community-stats" aria-label="Comunidade Figuraria">
-          <span><b>+100 mil</b> figurinhas com som</span>
-          <span><b>+700</b> assinantes ativos</span>
-        </div>
+        <p class="intro-kicker"><span class="status-dot" aria-hidden="true"></span> Estúdio de figurinhas com áudio</p>
+        <h1 id="hero-title">Sua reação merece <em>som.</em></h1>
+        <p class="intro-text">Transforme seus vídeos em figurinhas com áudio de até 20 segundos. Escolha o trecho, personalize e leve sua reação para o WhatsApp.</p>
+        <div class="hero-actions"><a class="hero-primary" href="#upload-section">Criar minha figurinha <span aria-hidden="true">↗</span></a><a class="hero-secondary" href="#planos">Conhecer os planos</a></div>
+        <div class="hero-benefits" aria-label="Benefícios"><span>♫ Áudio personalizado</span><span>✂ Recorte no editor</span><span>♾ VIP ilimitado</span></div>
+        <div class="community-stats" aria-label="Comunidade Figuraria"><span><b>+100 mil</b> figurinhas com som</span><span><b>+700</b> assinantes ativos</span></div>
 
-        <p class="intro-footnote">Sem instalar outro aplicativo.</p>
+        <p class="intro-footnote">Funciona no navegador · Pagamento único no VIP</p>
       </div>
+      <div class="hero-showcase">
+        <div class="showcase-header"><span><i aria-hidden="true"></i> Vídeo de exemplo</span><span>FIGURARIA STUDIO</span></div>
+        <div class="showcase-stage">
+          <div class="showcase-orbit" aria-hidden="true"></div>
+          <video id="showcase-video" playsinline preload="none" poster="/examples/sirene-cachorro.jpg" src="/examples/sirene-cachorro.mp4" aria-label="Demonstração: sirene na cabeça"></video>
+          <button class="showcase-play" id="showcase-play" type="button" aria-label="Reproduzir demonstração com som"><span aria-hidden="true">▶</span></button>
+        </div>
+        <div class="showcase-caption"><div><strong>Sirene na cabeça</strong><span>Toque para ouvir o exemplo</span></div><span class="sound-badge">♫ Com áudio</span></div>
+      </div>
+    </section>
     <section class="upload-card" id="upload-section" aria-labelledby="upload-title">
       <div class="studio-topline"><span>Seu criador de figurinhas</span><span class="file-limit">Até 16 MB</span></div>
       <ol class="studio-steps" aria-label="Etapas"><li class="current"><span>1</span> Escolher</li><li><span>2</span> Editar</li><li><span>3</span> Receber no Zap</li></ol>
@@ -53,7 +64,6 @@
       <p class="upload-feedback" id="upload-feedback" role="status" aria-live="polite" hidden></p>
 
       <div class="upload-formats"><span>Figurinhas com áudio</span><span>Até 20 segundos</span><span>Máximo de 16 MB por arquivo</span></div>
-    </section>
     </section>
 
     <section class="editor-board" id="editor" hidden aria-labelledby="editor-title">
@@ -193,6 +203,15 @@
       <details class="connection-details" id="previous-connection" hidden><summary>Remover acesso de um teste anterior</summary><p>Se você conectou sua conta durante os testes anteriores, pode remover o aparelho em WhatsApp → Aparelhos conectados.</p><button id="forget-connection" class="download-button" type="button">Apagar chaves do teste neste navegador</button><p id="forget-status" role="status"></p></details>
     </section>
     <!-- plan-catalog -->
+    <section class="showcase-faq" aria-labelledby="faq-title">
+      <div><h2 id="faq-title">Dúvidas antes de escolher?</h2><p>Veja como funciona o acesso à Figuraria.</p></div>
+      <div class="faq-list">
+        <details><summary>O VIP tem mensalidade?</summary><p>O VIP vitalício é um pagamento único e permite criar quantas figurinhas quiser.</p></details>
+        <details><summary>Qual é a duração das figurinhas?</summary><p>Com um plano ativo, você pode criar figurinhas com áudio de até 20 segundos.</p></details>
+        <details><summary>Como recebo minha figurinha?</summary><p>Crie no editor e siga as instruções de entrega pelo WhatsApp. A reprodução de áudio depende da versão do aplicativo.</p></details>
+        <details><summary>Quando meu acesso é liberado?</summary><p>Após a confirmação do pagamento pela Cakto, seu acesso fica disponível automaticamente.</p></details>
+      </div>
+    </section>
   </main>
 
   <footer><img class="brand-footer" src="/figuraria-logo.svg" alt="Figuraria" width="176" height="40"><span>Feita para virar figurinha.</span></footer>

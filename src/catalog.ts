@@ -12,7 +12,7 @@ export const catalog = {
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,
       description:'Dez criações para guardar suas melhores reações.',
       features:[
-        '10 figurinhas: estáticas, animadas ou com som',
+        '10 figurinhas com som',
         'Créditos não expiram — use quando quiser',
         'Criação pelo site para Android e iPhone',
         'Figurinhas com áudio de até 20 segundos',
@@ -22,7 +22,7 @@ export const catalog = {
       ],
     },
     {
-      id:'vip_lifetime',name:'VIP vitalício',available:true,priceCents:1348,offerPriceCents:1249,previousPriceCents:2000,previousOfferPriceCents:[1249,1150,749,901,1901,1201],billing:'one_time',
+      id:'vip_lifetime',name:'VIP vitalício',available:true,priceCents:1348,offerPriceCents:1249,previousPriceCents:4000,previousOfferPriceCents:[1249,1150,749,901,1901,1201],billing:'one_time',
       credits:null,creditsExpire:false,lifetime:true,
       formats:['static','animated','sound'],maxAudioSeconds:20,
       voiceEffects:['normal','squirrel','distorted','deep','speed_1_4'],directWhatsApp:false,
@@ -61,10 +61,10 @@ export function renderPlanCatalog(){
   const enabled=caktoReady()
   const upgradeEnabled=caktoUpgradeReady()
   const cards=catalog.plans.filter(plan=>plan.available).map(plan=>`<article class="plan-card${plan.lifetime?' plan-vip plan-promo':''}" aria-labelledby="${plan.id}-title">
-    ${plan.lifetime?'<div class="plan-promo-banner"><span>👑 Promoção por tempo limitado</span><strong>33% OFF</strong></div>':''}
+    ${plan.lifetime?'<div class="plan-promo-banner"><span>👑 Promoção por tempo limitado</span><strong>66% OFF</strong></div>':''}
     <div class="plan-topline"><h3 id="${plan.id}-title">${escape(plan.name)}</h3><span class="plan-kind">${plan.lifetime?'Ilimitado':`${plan.credits} créditos`}</span></div>
     <p class="plan-description">${escape(plan.description)}</p>
-    ${plan.lifetime?'<p class="plan-previous-price">De <s>R$ 20,00</s> por</p>':''}
+    ${plan.lifetime?`<p class="plan-previous-price">De <s>${new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(plan.previousPriceCents/100)}</s> por</p>`:''}
     <p class="plan-price">${new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(plan.priceCents/100)}</p>
     <p class="plan-payment">Pagamento único no PIX <span>taxa de serviço de R$ 0,99 incluída</span></p>
     <ul class="plan-features">${plan.features.map(feature=>`<li>${escape(feature)}</li>`).join('')}</ul>
@@ -74,6 +74,24 @@ export function renderPlanCatalog(){
     <div class="pricing-heading"><div><h2 id="plans-title">Escolha seu plano.</h2><p>Crie com o Pacote 10 ou tenha figurinhas ilimitadas com o VIP vitalício.</p></div><span class="pricing-tag">Pagamento único</span></div>
     <p class="pricing-preview" id="plans-status" role="status">${enabled?'Pagamento seguro pelo checkout da Cakto. Seu acesso é liberado após a confirmação do pagamento.':'O checkout da Cakto está sendo configurado.'}</p>
     ${enabled?'<div class="billing-access"><details id="billing-restore-details"><summary>Inserir código de acesso</summary><form id="billing-restore"><label>Código privado de acesso <input name="code" autocomplete="off" required maxlength="64"></label><button type="submit">Recuperar acesso</button></form></details></div>':''}
+    <div class="plan-comparison">
+      <h3>Compare os planos da Figuraria</h3>
+      <div class="comparison-scroll" tabindex="0" role="region" aria-label="Comparação dos planos">
+        <table>
+          <thead><tr><th scope="col">Recurso</th><th scope="col">Pacote 10</th><th scope="col" class="comparison-vip">👑 VIP vitalício</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Quantidade de figurinhas</th><td>10 créditos</td><td class="comparison-vip">✓ Ilimitadas</td></tr>
+            <tr><th scope="row">Figurinhas com áudio</th><td>✓ Incluídas</td><td class="comparison-vip">✓ Incluídas</td></tr>
+            <tr><th scope="row">Duração de até 20 segundos</th><td>✓ Incluída</td><td class="comparison-vip">✓ Incluída</td></tr>
+            <tr><th scope="row">Efeitos de voz</th><td>✓ Incluídos</td><td class="comparison-vip">✓ Incluídos</td></tr>
+            <tr><th scope="row">Pagamento único no PIX</th><td>R$ 8,99</td><td class="comparison-vip">R$ 13,48</td></tr>
+            <tr><th scope="row">Mensalidade</th><td>Sem mensalidade</td><td class="comparison-vip">Sem mensalidade</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="comparison-note">O VIP libera criações ilimitadas para sempre. Valores no PIX com taxa de serviço incluída. No cartão e em parcelas, o total pode variar.</p>
+      <a class="comparison-link" href="#vip_lifetime-title">Ver oferta VIP vitalício <span aria-hidden="true">↗</span></a>
+    </div>
     <div class="pricing-grid pricing-grid-promo">${cards}</div>
     ${enabled?'<p class="pricing-note"><a href="/pacote-10">Conheça o Pacote 10</a> · <a href="/upsell">Conheça a oferta VIP vitalício</a></p>':''}
     ${upgradeEnabled?'<div class="billing-upgrade" id="billing-upgrade" hidden><div><strong>Já tem um pacote?</strong><p>Complete o upgrade para VIP vitalício. O valor mantém a diferença atual entre os planos; no PIX, total R$ 11,01 com a taxa de serviço. No cartão, o total pode variar.</p></div><button id="billing-upgrade-button" type="button">Fazer upgrade para VIP</button></div>':''}

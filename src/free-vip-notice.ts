@@ -4,7 +4,7 @@ export function freeVipNotice(afterDelivery=false){
 
 👑 Com o *VIP vitalício*, você cria figurinhas estáticas, animadas e com áudio à vontade. As figurinhas com áudio podem ter até *20 segundos*!
 
-💰 Pagamento único de *R$ 13,48 no PIX* — *33% OFF por tempo limitado*. No cartão e em parcelas, o total pode variar.
+💰 De *R$ 40,00* por *R$ 13,48 no PIX* — *66% OFF por tempo limitado*. No cartão e em parcelas, o total pode variar.
 
 🎟️ Checkout do *Pacote 10*:
 https://pay.cakto.com.br/tcqdbwy_1444596?sck=pagina-de-vendas
@@ -24,7 +24,7 @@ Crie figurinhas estáticas, animadas e com áudio pelo WhatsApp. Escolha seu ace
 https://pay.cakto.com.br/tcqdbwy_1444596?sck=pagina-de-vendas
 
 👑 *VIP vitalício* · figurinhas ilimitadas, com áudio de até 20 segundos
-💰 *R$ 13,48 no PIX* em pagamento único · 33% OFF por tempo limitado. No cartão e em parcelas, o total pode variar.
+💰 De *R$ 40,00* por *R$ 13,48 no PIX* em pagamento único · 66% OFF por tempo limitado. No cartão e em parcelas, o total pode variar.
 https://pay.cakto.com.br/7iineny_1444616?sck=pagina-de-vendas
 
 Informe no checkout este mesmo número do WhatsApp. O acesso é liberado automaticamente após a confirmação do pagamento.

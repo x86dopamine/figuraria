@@ -1,0 +1,25 @@
+.plan-comparison {
+  margin: 25px 0;
+  padding: clamp(16px, 3vw, 30px);
+  background: #111b16;
+  border: 1px solid #355342;
+  border-radius: 18px;
+}
+.plan-comparison h3 {
+  margin: 0 0 16px;
+  color: #edf7ef;
+  font-size: clamp(19px, 2.4vw, 25px);
+}
+.comparison-scroll { overflow-x: auto; border-radius: 10px; }
+.comparison-scroll:focus-visible,.comparison-link:focus-visible { outline: 2px solid #50e594; outline-offset: 3px; }
+.plan-comparison table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
+.plan-comparison th,.plan-comparison td { padding: 13px 12px; border-bottom: 1px solid #29392f; }
+.plan-comparison thead th { color: #dcebe0; background: #1b2a20; }
+.plan-comparison tbody th { color: #e5efe7; font-weight: 650; }
+.plan-comparison td { color: #b8c8bc; }
+.plan-comparison .comparison-vip { background: #1a3022; color: #83f0a8; font-weight: 700; }
+.plan-comparison .comparison-note { margin: 14px 0 8px; color: #b2c3b7; font-size: 13px; line-height: 1.5; }
+.comparison-link { display: inline-block; color: #79efa5; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+@media(max-width: 520px) {
+  .plan-comparison th,.plan-comparison td { padding: 10px 7px; font-size: 12px; }
+}

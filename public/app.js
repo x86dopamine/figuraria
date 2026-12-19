@@ -28,7 +28,7 @@ const audioPreview=document.getElementById('audio-preview');
 const artifacts=[];
 let selectedFile=null;
 let selectedAudio=null;
-let selectedMode='static';
+const selectedMode='sound';
 let previewUrl='';
 let audioUrl='';
 let fitMode='contain';
@@ -225,22 +225,7 @@ function clearPreview() {
 }
 
 function updateModes() {
-  const canAnimate=Boolean(selectedFile&&(selectedFile.type==='image/gif'||selectedFile.type.startsWith('video/')));
-  const canUseSound=Boolean(selectedFile?.type.startsWith('video/'));
-  for(const button of document.querySelectorAll('.mode-card')) {
-    const supported=button.dataset.mode==='static'||(button.dataset.mode==='animated'&&canAnimate)||(button.dataset.mode==='sound'&&canUseSound);
-    button.disabled=!supported;
-    const active=button.dataset.mode===selectedMode;
-    button.classList.toggle('active',active);
-    button.setAttribute('aria-pressed',String(active));
-  }
-  if(selectedMode==='animated'&&!canAnimate) selectedMode='static';
-  if(selectedMode==='sound'&&!canUseSound) selectedMode='static';
-  for(const button of document.querySelectorAll('.mode-card')) {
-    const active=button.dataset.mode===selectedMode;
-    button.classList.toggle('active',active);
-    button.setAttribute('aria-pressed',String(active));
-  }
+  document.getElementById('sound-options').hidden=false;
   document.getElementById('sound-note').hidden=selectedMode!=='sound';
   document.getElementById('sound-options').hidden=selectedMode!=='sound';
   const video=Boolean(selectedFile?.type.startsWith('video/'));
@@ -432,10 +417,10 @@ function setFile(file) {
     mediaInput.value='';
     return;
   }
-  const accepted=file.type.startsWith('image/')||file.type.startsWith('video/');
+  const accepted=file.type.startsWith('video/');
   if(!accepted) {
-    uploadMessage('Este formato não é compatível. Escolha uma foto, GIF ou vídeo suportado.');
-    message('Escolha uma foto, GIF ou vídeo compatível.','error');
+    uploadMessage('Este formato não é compatível. Escolha um vídeo para criar uma figurinha com som.');
+    message('Escolha um vídeo compatível.','error');
     mediaInput.value='';
     return;
   }
@@ -521,7 +506,7 @@ document.querySelectorAll('[data-example]').forEach(button=>button.addEventListe
     const response=await fetch('/examples/'+slug+'.mp4');
     if(!response.ok)throw Error('Não foi possível abrir o exemplo. Escolha um arquivo da sua galeria ou tente novamente.');
     setFile(new File([await response.blob()],slug+'.mp4',{type:'video/mp4'}));
-    selectedMode='sound';updateModes();
+    updateModes();
     document.querySelectorAll('.example-media video').forEach(video=>video.pause());
     status.hidden=true;
     editor.scrollIntoView({behavior:'smooth',block:'start'});
@@ -541,15 +526,6 @@ dropzone.addEventListener('drop',event=>{
   dropzone.classList.remove('dragging');
   setFile(event.dataTransfer.files[0]);
 });
-
-document.querySelectorAll('.mode-card').forEach(button=>button.addEventListener('click',()=>{
-  if(button.disabled) return;
-  selectedMode=button.dataset.mode;
-  results.hidden=true;
-  message('');
-  updateModes();
-  invalidateClipPreview();seekSelection();
-}));
 
 document.querySelectorAll('[data-fit]').forEach(button=>button.addEventListener('click',()=>{
   fitMode=button.dataset.fit;
@@ -921,7 +897,7 @@ function encodeBase64(bytes) {
 
 createButton.addEventListener('click',async()=>{
   if(!selectedFile) {
-    message('Escolha uma foto, GIF ou vídeo para começar.','error');
+    message('Escolha um vídeo para começar.','error');
     return;
   }
   if(selectedMode==='animated'&&selectedFile.type!=='image/gif'&&!selectedFile.type.startsWith('video/')) {
@@ -1015,7 +991,7 @@ document.getElementById('reset').addEventListener('click',()=>{
   editor.hidden=true;
   results.hidden=true;
   resetShareLink();
-  fitMode='contain'; shape='square'; rotation=0; cropRegion=null; cropActive=false; selectedMode='static';
+  fitMode='contain'; shape='square'; rotation=0; cropRegion=null; cropActive=false;
   createButton.disabled=true;
   message('');
   updateStep(1);

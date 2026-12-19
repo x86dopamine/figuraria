@@ -25,7 +25,7 @@ body {
 .showcase-header, .showcase-caption { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 13px 17px; }
 .showcase-header { color: #b9d9c2; font-size: 11px; font-weight: 700; letter-spacing: .07em; }
 .showcase-header i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #5df493; box-shadow: 0 0 10px #39df83; margin-right: 5px; }
-.showcase-stage { position: relative; display: grid; place-items: center; height: clamp(240px, 27vw, 345px); overflow: hidden; background: radial-gradient(ellipse at center, #29683a, #14281b 57%, #0a150e); }
+.showcase-stage { position: relative; display: grid; place-items: center; aspect-ratio: 688 / 480; width: 100%; overflow: hidden; background: #0b150e; }
 .showcase-orbit { position: absolute; width: 75%; aspect-ratio: 1; border: 1px solid #62e88b55; border-radius: 50%; box-shadow: 0 0 0 24px #63f4940c, 0 0 0 48px #63f4940a, inset 0 0 45px #63f49424; }
 .showcase-stage video { position: absolute; inset: 0; width: 100%; height: 100%; max-width: 100%; object-fit: contain; border: 0; border-radius: 0; background: #0b150e; }
 .showcase-stage video[controls] { object-fit: contain; }
@@ -53,7 +53,6 @@ body {
   .showcase-hero h1 { font-size: clamp(45px, 12vw, 65px); }
   .hero-actions { align-items: stretch; }
   .hero-primary, .hero-secondary { flex: 1 1 auto; }
-  .showcase-stage { height: 235px; }
   .showcase-header { font-size: 10px; }
   .showcase-faq { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 25px 0 35px; }
 }

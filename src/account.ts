@@ -299,6 +299,8 @@ const assets: Record<string, [string, string]> = {
   '/billing.js':['billing.js','application/javascript'],
   '/examples/sirene-cachorro.mp4':['examples/sirene-cachorro.mp4','video/mp4'],
   '/examples/sirene-cachorro.jpg':['examples/sirene-cachorro.jpg','image/jpeg'],
+  '/examples/figuraria-uso-real.mp4':['examples/figuraria-uso-real.mp4','video/mp4'],
+  '/examples/figuraria-uso-real.jpg':['examples/figuraria-uso-real.jpg','image/jpeg'],
   '/examples/aooo-potencia.mp4':['examples/aooo-potencia.mp4','video/mp4'],
   '/examples/aooo-potencia.jpg':['examples/aooo-potencia.jpg','image/jpeg'],
   '/examples/cachorro-panela.mp4':['examples/cachorro-panela.mp4','video/mp4'],

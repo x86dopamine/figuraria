@@ -1,13 +1,9 @@
-const status=document.getElementById('delivery-status');
 async function json(response){
   let data;
   try {data=await response.json();}catch{throw Error('Não foi possível consultar a entrega. Tente novamente em instantes.');}
   if(!response.ok)throw Error(data.error||'A entrega está indisponível no momento.');
   return data;
 }
-fetch('/api/delivery-status').then(json).then(data=>{
-  status.textContent=data.available?'Entrega pelo número do serviço disponível. Você confirma o pedido dentro do WhatsApp.':'A entrega pelo número do serviço ainda não está disponível. Você pode criar e baixar seus arquivos.';
-}).catch(error=>{status.textContent=error.message;});
 
 window.figurariaWhatsApp={
   transport:'service',

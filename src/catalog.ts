@@ -83,13 +83,12 @@ export function renderPlanCatalog(){
       <div class="comparison-heading"><div><h2 id="comparison-title">Por que escolher a Figuraria?</h2><p>Compare os recursos e veja o que o VIP vitalício inclui.</p></div><span>👑 Figuraria VIP</span></div>
       <div class="comparison-scroll" tabindex="0" role="region" aria-label="Comparação de ferramentas">
         <table>
-          <thead><tr><th scope="col">WhatsApp / Outros bots <small>Exemplos de limitações</small></th><th scope="col" class="comparison-vip">🔊 Figuraria VIP</th></tr></thead>
+          <thead><tr><th scope="col">WhatsApp / Outros bots</th><th scope="col" class="comparison-vip">🔊 Figuraria VIP</th></tr></thead>
           <tbody>
             ${comparisonRows.map(([other,vip])=>`<tr><td><span class="comparison-marker" aria-hidden="true">✕</span> ${escape(other)}</td><td class="comparison-vip"><span class="comparison-marker" aria-hidden="true">✓</span> ${escape(vip)}</td></tr>`).join('')}
           </tbody>
         </table>
       </div>
-      <p class="comparison-note">Os exemplos à esquerda representam limitações de algumas ferramentas. A reprodução do som depende da versão do WhatsApp.</p>
       <a class="comparison-link" href="#vip_lifetime-title">Ver oferta VIP vitalício <span aria-hidden="true">↗</span></a>
     </div>
   </section>

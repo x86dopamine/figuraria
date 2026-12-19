@@ -17,6 +17,14 @@ async function refresh(){
   try{
     current=await request('/api/status');
     el('status').textContent=current.message;
+    const health=current.health;
+    const date=value=>value?new Date(value).toLocaleString('pt-BR'):'sem registro';
+    el('health-summary').textContent=health
+      ?`Entregas confirmadas: ${health.delivered} · Falhas de entrega: ${health.deliveryFailures} · Desconexões: ${health.disconnects}. Última falha: ${date(health.lastFailureAt)}. Última conexão: ${date(health.lastConnectedAt)}.`
+      :'Indicadores temporariamente indisponíveis.';
+    el('session-protection').textContent=current.sessionProtection
+      ?'Sessão remota configurada com criptografia AES-256-GCM e painel autenticado.'
+      :'Confira a configuração de proteção da sessão remota.';
     el('pairing').hidden=current.state!=='pairing';el('code').textContent=current.code?.replace(/^(.{4})(.{4})$/,'$1-$2')||'';
     el('connect').hidden=current.state==='connected';el('connect-button').disabled=['connecting','pairing'].includes(current.state);
     el('disconnect').hidden=current.state==='disconnected';

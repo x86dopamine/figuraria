@@ -20,6 +20,7 @@ import {completeGroupSomUse,reserveGroupSomUse,releaseGroupSomUse} from './group
 import {completeTikTokFreeCredit,reserveTikTokFreeCredit,releaseTikTokFreeCredit} from './whatsapp-tiktok-credit-store.ts'
 import {completeFirstContactWelcome,reserveFirstContactWelcome,releaseFirstContactWelcome} from './whatsapp-welcome-store.ts'
 import { WhatsAppSendGuard } from './whatsapp-send-guard.ts'
+import {recordWhatsAppHealth,whatsappHealthSummary} from './whatsapp-health.ts'
 import {delayAutomaticReply,claimPromotionNotice,AutomaticTextDedup} from './whatsapp-notice-policy.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
@@ -340,6 +341,7 @@ export class LocalWhatsApp {
   private stickerCommands:WhatsAppStickerCommands
   private sends = new WhatsAppSendGuard()
   private automaticTexts=new AutomaticTextDedup()
+  private healthCommandSends=new Map<string,number>()
   private stopped=true
   private reconnects=0
   private requested=false
@@ -380,7 +382,8 @@ export class LocalWhatsApp {
       relay:async(jid,content,id)=>{
         if((content as any)?.extendedTextMessage?.text)await delayAutomaticReply()
         const sock=this.requireSocket()
-        await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId:id}))
+        try{await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId:id}))}
+        catch(error){if(!(content as any)?.extendedTextMessage)recordWhatsAppHealth('send_failed',id);throw error}
       },
       archive:async(jid,refs)=>{
         if(!this.socket||this.state.state!=='connected')throw Error('Conexão interrompida.')
@@ -461,7 +464,13 @@ export class LocalWhatsApp {
           return
         }
         const content=await this.prepareCommand(outputs,seconds)
-        await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId}))
+        try{
+          await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId}))
+          const now=Date.now()
+          for(const [id,at] of this.healthCommandSends)if(now-at>600_000)this.healthCommandSends.delete(id)
+          if(this.healthCommandSends.size>=2000)this.healthCommandSends.delete(this.healthCommandSends.keys().next().value!)
+          this.healthCommandSends.set(messageId,now)
+        }catch(error){recordWhatsAppHealth('send_failed',messageId);throw error}
       },
       sendText:async(jid,text)=>{
         if(!this.automaticTexts.claim(jid,text))return
@@ -1201,6 +1210,7 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
           this.state={...this.state,state:'error',message:'Não foi possível gerar o código. Confira o número e tente novamente.',code:''}}
       }
       if(update.connection==='open'){
+        recordWhatsAppHealth('connected')
         ownCommandsSince=Date.now()
         clearTimeout(this.deadline);this.reconnects=0
         const phone=jidNormalizedUser(sock.user!.id).split('@')[0]
@@ -1210,11 +1220,13 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
         void this.initializeManualStickerChannel(sock)
       }
       if(update.connection==='close'){
+        recordWhatsAppHealth('disconnected')
         clearTimeout(this.deadline);this.socket=null;this.resetChannelMirrorSession()
         const reason=(update.lastDisconnect?.error as any)?.output?.statusCode
         if([DisconnectReason.loggedOut,DisconnectReason.forbidden,DisconnectReason.connectionReplaced,DisconnectReason.badSession,429].includes(reason)){
           this.stopped=true
           const restricted=reason===DisconnectReason.forbidden||reason===429
+          if(restricted)recordWhatsAppHealth('connection_refused')
           this.state={...this.state,state:'error',code:'',message:restricted
             ?'O WhatsApp recusou a conexão. Confira o status do número no aplicativo antes de reconectar.'
             :'Conexão encerrada. Verifique o WhatsApp antes de reconectar.'}
@@ -1364,8 +1376,20 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
     })
     sock.ev.on('messages.update',updates=>{
       if(sock!==this.socket)return
-      for(const entry of updates)if(entry.key.id&&typeof entry.update.status==='number')
+      for(const entry of updates)if(entry.key.id&&typeof entry.update.status==='number'){
+        const order=this.orders.byId(entry.key.id)
+        if(this.healthCommandSends.has(entry.key.id)){
+          if(entry.update.status===0||[3,4,5].includes(entry.update.status)){
+            recordWhatsAppHealth(entry.update.status===0?'delivery_failed':'delivered',entry.key.id)
+            this.healthCommandSends.delete(entry.key.id)
+          }
+        }
+        if(order&&['attempted','waiting','uncertain'].includes(order.state)){
+          if(entry.update.status===0)recordWhatsAppHealth('delivery_failed',entry.key.id)
+          else if([3,4,5].includes(entry.update.status))recordWhatsAppHealth('delivered',entry.key.id)
+        }
         void this.flow.receipt(entry.key.id,entry.update.status).catch(()=>{this.state.message='Não foi possível atualizar uma confirmação de entrega.'})
+      }
     })
   }
   async disconnect(){
@@ -1537,6 +1561,8 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
       let delivery:any[]=[],channelPosts={queued:0,attempted:0,published:0,uncertain:0,interrupted:0}
       let channelPublishing:ChannelPublishingStatus={canPublish:false,canAttempt:false,role:'UNKNOWN',state:'disconnected'}
       try{delivery=await getStore().deliverySummary()}catch{}
+      let health:Awaited<ReturnType<typeof whatsappHealthSummary>>|null=null
+      try{health=await whatsappHealthSummary()}catch{}
       try{channelPosts=await getStore().channelPostSummary()}catch{}
       try{if(bot)channelPublishing=await bot.channelStatus()}catch{channelPublishing={canPublish:false,canAttempt:false,role:'UNKNOWN',state:'unavailable'}}
       json(res,200,{...(bot?.state||{state:'disconnected',message:'WhatsApp ainda não iniciou neste servidor.',code:'',phone:'',paused:false}),
@@ -1544,7 +1570,8 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
         perFiveMinutes:bot?.flow.policy.perFiveMinutes??0,orders:bot?.orders.list()??[],commandPhones:await listCommandPhones(),
         caktoConfigured:caktoReady(),upgradeConfigured:caktoUpgradeReady(),
         whatsappDeliveryReady:bot?.state.state==='connected',emailDeliveryReady:Boolean(process.env.BREVO_API_KEY&&process.env.BREVO_SENDER_EMAIL),
-        channelOwnerConfigured:/^[a-f0-9]{64}$/.test(process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH||''),channelPublishing,channelPosts,delivery});return true
+        channelOwnerConfigured:/^[a-f0-9]{64}$/.test(process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH||''),channelPublishing,channelPosts,delivery,health,
+        sessionProtection:remoteAdminEnabled()&&Boolean(process.env.DATABASE_URL&&(process.env.LOCAL_WHATSAPP_ADMIN_SECRET||'').length>=32)});return true
     }
     if(req.method==='POST'){
       if(!sameOrigin(req)){json(res,403,{error:'Origem inválida.'});return true}

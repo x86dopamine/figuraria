@@ -59,3 +59,13 @@ test('rejects a weak or missing encryption secret',async()=>{
   const {repository}=memoryRepository()
   await assert.rejects(createPostgresAuthState('too-short',repository),/32 caracteres/)
 })
+
+test('rejects tampered encrypted session without replacing it',async()=>{
+  const {repository,rows}=memoryRepository()
+  const session=await createPostgresAuthState('d'.repeat(43),repository)
+  await session.saveCreds()
+  const stored=rows.get('creds\0creds')!
+  stored.tag=Buffer.from(stored.tag);stored.tag[0]^=1
+  await assert.rejects(createPostgresAuthState('d'.repeat(43),repository),/abrir a sessão/)
+  assert.equal(rows.size,1)
+})

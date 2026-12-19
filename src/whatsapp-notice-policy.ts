@@ -3,7 +3,7 @@ import {createHmac} from 'node:crypto'
 import {pool} from './db.ts'
 import {commandPhoneVariants} from './whatsapp-command-access.ts'
 
-export const automaticReplyDelayMs=2500
+export const automaticReplyDelayMs=5000
 export const promotionCooldownMs=24*60*60_000
 
 export const isPromotionNotice=(text:string)=>text.startsWith('🎉 Sua figurinha grátis foi entregue!')||

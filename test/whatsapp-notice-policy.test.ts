@@ -20,7 +20,7 @@ test('promotion is sent once across Brazilian phone variants',async()=>{
     assert.equal(await claimPromotionNotice('5584988367303'),true)
     assert.equal(await claimPromotionNotice('558488367303'),false)
     assert.equal(await claimPromotionNotice('5585988367303'),true)
-    assert.equal(automaticReplyDelayMs,2500)
+    assert.equal(automaticReplyDelayMs,5000)
     assert.equal(promotionCooldownMs,86_400_000)
   }finally{
     if(previous===undefined)delete process.env.LOCAL_WHATSAPP_REMOTE_ADMIN

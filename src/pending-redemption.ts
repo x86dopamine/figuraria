@@ -62,14 +62,26 @@ export async function pendingRedemptionRoute(req:IncomingMessage,res:ServerRespo
   try{
     let raw=walletFromRequest(req)
     const access=await caktoStore().status(raw)
-    if(!access.lifetime){reply(403,{error:'O resgate exige acesso VIP vitalício.'});return true}
+    if(!access.active){reply(403,{error:'Escolha um plano para resgatar sua figurinha.'});return true}
     const saved=await pending(raw)
     if(!saved){reply(404,{error:'Este resgate expirou ou não foi encontrado.'});return true}
     const outputs=saved.outputs.map(x=>({...x,bytes:Buffer.from(x.bytes,'base64')}))
-    const generationReceipt=await caktoStore().receipt(raw,outputs)
     const wallet=digest(raw)
-    if(postgres())await pool.query('UPDATE figuraria_pending_redemptions SET receipt=$1 WHERE wallet=$2',[generationReceipt,wallet])
-    else local().prepare('UPDATE figuraria_pending_redemptions SET receipt=? WHERE wallet=?').run(generationReceipt,wallet)
+    const now=Date.now()
+    const claim=postgres()
+      ?(await pool.query<{receipt:string|null}>('UPDATE figuraria_pending_redemptions SET lease=$1 WHERE wallet=$2 AND (lease<$3 OR receipt IS NOT NULL) RETURNING receipt',[now+30000,wallet,now])).rows[0]
+      :local().prepare('UPDATE figuraria_pending_redemptions SET lease=? WHERE wallet=? AND (lease<? OR receipt IS NOT NULL) RETURNING receipt').get(now+30000,wallet,now) as {receipt:string|null}|undefined
+    if(!claim){reply(409,{error:'Seu resgate está sendo preparado. Tente novamente em instantes.'});return true}
+    let generationReceipt=claim.receipt
+    if(!generationReceipt){
+      const reservation=await caktoStore().reserve(raw)
+      try{
+        generationReceipt=await caktoStore().receipt(raw,outputs)
+        await caktoStore().finish(reservation,true)
+        if(postgres())await pool.query('UPDATE figuraria_pending_redemptions SET receipt=$1,lease=0 WHERE wallet=$2',[generationReceipt,wallet])
+        else local().prepare('UPDATE figuraria_pending_redemptions SET receipt=?,lease=0 WHERE wallet=?').run(generationReceipt,wallet)
+      }catch(error){await caktoStore().finish(reservation,false);throw error}
+    }
     reply(200,{...saved,generationReceipt});return true
   }catch{reply(503,{error:'Não foi possível preparar o resgate agora.'});return true}
 }

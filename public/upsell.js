@@ -1,14 +1,12 @@
-const checkoutButton = document.getElementById('vip-checkout')
-const checkoutStatus = document.getElementById('offer-status')
-
-checkoutButton?.addEventListener('click', async () => {
-  checkoutButton.disabled = true
-  checkoutStatus.textContent = 'Abrindo o checkout…'
+async function openCheckout(checkoutButton,checkoutStatus,plan){
+  checkoutButton.disabled=true
+  checkoutButton.dataset.opened='true'
+  if(checkoutStatus)checkoutStatus.textContent='Abrindo o checkout…'
   try {
     const response = await fetch('/api/cakto/checkout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ plan: checkoutButton.dataset.plan || 'vip_lifetime' }),
+      body: JSON.stringify({ plan }),
     })
     const result = await response.json()
     if (!response.ok) throw new Error(result.error || 'O checkout está indisponível.')
@@ -18,12 +16,21 @@ checkoutButton?.addEventListener('click', async () => {
     }
     window.location.assign(checkout.href)
   } catch (error) {
-    checkoutStatus.textContent = error.message || 'Não foi possível abrir o checkout. Tente novamente.'
+    if(checkoutStatus)checkoutStatus.textContent = error.message || 'Não foi possível abrir o checkout. Tente novamente.'
     checkoutButton.disabled = false
+    checkoutButton.dataset.opened='false'
   }
-})
+}
+const checkoutButton=document.getElementById('vip-checkout')
+const checkoutStatus=document.getElementById('offer-status')
+checkoutButton?.addEventListener('click',()=>openCheckout(checkoutButton,checkoutStatus,'vip_lifetime'))
+document.querySelectorAll('[data-checkout-plan]').forEach(button=>button.addEventListener('click',()=>
+  openCheckout(button,document.getElementById('pack-checkout-status'),button.dataset.checkoutPlan)))
 
 window.addEventListener('pageshow', event => {
+  if(event.persisted){
+    document.querySelectorAll('[data-checkout-plan]').forEach(button=>{if(button.dataset.opened==='true'){button.disabled=false;button.dataset.opened='false';const status=document.getElementById('pack-checkout-status');if(status)status.textContent=''}})
+  }
   if (!event.persisted || !checkoutButton || !checkoutStatus?.textContent.startsWith('Abrindo')) return
   checkoutButton.disabled = false
   checkoutStatus.textContent = ''
@@ -47,7 +54,7 @@ async function checkSavedRedemption(){
       resume.hidden=false;
       for(let attempt=0;attempt<30;attempt++){
         const access=await fetch('/api/cakto/access',{cache:'no-store'});
-        if(access.ok&&(await access.json()).lifetime){location.assign('/?resgatar=1');return;}
+        if(access.ok&&(await access.json()).active){location.assign('/?resgatar=1');return;}
         await new Promise(resolve=>setTimeout(resolve,3000));
       }
     }

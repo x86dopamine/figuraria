@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { PoolClient } from 'pg';
 import { pool, transaction } from './db.ts';
 import { groupRoute, groupTargets } from './groups.ts';
-import { catalog,renderPlanCatalog,renderVipOffer } from './catalog.ts';
+import { catalog,renderPlanCatalog,renderVipOffer,renderPackAlternative } from './catalog.ts';
 import {caktoReady} from './cakto.ts';
 
 class HttpError extends Error {
@@ -335,7 +335,7 @@ export async function accountRoute(req: IncomingMessage, res: ServerResponse, ur
       const [file, mime] = whatsappAsset?[path.slice(1),'application/javascript']:assets[path];
       let bytes = await readFile(new URL('../public/' + file, import.meta.url));
       if(file==='criador.html')bytes=Buffer.from(bytes.toString('utf8').replace('<!-- plan-catalog -->',renderPlanCatalog()));
-      if(file==='upsell.html')bytes=Buffer.from(bytes.toString('utf8').replace('<!-- vip-offer -->',renderVipOffer()));
+      if(file==='upsell.html')bytes=Buffer.from(bytes.toString('utf8').replace('<!-- vip-offer -->',renderVipOffer()).replace('<!-- pack-alternative -->',renderPackAlternative()));
       if (path === '/previa') {
         const html = bytes.toString('utf8')
           .replace('/wa-ui.js','/preview.js')

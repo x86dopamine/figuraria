@@ -57,6 +57,16 @@ export function renderVipOffer(){
   <p id="offer-status" class="offer-status" role="status">${enabled?'':'Pagamento temporariamente indisponível.'}</p>`
 }
 
+export function renderPackAlternative(){
+  const plan=catalog.plans.find(item=>item.id==='pack_10')!
+  const price=new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(plan.priceCents/100)
+  return `<div class="alternative-offer"><p class="alternative-label">Outra opção</p><h2>Pacote 10</h2>
+    <p>10 figurinhas com áudio, créditos sem vencimento e pagamento único.</p>
+    <p class="alternative-price">${price} <small>no PIX · taxa incluída</small></p>
+    <button type="button" class="alternative-cta" data-checkout-plan="pack_10" ${caktoReady()?'':'disabled'}>Escolher Pacote 10 <span aria-hidden="true">↗</span></button>
+    <p class="offer-status" id="pack-checkout-status" role="status"></p></div>`
+}
+
 export function renderPlanCatalog(){
   const enabled=caktoReady()
   const upgradeEnabled=caktoUpgradeReady()

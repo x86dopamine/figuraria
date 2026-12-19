@@ -14,6 +14,15 @@
 [hidden] { display: none !important; }
 #redemption-offer { padding: 15px; border: 1px solid #39794e; border-radius: 12px; background: #163524; color: #c8e9d3; }
 #redemption-offer strong { display: block; margin-bottom: 5px; color: var(--mint); font-size: 1.15em; }
+.alternative-offer { margin-top: 25px; padding-top: 22px; border-top: 1px solid var(--line); }
+.alternative-label { color: var(--muted); font-size: .82rem; font-weight: 700; margin: 0 0 6px; }
+.alternative-offer h2 { font-size: 1.55rem; }
+.alternative-offer > p:not(.alternative-label) { color: var(--muted); line-height: 1.5; margin: 8px 0; }
+.alternative-offer .alternative-price { color: var(--ink)!important; font-size: 1.6rem; font-weight: 800; }
+.alternative-price small { font-size: .8rem; font-weight: 500; color: var(--muted); }
+.alternative-cta { width: 100%; min-height: 48px; border: 1px solid #497758; border-radius: 11px; color: var(--mint); background: #15291c; font: inherit; font-weight: 750; cursor: pointer; }
+.alternative-cta:hover:not(:disabled) { background: #203c29; }
+.alternative-cta:disabled { opacity: .6; cursor: default; }
 * { box-sizing: border-box; }
 body {
   margin: 0;

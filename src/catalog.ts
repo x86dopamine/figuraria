@@ -63,8 +63,8 @@ export function renderPlanCatalog(){
   const comparisonRows=[
     ['Figurinha tradicional sem som','Toca som na figurinha'],
     ['Alguns bots exigem app extra','No Safari e Chrome, sem instalar app'],
-    ['Recorte e duração variam por bot','Estúdio com recorte e até 20s VIP'],
-    ['Entrega depende do bot','Receba direto no WhatsApp'],
+    ['Recorte de 5 segundos','Estúdio com recorte e até 20s VIP'],
+    ['Entrega demora e trava','Receba direto no WhatsApp'],
     ['Mensalidade no cartão','PIX único vitalício'],
   ]
   const cards=catalog.plans.filter(plan=>plan.available).map(plan=>`<article class="plan-card${plan.lifetime?' plan-vip plan-promo':''}" aria-labelledby="${plan.id}-title">

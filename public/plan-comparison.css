@@ -23,3 +23,26 @@
 @media(max-width: 520px) {
   .plan-comparison th,.plan-comparison td { padding: 10px 7px; font-size: 12px; }
 }
+
+.intro-copy .community-stats { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+.community-stats span { display:inline-flex; align-items:center; gap:5px; padding:7px 12px; border:1px solid #326344; border-radius:999px; background:#173122; color:#cde5d5; font-size:12px; }
+.community-stats b { color:#80f2a8; font-size:15px; }
+.pricing .pricing-grid-promo { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; align-items:stretch; max-width:1050px; margin:24px auto; }
+.pricing .pricing-grid-promo .plan-card { display:flex; flex-direction:column; min-width:0; padding:clamp(18px,2.5vw,30px); border-radius:20px; }
+.pricing .pricing-grid-promo .plan-promo-banner { margin:calc(-1 * clamp(18px,2.5vw,30px)) calc(-1 * clamp(18px,2.5vw,30px)) 20px; padding:12px 16px; flex-wrap:wrap; }
+.pricing .pricing-grid-promo .plan-promo .plan-topline h3 { font-size:clamp(22px,3vw,30px); }
+.pricing .pricing-grid-promo .plan-promo .plan-price { font-size:clamp(34px,5vw,62px); letter-spacing:-2px; }
+.pricing .pricing-grid-promo .plan-promo .plan-description { font-size:16px; }
+.pricing .pricing-grid-promo .plan-features { display:grid; grid-template-columns:1fr; gap:10px; margin-bottom:20px; }
+.pricing .pricing-grid-promo .plan-buy { margin-top:auto; min-height:52px; font-size:14px; }
+.plan-comparison .comparison-scroll table { min-width:570px; }
+@media(max-width:600px) {
+  .pricing .pricing-grid-promo { gap:8px; }
+  .pricing .pricing-grid-promo .plan-card { padding:12px; border-radius:14px; }
+  .pricing .pricing-grid-promo .plan-promo-banner { margin:-12px -12px 12px; padding:8px; font-size:11px; }
+  .pricing .pricing-grid-promo .plan-topline { flex-wrap:wrap; gap:5px; }
+  .pricing .pricing-grid-promo .plan-topline h3,.pricing .pricing-grid-promo .plan-promo .plan-topline h3 { font-size:19px; }
+  .pricing .pricing-grid-promo .plan-promo .plan-price,.pricing .pricing-grid-promo .plan-price { font-size:27px; letter-spacing:-1px; }
+  .pricing .pricing-grid-promo .plan-description,.pricing .pricing-grid-promo .plan-promo .plan-description { font-size:13px; }
+  .pricing .pricing-grid-promo .plan-buy { font-size:12px; padding:8px; }
+}

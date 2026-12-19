@@ -74,25 +74,25 @@ export function renderPlanCatalog(){
     <div class="pricing-heading"><div><h2 id="plans-title">Escolha seu plano.</h2><p>Crie com o Pacote 10 ou tenha figurinhas ilimitadas com o VIP vitalício.</p></div><span class="pricing-tag">Pagamento único</span></div>
     <p class="pricing-preview" id="plans-status" role="status">${enabled?'Pagamento seguro pelo checkout da Cakto. Seu acesso é liberado após a confirmação do pagamento.':'O checkout da Cakto está sendo configurado.'}</p>
     ${enabled?'<div class="billing-access"><details id="billing-restore-details"><summary>Inserir código de acesso</summary><form id="billing-restore"><label>Código privado de acesso <input name="code" autocomplete="off" required maxlength="64"></label><button type="submit">Recuperar acesso</button></form></details></div>':''}
+    <div class="pricing-grid pricing-grid-promo">${cards}</div>
     <div class="plan-comparison">
-      <h3>Compare os planos da Figuraria</h3>
-      <div class="comparison-scroll" tabindex="0" role="region" aria-label="Comparação dos planos">
+      <h3>Por que escolher a Figuraria?</h3>
+      <div class="comparison-scroll" tabindex="0" role="region" aria-label="Comparação de ferramentas">
         <table>
-          <thead><tr><th scope="col">Recurso</th><th scope="col">Pacote 10</th><th scope="col" class="comparison-vip">👑 VIP vitalício</th></tr></thead>
+          <thead><tr><th scope="col">Recurso</th><th scope="col">WhatsApp</th><th scope="col">Outros bots</th><th scope="col" class="comparison-vip">👑 Figuraria VIP</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Quantidade de figurinhas</th><td>10 créditos</td><td class="comparison-vip">✓ Ilimitadas</td></tr>
-            <tr><th scope="row">Figurinhas com áudio</th><td>✓ Incluídas</td><td class="comparison-vip">✓ Incluídas</td></tr>
-            <tr><th scope="row">Duração de até 20 segundos</th><td>✓ Incluída</td><td class="comparison-vip">✓ Incluída</td></tr>
-            <tr><th scope="row">Efeitos de voz</th><td>✓ Incluídos</td><td class="comparison-vip">✓ Incluídos</td></tr>
-            <tr><th scope="row">Pagamento único no PIX</th><td>R$ 8,99</td><td class="comparison-vip">R$ 13,48</td></tr>
-            <tr><th scope="row">Mensalidade</th><td>Sem mensalidade</td><td class="comparison-vip">Sem mensalidade</td></tr>
+            <tr><th scope="row">Figurinhas com áudio</th><td>Disponível conforme a versão</td><td>Varia por bot</td><td class="comparison-vip">✓ Incluídas</td></tr>
+            <tr><th scope="row">Duração</th><td>Limite do app</td><td>Varia por bot</td><td class="comparison-vip">✓ Até 20 segundos</td></tr>
+            <tr><th scope="row">Efeitos de voz</th><td>Opções do app</td><td>Varia por bot</td><td class="comparison-vip">✓ Esquilo, Grave e mais</td></tr>
+            <tr><th scope="row">Editor com recorte</th><td>Editor do app</td><td>Varia por bot</td><td class="comparison-vip">✓ No site</td></tr>
+            <tr><th scope="row">Criações ilimitadas</th><td>Conforme o recurso</td><td>Varia por bot</td><td class="comparison-vip">✓ No VIP</td></tr>
+            <tr><th scope="row">Pagamento</th><td>Recursos do app</td><td>Varia por bot</td><td class="comparison-vip">✓ R$ 13,48 no PIX, uma vez</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="comparison-note">O VIP libera criações ilimitadas para sempre. Valores no PIX com taxa de serviço incluída. No cartão e em parcelas, o total pode variar.</p>
+      <p class="comparison-note">Os recursos do WhatsApp e de outros bots podem variar. O VIP da Figuraria inclui criações ilimitadas, sem mensalidade. O som depende da versão do WhatsApp. Consulte a <a href="https://faq.whatsapp.com/1056840314992666/" target="_blank" rel="noopener noreferrer">ajuda do WhatsApp</a> e um <a href="https://github.com/opgbl/BotStickers" target="_blank" rel="noopener noreferrer">exemplo de bot</a>.</p>
       <a class="comparison-link" href="#vip_lifetime-title">Ver oferta VIP vitalício <span aria-hidden="true">↗</span></a>
     </div>
-    <div class="pricing-grid pricing-grid-promo">${cards}</div>
     ${enabled?'<p class="pricing-note"><a href="/pacote-10">Conheça o Pacote 10</a> · <a href="/upsell">Conheça a oferta VIP vitalício</a></p>':''}
     ${upgradeEnabled?'<div class="billing-upgrade" id="billing-upgrade" hidden><div><strong>Já tem um pacote?</strong><p>Complete o upgrade para VIP vitalício. O valor mantém a diferença atual entre os planos; no PIX, total R$ 11,01 com a taxa de serviço. No cartão, o total pode variar.</p></div><button id="billing-upgrade-button" type="button">Fazer upgrade para VIP</button></div>':''}
     <p class="pricing-note">No VIP, a quantidade de criações é ilimitada, sem mensalidade, e cada figurinha pode ter até 20 segundos. No cartão e em parcelas, o total pode variar. A reprodução de som depende da versão do WhatsApp.</p>

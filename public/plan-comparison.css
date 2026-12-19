@@ -78,3 +78,14 @@
   .plan-comparison .comparison-scroll td { padding:11px 8px; }
   .comparison-marker { margin-right:2px; }
 }
+
+@media(max-width:680px) {
+  .pricing .pricing-grid-promo { grid-template-columns:minmax(0,1fr); gap:16px; }
+  .pricing .pricing-grid-promo .plan-card { padding:20px; border-radius:18px; }
+  .pricing .pricing-grid-promo .plan-promo-banner { margin:-20px -20px 18px; padding:12px 16px; font-size:13px; }
+  .pricing .pricing-grid-promo .plan-topline h3 { font-size:24px; }
+  .pricing .pricing-grid-promo .plan-price,
+  .pricing .pricing-grid-promo .plan-promo .plan-price { font-size:40px; }
+  .pricing .pricing-grid-promo .plan-description { font-size:16px; }
+  .pricing .pricing-grid-promo .plan-buy { padding:12px; font-size:15px; white-space:normal; }
+}

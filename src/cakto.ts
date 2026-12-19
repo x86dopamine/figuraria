@@ -49,13 +49,13 @@ const deliveryKey=()=>{
   if(!secret)throw Error('Configure uma chave de criptografia de entrega no ambiente do serviço.')
   return createHash('sha256').update('figuraria:cakto-delivery:v1:').update(secret).digest()
 }
-function encryptDelivery(value:unknown,context:string){
+export function encryptDelivery(value:unknown,context:string){
   const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',deliveryKey(),iv)
   cipher.setAAD(Buffer.from(context))
   const encrypted=Buffer.concat([cipher.update(JSON.stringify(value)),cipher.final()])
   return [iv.toString('base64url'),cipher.getAuthTag().toString('base64url'),encrypted.toString('base64url')].join('.')
 }
-function decryptDelivery<T>(value:string,context:string):T{
+export function decryptDelivery<T>(value:string,context:string):T{
   const [iv,tag,ciphertext]=value.split('.')
   const decipher=createDecipheriv('aes-256-gcm',deliveryKey(),Buffer.from(iv,'base64url'))
   decipher.setAAD(Buffer.from(context));decipher.setAuthTag(Buffer.from(tag,'base64url'))

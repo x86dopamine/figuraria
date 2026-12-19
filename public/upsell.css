@@ -11,6 +11,9 @@
   color: var(--ink);
   background: var(--base);
 }
+[hidden] { display: none !important; }
+#redemption-offer { padding: 15px; border: 1px solid #39794e; border-radius: 12px; background: #163524; color: #c8e9d3; }
+#redemption-offer strong { display: block; margin-bottom: 5px; color: var(--mint); font-size: 1.15em; }
 * { box-sizing: border-box; }
 body {
   margin: 0;

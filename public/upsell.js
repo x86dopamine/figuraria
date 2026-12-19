@@ -28,3 +28,29 @@ window.addEventListener('pageshow', event => {
   checkoutButton.disabled = false
   checkoutStatus.textContent = ''
 })
+
+async function checkSavedRedemption(){
+  try{
+    const response=await fetch('/api/redemption/status',{cache:'no-store'});
+    if(!response.ok||!(await response.json()).pending)return;
+    const offer=document.getElementById('redemption-offer');
+    if(offer){
+      offer.hidden=false;
+      document.getElementById('offer-card-title').textContent='Resgate sua figurinha com o VIP';
+      const context=document.querySelector('.offer-context:not(#redemption-offer)');
+      if(context)context.hidden=true;
+    }
+    const resume=document.getElementById('resume-redemption');
+    if(resume){
+      document.querySelector('.thanks-steps')?.setAttribute('hidden','');
+      document.querySelector('a[href^="https://wa.me/"]')?.setAttribute('hidden','');
+      resume.hidden=false;
+      for(let attempt=0;attempt<30;attempt++){
+        const access=await fetch('/api/cakto/access',{cache:'no-store'});
+        if(access.ok&&(await access.json()).lifetime){location.assign('/?resgatar=1');return;}
+        await new Promise(resolve=>setTimeout(resolve,3000));
+      }
+    }
+  }catch{/* The saved creation can be checked again on reload. */}
+}
+checkSavedRedemption();

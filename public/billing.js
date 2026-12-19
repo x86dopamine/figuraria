@@ -35,10 +35,7 @@
     }
   }
   window.figurariaEnsureCreationAccess=async()=>{
-    try{await refresh();}catch(error){message(error.message||'Não foi possível consultar seu acesso.','error');return false;}
-    if(accessData.active)return true;
-    message('Escolha o Pacote 10 ou o VIP vitalício para criar figurinhas.');
-    document.getElementById('planos')?.scrollIntoView({behavior:'smooth',block:'center'});return false;
+    return true;
   };
   accountAction.addEventListener('click',async()=>{
     if(accountAction.dataset.action==='restore'){

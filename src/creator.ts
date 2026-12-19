@@ -6,7 +6,8 @@ import type { AudioMode } from './media.ts'
 import { transferRoute } from './transfers.ts'
 import { clientAddress } from './client-address.ts'
 import {isMediaEffect} from './effects.ts'
-import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,walletFromRequest,creditNotice} from './cakto.ts'
+import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,walletFromRequest,creditNotice,setWalletCookie} from './cakto.ts'
+import {hasPending,savePending} from './pending-redemption.ts'
 
 const types = new Set([
   'image/png','image/jpeg','image/webp','image/gif','video/mp4','video/quicktime',
@@ -109,14 +110,19 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     crop={x:parts[0],y:parts[1],size:parts[2]}
   }
   const start=Number(url.searchParams.get('start')||0)
-  const wallet=walletFromRequest(req)
+  let wallet=walletFromRequest(req)
   let access
   if(wallet){
     try{access=await caktoStore().status(wallet)}
     catch(error){if(caktoReady())throw error}
   }
-  if(!preview&&!access?.active){
-    reply(res,402,{error:'Escolha o Pacote 10 ou o VIP vitalício para criar figurinhas.'});return true
+  const pendingRedemption=!preview&&!access?.active
+  if(pendingRedemption){
+    try{
+      if(!wallet||!await caktoStore().hasWallet(wallet))wallet=await caktoStore().createWallet()
+      setWalletCookie(req,res,wallet)
+      if(await hasPending(wallet)){reply(res,200,{pendingRedemption:true});return true}
+    }catch{reply(res,503,{error:'Não foi possível iniciar a criação agora.'});return true}
   }
   const maxClip=mode==='static'?10:20
   const duration=Number(url.searchParams.get('duration')||10)
@@ -157,7 +163,7 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
   if(limits.size>=2000)limits.delete(limits.keys().next().value!)
   limits.set(key,recent)
   let reservation:string|undefined
-  if(!preview){
+  if(!preview&&!pendingRedemption){
     try{
       reservation=await caktoStore().reserve(wallet)
     }
@@ -196,6 +202,11 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     } else {
       outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
     }
+    const outputDuration=(outputs.find(item=>item.type==='sticker')?.duration??Number(duration))||5
+    if(pendingRedemption){
+      await savePending(wallet,outputs.map(item=>({...item,filename:item.type==='sticker'?'figuraria.webp':item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4'})),outputDuration)
+      respond(200,{pendingRedemption:true,duration:outputDuration});return true
+    }
     const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs):undefined
     let creditMessage:string|undefined
     if(reservation){
@@ -205,7 +216,6 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
       if(!updated.lifetime&&typeof updated.credits==='number')creditMessage=creditNotice(updated.credits).replace(/\*/g,'')
     }
     console.info('[criador] Concluído',{mode,duration,bytes:bytes.length,ms:Date.now()-creationStarted})
-    const outputDuration=(outputs.find(item=>item.type==='sticker')?.duration??Number(duration))||5
     respond(200,{generationReceipt,creditMessage,duration:outputDuration,outputs:outputs.map(item=>({
       type:item.type,mime:item.mime,filename:preview?'previa.mp4':item.type==='sticker'?'figuraria.webp':
         item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4',

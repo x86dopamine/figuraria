@@ -4,6 +4,7 @@ import {caktoStore,walletFromRequest} from './cakto.ts'
 import { pool } from './db.ts'
 import { localWhatsApp,localWhatsAppEnabled } from './local-whatsapp.ts'
 import { clientAddress } from './client-address.ts'
+import {consumePending} from './pending-redemption.ts'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const recentTransfers = new Map<string, number[]>()
@@ -152,7 +153,11 @@ export async function transferRoute(req: IncomingMessage, res: ServerResponse, u
       json(res,403,{error:'Escolha um plano pago para enviar a figurinha.'});return true
     }
     if(local){
-      try{json(res,201,localWhatsApp()!.create(parsed.outputs,Number(data?.duration)||5))}
+      try{
+        const delivery=localWhatsApp()!.create(parsed.outputs,Number(data?.duration)||5)
+        await consumePending(wallet,data.generationReceipt)
+        json(res,201,delivery)
+      }
       catch(error){
         json(res,503,{error:error instanceof Error?error.message:'Entrega temporariamente indisponível.'})
       }
@@ -174,6 +179,7 @@ export async function transferRoute(req: IncomingMessage, res: ServerResponse, u
     if (!code) { json(res, 503, { error: 'Não foi possível criar o código. Tente novamente.' }); return true }
     const link = new URL('https://wa.me/' + process.env.WHATSAPP_BOT_NUMBER)
     link.searchParams.set('text', code)
+    await consumePending(wallet,data.generationReceipt)
     json(res, 201, { code, url: link.href })
   } catch (error) {
     json(res, 503, { error: 'Não foi possível conectar o bot agora. Tente novamente em instantes.' })

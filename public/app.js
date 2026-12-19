@@ -272,7 +272,7 @@ function updateClipControls() {
   const length=document.getElementById('clip-duration');
   const start=document.getElementById('clip-start');
   const startMax=Number.isFinite(duration)?Math.min(3600,Math.max(0,duration-(selectedMode==='static'?0.05:1))):0;
-  document.getElementById('clip-limit-note').textContent=window.figurariaHasAccess?'Seu plano permite selecionar até 20 segundos.':'Selecione até 20 segundos. Para criar a figurinha, ative um plano pago.';
+  document.getElementById('clip-limit-note').textContent='Selecione um trecho de até 20 segundos.';
   start.max=String(startMax);
   if(Number(start.value)>startMax)start.value=String(startMax);
   if(Number.isFinite(duration)&&duration>0){
@@ -750,6 +750,10 @@ function resetShareLink() {
   redemptionVersion++;
   clearTimeout(redemptionTimer);
   document.getElementById('redemption').hidden=true;
+  document.getElementById('pending-redemption').hidden=true;
+  document.querySelector('.share-actions:not(#pending-redemption)').hidden=false;
+  document.getElementById('share-hint').hidden=false;
+  document.querySelector('.result-heading p').textContent='Confira o resultado e receba no WhatsApp.';
   delete document.getElementById('redemption').dataset.state;
   const share=document.getElementById('share');
   share.disabled=false;share.hidden=false;
@@ -957,6 +961,20 @@ createButton.addEventListener('click',async()=>{
         if(data.stage)message(data.stage,'loading');
       }
     }
+    if(data.pendingRedemption){
+      finishCreationProgress('Figurinha pronta.');
+      resetShareLink();clearArtifacts();
+      results.hidden=false;
+      document.getElementById('pending-redemption').hidden=false;
+      document.querySelector('.share-actions:not(#pending-redemption)').hidden=true;
+      document.getElementById('share-hint').hidden=true;
+      document.getElementById('artifact-list').replaceChildren();
+      document.querySelector('.result-heading p').textContent='Sua figurinha está pronta para resgatar.';
+      clearCreationProgress();
+      message('');
+      results.scrollIntoView({behavior:'smooth',block:'start'});
+      return;
+    }
     if(!Array.isArray(data.outputs)||!data.outputs.length) throw Error('Não foi possível criar os arquivos.');
     finishCreationProgress('Figurinha pronta. Abrindo a prévia…');
     await new Promise(resolve=>setTimeout(resolve,320));
@@ -1006,6 +1024,25 @@ document.getElementById('share').addEventListener('click',async event=>{
   event.preventDefault();
   await openShare(artifacts);
 });
+
+// Resume the saved creation after the VIP payment is confirmed.
+if(new URLSearchParams(location.search).get('resgatar')==='1'){
+  (async()=>{
+    try{
+      const response=await fetch('/api/redemption/redeem',{method:'POST'});
+      const data=await readJsonResponse(response,'Não foi possível recuperar a figurinha.');
+      if(!response.ok)throw Error(data.error||'Não foi possível recuperar a figurinha.');
+      if(!Array.isArray(data.outputs)||!data.outputs.length)throw Error('Figurinha não encontrada.');
+      window.figurariaGenerationReceipt=data.generationReceipt;
+      window.figurariaOutputDuration=data.duration;
+      displayFiles(data.outputs);
+      if(window.figurariaWhatsApp?.transport==='service')await openShare(artifacts);
+      history.replaceState(null,'',location.pathname);
+    }catch(error){
+      message(error instanceof Error?error.message:'Não foi possível recuperar a figurinha.','error');
+    }
+  })();
+}
 
 window.addEventListener('figuraria:billing',event=>{
   window.figurariaHasAccess=event.detail?.active===true;

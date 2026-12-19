@@ -342,7 +342,6 @@ export class LocalWhatsApp {
   private number=''
   private retry?:ReturnType<typeof setTimeout>
   private deadline?:ReturnType<typeof setTimeout>
-  private lastPairing=0
   private channelCache?:{until:number,status:ChannelPublishingStatus}
   private manualStickerChannelCache?:{until:number,jid:string,allowed:boolean}
   private manualStickerRefresh?:ReturnType<typeof setInterval>
@@ -1038,8 +1037,7 @@ export class LocalWhatsApp {
   async connect(phone:string){
     if(!/^[1-9]\d{7,14}$/.test(phone))throw Error('Informe DDI, DDD e número, somente dígitos.')
     if(['connected','connecting','pairing'].includes(this.state.state))throw Error('Aguarde ou desconecte a conexão atual.')
-    if(Date.now()-this.lastPairing<30_000)throw Error('Aguarde 30 segundos antes de pedir outro código.')
-    this.lastPairing=Date.now();this.number=phone;this.stopped=false;this.reconnects=0
+    this.number=phone;this.stopped=false;this.reconnects=0
     await this.open()
   }
   private async loadAuthState():Promise<AuthState>{

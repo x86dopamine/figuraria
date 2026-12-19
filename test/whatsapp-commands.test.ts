@@ -89,74 +89,32 @@ test('som VIP envia o trecho de 20 segundos como uma figurinha com áudio',async
     [[20,'sticker','audio']])
 })
 
-test('own device commands are trusted even when its number is absent from the allowlist',async()=>{
-  const f=fixture(false)
-  const message=video('own-other-chat',peer)
-  assert.deepEqual(stickerCommandAuthorJids(message,[own,'123@lid']),[own,'123@lid'])
-  assert.equal(await f.commands.handle(message,peer,phone,true,[own]),true)
-  assert.match(f.texts[0],/1 a 10 segundos/)
-  assert.equal(f.downloads.length,1)
-  const incoming=msg('incoming','.som',false,peer)
-  assert.deepEqual(stickerCommandAuthorJids(incoming,[own]),[peer,''])
-  assert.equal(await f.commands.handle(incoming,peer,'5511888888888',true,[own]),true)
-  assert.match(f.texts.at(-1)!,/Envie o vídeo com \.som/)
-})
-
-test('private .som uses one free credit only after the sticker is sent',async()=>{
-  const f=fixture(false),customer='5511888888888',jid=customer+'@s.whatsapp.net'
-  const inboundVideo={key:{id:'customer-video-1',fromMe:false,remoteJid:jid},message:{videoMessage:{mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()}
-  assert.equal(await f.commands.rememberMedia(inboundVideo,jid,customer,true,[own]),true)
-  assert.equal(await f.commands.handle(msg('customer-som-1','.som',false,jid),jid,customer,true,[own]),true)
-  assert.match(f.texts.at(-1)!,/único uso grátis/)
-  assert.match(f.texts.at(-1)!,/VIP vitalício.*20 segundos/)
-  assert.equal(await f.commands.handle(msg('customer-duration-1','4',false,jid),jid,customer,true,[own]),true)
-  assert.equal(f.sends.length,1);assert.equal(f.sends[0].jid,jid);assert.equal(f.sends[0].seconds,4)
-  assert.equal(f.freeSomUsed,true)
-  assert.match(f.texts.at(-1)!,/figurinha grátis foi entregue/)
-  assert.match(f.texts.at(-1)!,/20 segundos/)
-  assert.match(f.texts.at(-1)!,/R\$ 13,48 no PIX/)
-  assert.ok(f.texts.at(-1)!.includes('https://pay.cakto.com.br/tcqdbwy_1444596?sck=pagina-de-vendas'))
-  assert.ok(f.texts.at(-1)!.includes('https://pay.cakto.com.br/7iineny_1444616?sck=pagina-de-vendas'))
-  assert.doesNotMatch(f.texts.at(-1)!,/callback=/)
-  await f.commands.rememberMedia({...inboundVideo,key:{...inboundVideo.key,id:'customer-video-2'}},jid,customer,true,[own])
-  assert.equal(await f.commands.handle(msg('customer-som-2','.som',false,jid),jid,customer,true,[own]),true)
-  assert.match(f.texts.at(-1)!,/R\$ 13,48 no PIX/)
-  assert.match(f.texts.at(-1)!,/33% OFF/)
-  assert.ok(f.texts.at(-1)!.includes('https://pay.cakto.com.br/tcqdbwy_1444596?sck=pagina-de-vendas'))
-  assert.ok(f.texts.at(-1)!.includes('https://pay.cakto.com.br/7iineny_1444616?sck=pagina-de-vendas'))
-  assert.doesNotMatch(f.texts.at(-1)!,/callback=/)
-  assert.equal(f.sends.length,1)
+test('números sem acesso ficam em silêncio no privado e no grupo',async()=>{
+  const f=fixture(false),customer='5511888888888'
+  for(const group of [false,true]){
+    const jid=group?'123@g.us':customer+'@s.whatsapp.net'
+    const media={...video('unpaid-'+group,jid),key:{id:'unpaid-'+group,fromMe:false,remoteJid:jid,participant:customer+'@s.whatsapp.net'}}
+    await f.commands.handle(media,jid,customer,true,[own],false,group)
+    await f.commands.handle(msg('unpaid-time-'+group,'10',false,jid),jid,customer,true,[own],false,group)
+  }
+  assert.equal(f.texts.length,0);assert.equal(f.sends.length,0);assert.equal(f.downloads.length,0)
 })
 
 for(const command of ['estatica','animada'] as const){
-  for(const inGroup of [false,true]){
-    for(const vip of [false,true]){
-      test(`.${command} atende ${vip?'VIP':'grátis'} ${inGroup?'no grupo':'no privado'}`,async()=>{
-        const f=fixture(vip),jid=inGroup?'123@g.us':own
-        const key={id:'source',fromMe:false,remoteJid:jid,...(inGroup?{participant:own}:{})}
-        const message={key,message:command==='estatica'
-          ?{imageMessage:{mimetype:'image/jpeg',fileLength:5}}
-          :{videoMessage:{mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()}
-        assert.equal(await f.commands.rememberMedia(message,jid,phone,true,[peer],false,inGroup),true)
-        assert.equal(await f.commands.handle(msg('create','.'+command,false,jid),jid,phone,true,[peer],false,inGroup),true)
-        if(command==='animada'){
-          assert.equal(f.freeSomUsed,false)
-          assert.match(f.texts.at(-1)!,vip?/1 a 20 segundos/:/1 a 10 segundos/)
-          await f.commands.handle(msg('length','5',false,jid),jid,phone,true,[peer],false,inGroup)
-        }
-        assert.equal(f.sends.length,1)
-        assert.equal(f.freeSomUsed,!vip)
-        assert.equal(f.conversions[0][2],'silent')
-        assert.equal(f.conversions[0][3],command==='estatica'?'static':'source')
-        if(!vip){
-          const otherChat=inGroup?own:'123@g.us'
-          await f.commands.handle({...video('different-format',otherChat),
-            key:{id:'different-format',fromMe:false,remoteJid:otherChat}},otherChat,phone,true,[peer],false,!inGroup)
-          assert.match(f.texts.at(-1)!,/crédito grátis já foi usado/)
-          assert.equal(f.sends.length,1)
-        }
-      })
-    }
+  for(const group of [false,true]){
+    test(command+' funciona com acesso autorizado '+(group?'no grupo':'no privado'),async()=>{
+      const f=fixture(),jid=group?'123@g.us':own
+      const media={key:{id:'source',fromMe:false,remoteJid:jid},message:command==='estatica'
+        ?{imageMessage:{mimetype:'image/jpeg',fileLength:5}}
+        :{videoMessage:{mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()}
+      await f.commands.rememberMedia(media,jid,phone,true,[peer],false,group)
+      await f.commands.handle(msg('create','.'+command,false,jid),jid,phone,true,[peer],false,group)
+      if(command==='animada'){
+        assert.match(f.texts.at(-1)!,/1 a 20 segundos/)
+        await f.commands.handle(msg('length','15',false,jid),jid,phone,true,[peer],false,group)
+      }
+      assert.equal(f.sends.length,1);assert.equal(f.freeSomUsed,false)
+    })
   }
 }
 
@@ -218,41 +176,20 @@ test('admin channel updates can use .som even when WhatsApp marks the newsletter
 
 
 for(const command of ['som','animada']){
-  test(`.${command} informa o limite correto para cada acesso`,async()=>{
+  test(command+' informa o limite VIP e ignora números sem acesso',async()=>{
     for(const unlimited of [false,true]){
-      const f=fixture(unlimited)
-      const media=video('experimental-duration',own)
+      const f=fixture(unlimited),media=video('duration',own)
       media.message.videoMessage.caption='.'+command
-      assert.equal(await f.commands.handle(media,own,phone,true,[own]),true)
-      assert.match(f.texts[0],unlimited?/1 a 20 segundos/:/1 a 10 segundos/)
-      await f.commands.handle(msg('experimental-too-long','21'),own,phone,true,[own])
+      await f.commands.handle(media,own,phone,true,[own])
+      if(!unlimited){assert.equal(f.texts.length,0);assert.equal(f.sends.length,0);continue}
+      assert.match(f.texts[0],/1 a 20 segundos/)
+      await f.commands.handle(msg('too-long','21'),own,phone,true,[own])
       assert.equal(f.conversions.length,0)
-      await f.commands.handle(msg('experimental-20','20'),own,phone,true,[own])
-      if(!unlimited){
-        assert.equal(f.conversions.length,0)
-        await f.commands.handle(msg('ordinary-10','10'),own,phone,true,[own])
-      }
-      assert.equal(f.sends[0].seconds,unlimited?20:10)
-      assert.equal(f.conversions[0][8].maxDurationSeconds,unlimited?20:10)
+      await f.commands.handle(msg('valid','20'),own,phone,true,[own])
+      assert.equal(f.sends[0].seconds,20)
     }
   })
 }
-
-test('no grupo, só número ilimitado pode converter 20 segundos e o grátis fica intacto',async()=>{
-  const group='123@g.us',ownJids=[peer],participant=phone+'@s.whatsapp.net'
-  for(const unlimited of [false,true]){
-    const f=fixture(unlimited)
-    const media=video('group-experimental',group)
-    const key={...media.key,fromMe:false,participant}
-    assert.equal(await f.commands.handle({...media,key},group,phone,true,ownJids,false,true),true)
-    const duration={...msg('group-duration','20',false,group),key:{...key,id:'group-duration'}}
-    assert.equal(await f.commands.handle(duration,group,phone,true,ownJids,false,true),true)
-    assert.equal(f.freeSomUsed,false)
-    assert.equal(f.conversions.length,unlimited?1:0)
-    if(unlimited)assert.equal(f.conversions[0][8].maxDurationSeconds,20)
-    else assert.match(f.texts.at(-1)!,/1 a 10 segundos/)
-  }
-})
 
 test('group and channel commands remain outside private command scope',()=>{
   const f=fixture()
@@ -260,7 +197,7 @@ test('group and channel commands remain outside private command scope',()=>{
   assert.equal(f.commands.shouldInspect(video('channel','123@newsletter'),'123@newsletter',true),false)
 })
 
-test('fila processa uma criação por vez e prioriza números autorizados',async()=>{
+test('fila processa uma criação por vez e atende clientes com pacote',async()=>{
   let release!:()=>void
   let started!:()=>void
   const startedPromise=new Promise<void>(resolve=>{started=resolve})
@@ -268,6 +205,9 @@ test('fila processa uma criação por vez e prioriza números autorizados',async
   const order:string[]=[]
   const commands=new WhatsAppStickerCommands({
     allowed:async number=>number===phone,
+    hasPackage:async number=>number!==phone,
+    reservePaid:async()=> 'paid-queue-reservation',
+    finishPaid:async()=>null,
     download:async(_message,media)=>({...media,bytes:Buffer.from('video')}),
     convert:async()=>[{type:'sticker',mime:'image/webp',bytes:Buffer.from('sticker')},{type:'audio',mime:'audio/ogg',bytes:Buffer.from('audio')}],
     send:async jid=>{
@@ -304,5 +244,5 @@ test('fila processa uma criação por vez e prioriza números autorizados',async
   await new Promise(resolve=>setImmediate(resolve))
   release()
   await Promise.all([first,firstResult,freeSubmit,freeResult,vipSubmit,vipResult])
-  assert.deepEqual(order,[phone+'@s.whatsapp.net',phone+'@s.whatsapp.net',free+'@s.whatsapp.net'])
+  assert.deepEqual(order,[phone+'@s.whatsapp.net',free+'@s.whatsapp.net',phone+'@s.whatsapp.net'])
 })

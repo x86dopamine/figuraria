@@ -4,7 +4,6 @@ import {caktoStore,walletFromRequest} from './cakto.ts'
 import { pool } from './db.ts'
 import { localWhatsApp,localWhatsAppEnabled } from './local-whatsapp.ts'
 import { clientAddress } from './client-address.ts'
-import { freeTrialSessionFromRequest,freeTrialStore } from './free-trial-store.ts'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const recentTransfers = new Map<string, number[]>()
@@ -149,20 +148,12 @@ export async function transferRoute(req: IncomingMessage, res: ServerResponse, u
     }
     const wallet=walletFromRequest(req)
     const paidReceipt=Boolean(wallet&&await caktoStore().validReceipt(wallet,data.generationReceipt,parsed.outputs))
-    let freeDelivery:{code:string,reservationId:string}|null=null
     if(!paidReceipt){
-      const session=freeTrialSessionFromRequest(req)
-      if(session)freeDelivery=await freeTrialStore().beginDelivery(session,data.generationReceipt,parsed.outputs,Number(data?.duration)||5)
-      if(!freeDelivery){json(res,403,{error:'Confirme seu número e use o crédito grátis disponível ou escolha um plano pago.'});return true}
-      if(!local){
-        if(typeof data.generationReceipt==='string')await freeTrialStore().cancelDelivery(freeDelivery.reservationId,data.generationReceipt,freeDelivery.code)
-        json(res,503,{error:'A entrega grátis pelo WhatsApp está temporariamente indisponível.'});return true
-      }
+      json(res,403,{error:'Escolha um plano pago para enviar a figurinha.'});return true
     }
     if(local){
-      try{json(res,201,localWhatsApp()!.create(parsed.outputs,Number(data?.duration)||5,freeDelivery||undefined))}
+      try{json(res,201,localWhatsApp()!.create(parsed.outputs,Number(data?.duration)||5))}
       catch(error){
-        if(freeDelivery&&typeof data.generationReceipt==='string')await freeTrialStore().cancelDelivery(freeDelivery.reservationId,data.generationReceipt,freeDelivery.code)
         json(res,503,{error:error instanceof Error?error.message:'Entrega temporariamente indisponível.'})
       }
       return true

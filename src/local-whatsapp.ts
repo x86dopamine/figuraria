@@ -1,5 +1,4 @@
-import {renewFreeCredits} from './free-credit-renewal.ts'
-import {freeVipNotice} from './free-vip-notice.ts'
+import {planWelcomeNotice} from './free-vip-notice.ts'
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -9,15 +8,13 @@ import makeWASocket,{Browsers,DisconnectReason,useMultiFileAuthState,prepareWAMe
 import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type MessageRef } from './local-orders.ts'
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
-import {caktoReady,caktoStore,caktoUpgradeReady,createVipLifetimeCheckout,setWalletCookie} from './cakto.ts'
-import {freeTrialCodeHash,freeTrialPhoneHash,freeTrialStore} from './free-trial-store.ts'
+import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
 import {convertMedia,prepareSoundStickerImage,type MediaOutput} from './media.ts'
 import {hasCommandUnlimitedAccess,listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
 import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 import {downloadTikTokVideo,findTikTokUrl} from './tiktok.ts'
 import {completeGroupSomUse,reserveGroupSomUse,releaseGroupSomUse} from './group-som-store.ts'
-import {completeTikTokFreeCredit,reserveTikTokFreeCredit,releaseTikTokFreeCredit} from './whatsapp-tiktok-credit-store.ts'
 import {completeFirstContactWelcome,reserveFirstContactWelcome,releaseFirstContactWelcome} from './whatsapp-welcome-store.ts'
 import { WhatsAppSendGuard } from './whatsapp-send-guard.ts'
 import {recordWhatsAppHealth,whatsappHealthSummary} from './whatsapp-health.ts'
@@ -27,9 +24,6 @@ const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},w
 // Automatic channel processing was disabled by the owner; keep it off across redeploys.
 const channelAutomationEnabled=false
 const mirrorSourceChannelInvites=['0029VbE0ZAv23n3dyNsfrD30','0029Vb9YXh14SpkDTAStY50P'] as const
-const welcomeGroupInviteCode='Im437HJxAsB4VFsi3glfw7'
-const stickerCommandGuide='🖼️ *.estatica* para foto ou vídeo\n🎞️ *.animada* para vídeo sem som\n🔊 *.som* para vídeo com áudio'
-const welcomeMessage=`👋 Boas-vindas ao grupo! 💚\n\nEm breve um administrador enviará o histórico do grupo e mais figurinhas com áudio.\n\nPara criar sua primeira figurinha grátis, envie uma foto ou um vídeo com um destes comandos na legenda ou responda à mídia com o comando.\n\n${stickerCommandGuide}`
 const mirrorHistoryFetchSize=100
 const mirrorQueueHighWatermark=40
 type Socket=ReturnType<typeof makeWASocket>
@@ -355,7 +349,6 @@ export class LocalWhatsApp {
   private tiktokRequestIds=new Map<string,number>()
   private firstContactWelcomeTasks=new Map<string,Promise<void>>()
   private groupStickerTasks=new Map<string,Promise<void>>()
-  private welcomeGroupLookups=new WeakMap<Socket,Promise<string>>()
   private channelUpdates=new Map<string,{until:number}>()
   private channelUpdateTasks=new Map<string,Promise<void>>()
   private mirrorSourceChannels=new Map<string,string>()
@@ -391,45 +384,6 @@ export class LocalWhatsApp {
       },
       messageId:()=>generateMessageIDV2(this.requireSocket().user?.id),
       publishRedeemedSticker:order=>this.queueTargetRedemption(order),
-      authorizeFree:async(order,jid,ref)=>{
-        const sender=await this.senderPhone(jid,ref.key.remoteJidAlt||'')
-        const senderJids=[jid,ref.key.remoteJidAlt||'']
-        if(!order.trial_reservation)return 'denied'
-        try{return await freeTrialStore().authorizeDelivery(order.trial_reservation,order.hash,sender,senderJids)?'authorized':'denied'}
-        catch{return 'unavailable'}
-      },
-      recoverFree:async(code,jid,ref)=>{
-        const sender=await this.senderPhone(jid,ref.key.remoteJidAlt||'')
-        const senderJids=[jid,ref.key.remoteJidAlt||'']
-        if(!sender&&!senderJids.some(Boolean))return 'unavailable'
-        const codeHash=freeTrialCodeHash(code)
-        const delivery=await freeTrialStore().pendingDelivery(codeHash,sender,senderJids)
-        if(!delivery)return 'unavailable'
-        if(!delivery.sticker){
-          await freeTrialStore().restoreCreditForMissingMedia(codeHash,sender,senderJids)
-          return 'missing-media'
-        }
-        const outputs:OrderFile[]=[{type:'sticker',mime:'image/webp',bytes:delivery.sticker}]
-        if(delivery.audio)outputs.push({type:'audio',mime:'audio/ogg',bytes:delivery.audio})
-        this.orders.createFree(outputs,delivery.duration,code,delivery.reservationId)
-        return 'recovered'
-      },
-      completeFree:async order=>{
-        const sender=await this.orderSenderPhone(order)
-        if(!order.trial_reservation)return false
-        return freeTrialStore().completeRedemption(order.trial_reservation,order.hash,sender,await this.orderSenderJids(order))
-      },
-      releaseFree:async order=>{
-        const sender=await this.orderSenderPhone(order)
-        if(!order.trial_reservation)return false
-        return freeTrialStore().releaseDelivery(order.trial_reservation,order.hash,sender,await this.orderSenderJids(order))
-      },
-      afterFreeRedemption:order=>this.sendFreeRedemptionFollowup(order),
-      freeOfferText:()=>this.freeOfferText(),
-      allowFreeOffer:async(jid,alternate)=>{
-        const phone=await this.senderPhone(jid,alternate||'')
-        return phone?claimPromotionNotice(phone):false
-      },
     },policy)
     soundProtocol()
     this.stickerCommands=new WhatsAppStickerCommands({
@@ -511,38 +465,6 @@ export class LocalWhatsApp {
     }
     return ''
   }
-  private resolveWelcomeGroup(sock:Socket):Promise<string>{
-    const existing=this.welcomeGroupLookups.get(sock)
-    if(existing)return existing
-    const lookup=sock.groupGetInviteInfo(welcomeGroupInviteCode).then(metadata=>{
-      const id=typeof metadata?.id==='string'&&metadata.id.endsWith('@g.us')?metadata.id:''
-      if(!id)console.warn('[boas-vindas] Não foi possível resolver o grupo configurado.')
-      return id
-    }).catch(()=>{
-      console.warn('[boas-vindas] Não foi possível resolver o grupo configurado.')
-      return ''
-    })
-    this.welcomeGroupLookups.set(sock,lookup)
-    return lookup
-  }
-  private async renewFromSelfChat(sock:Socket,jid:string,text:string,id:string){
-    const match=/^\.renovar\s+([+\d ()-]{8,32})$/i.exec(text)
-    let response='Use .renovar seguido do número com DDI e DDD. Exemplo: .renovar 5585999999999'
-    if(match){
-      const phone=match[1].replace(/\D/g,'')
-      if(/^[1-9]\d{7,14}$/.test(phone)){
-        const result=await renewFreeCredits(phone)
-        response=result.siteRenewed||result.botRenewed
-          ?'✅ Crédito grátis renovado. No bot, a pessoa pode usar .estatica, .animada ou .som. Para usar pelo site, confirme o número novamente.'
-          :result.siteState==='not-found'?'Nenhum crédito grátis usado foi encontrado para esse número.':'O crédito já está disponível ou há uma criação em andamento.'
-      }
-    }
-    if(sock!==this.socket||this.state.paused)return
-    this.stickerCommands.trackOutgoing(id)
-    const messageId=generateMessageIDV2(sock.user?.id)
-    this.stickerCommands.trackOutgoing(messageId)
-    await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text:response},{messageId}))
-  }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
     const participant=String(message?.key?.participant||(message?.key?.fromMe?sock.user?.id||'':''))
     const key=jid+'\\0'+participant
@@ -580,6 +502,8 @@ export class LocalWhatsApp {
     if(!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid'))return
     if(sock!==this.socket||this.state.state!=='connected'||this.state.paused)return
     if(!phone)return
+    if(!hasCommandUnlimitedAccess(phone,await this.getCommandPhones())&&
+      !await caktoStore().hasLifetimeForPhone(phone)&&!await caktoStore().hasPackageForPhone(phone))return
     const sendText=async(text:string)=>{
       if(sock!==this.socket||this.state.state!=='connected')throw new Error('WhatsApp desconectado antes do envio.')
       const messageId=generateMessageIDV2(sock.user?.id)
@@ -587,44 +511,14 @@ export class LocalWhatsApp {
       await delayAutomaticReply()
       await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
     }
-    let reservationId=''
-    let videoDelivered=false
     try{
-      const unlimited=hasCommandUnlimitedAccess(phone,await this.getCommandPhones())
-      if(!unlimited){
-        const reservation=await reserveTikTokFreeCredit(phone)
-        if('reason'in reservation){
-          if(reservation.reason==='busy'){
-            await sendText('⏳ Seu crédito grátis de download já está sendo usado em outro pedido. Aguarde a conclusão antes de tentar novamente.')
-            return
-          }
-          if(!this.sends.claimNotice('vip-offer:'+phone,10*60_000))return
-          let checkout=''
-          try{checkout=await createVipLifetimeCheckout()}catch{}
-          const offer=checkout
-            ?`Ative o VIP vitalício pelo checkout seguro da Cakto:\n${checkout}`
-            :'Veja o VIP vitalício em https://figuraria.onrender.com/#planos'
-          await sendText(`🎁 Seu crédito grátis para baixar vídeo do TikTok já foi usado.\n\nO VIP vitalício libera *figurinhas com áudio ilimitadas de até 20 segundos* por *R$ 13,48 no PIX* em pagamento único — *33% OFF por tempo limitado*. No cartão e em parcelas, o total pode variar.\n\n👉 ${offer}\n\nInforme no checkout este mesmo número para liberar o VIP automaticamente. O VIP libera figurinhas ilimitadas; o crédito de download do TikTok é separado.`)
-          return
-        }
-        reservationId=reservation.reservationId
-      }
       await sendText('⏬ Recebi o link! Baixando o vídeo do TikTok sem marca d’água…')
       const video=await downloadTikTokVideo(url,phone)
       if(sock!==this.socket||this.state.state!=='connected')throw new Error('WhatsApp desconectado antes do envio.')
       const messageId=generateMessageIDV2(sock.user?.id)
       this.stickerCommands.trackOutgoing(messageId)
       await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{video:video.bytes,mimetype:video.mime,caption:'🎬 Vídeo do TikTok pronto.'},{messageId}))
-      videoDelivered=true
-      if(reservationId){
-        try{
-          const completed=await completeTikTokFreeCredit(phone,reservationId)
-          if(!completed)console.warn('[TikTok] O vídeo foi enviado, mas o crédito grátis não pôde ser marcado como consumido.')
-          else await sendText('🎁 Seu crédito grátis de download do TikTok foi usado. O crédito só é consumido depois que o vídeo é enviado.')
-        }catch(error){console.warn('[TikTok] O vídeo foi enviado, mas não consegui confirmar o crédito grátis:',error instanceof Error?error.message:'erro desconhecido')}
-      }
     }catch(error){
-      if(reservationId&&!videoDelivered)await releaseTikTokFreeCredit(phone,reservationId).catch(()=>undefined)
       if(sock!==this.socket||this.state.state!=='connected')return
       const reason=error instanceof Error?error.message:'unavailable'
       const message=reason==='duration-too-long'?'Esse vídeo passa de 1 minuto. Envie um vídeo do TikTok de até 60 segundos.'
@@ -634,7 +528,7 @@ export class LocalWhatsApp {
         :reason==='rate-limited'?'Você já pediu vários vídeos. Aguarde um minuto para enviar outro link.'
         :reason==='timeout'?'O TikTok demorou para liberar o vídeo. Tente novamente em instantes.'
         :'Não consegui baixar uma versão sem marca d’água. Confira se o vídeo é público e tente outro link.'
-      console.warn('[TikTok] Falha ao baixar/enviar vídeo pelo crédito gratuito:',reason)
+      console.warn('[TikTok] Falha ao baixar/enviar vídeo:',reason)
       await sendText(message).catch(()=>undefined)
     }
   }
@@ -643,20 +537,14 @@ export class LocalWhatsApp {
       sock!==this.socket||this.state.state!=='connected'||this.state.paused)return
     let reservationId=''
     try{
+      if(hasCommandUnlimitedAccess(phone,await this.getCommandPhones())||
+        await caktoStore().hasLifetimeForPhone(phone)||await caktoStore().hasPackageForPhone(phone))return
       const reservation=await reserveFirstContactWelcome(phone)
       if('reason'in reservation)return
       reservationId=reservation.reservationId
       const messageId=generateMessageIDV2(sock.user?.id)
       this.stickerCommands.trackOutgoing(messageId)
-      const text=`👻 Oi! Bem-vindo(a) à Figuraria! 💚
-
-Envie uma foto ou um vídeo com um destes comandos na legenda. Você também pode responder à mídia com o comando.
-
-${stickerCommandGuide}
-
-🎁 Sua primeira figurinha no bot é grátis em qualquer um dos três formatos. Para *.animada* e *.som*, vou pedir a duração do trecho.
-
-Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, envie-o com o comando de figurinha que quiser.`
+      const text=planWelcomeNotice()
       await delayAutomaticReply()
       await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
       const completed=await completeFirstContactWelcome(phone,reservationId)
@@ -669,7 +557,6 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
   private queueFirstContactWelcome(sock:Socket,jid:string,phone:string):Promise<void>{
     const existing=this.firstContactWelcomeTasks.get(phone)
     if(existing)return existing
-    if(this.firstContactWelcomeTasks.size>=8)return Promise.resolve()
     const task=this.sendFirstContactWelcome(sock,jid,phone).finally(()=>{
       if(this.firstContactWelcomeTasks.get(phone)===task)this.firstContactWelcomeTasks.delete(phone)
     })
@@ -735,25 +622,6 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
       throw Error('O WhatsApp não aceitou o envio para esse número. Confira se ele pode receber mensagens.')
     }
     return [...new Set([pnJid,recipient.jid||'',jid].filter((value):value is string=>Boolean(value)))]
-  }
-  private async freeOfferText(afterDelivery=false){
-    return freeVipNotice(afterDelivery)
-  }
-  private async sendFreeRedemptionFollowup(order:Order){
-    const sock=this.socket,jid=order.requester
-    if(!sock||this.state.state!=='connected'||!jid||!order.inbound)return
-    let inboundKey:MessageRef['key']
-    try{inboundKey=JSON.parse(order.inbound) as MessageRef['key']}catch{return}
-    if(!inboundKey.id)return
-    const phone=await this.orderSenderPhone(order)
-    if(!phone||!await claimPromotionNotice(phone))return
-    const ref:MessageRef={key:inboundKey,messageTimestamp:Number(order.inbound_time)||Math.floor(this.orders.now()/1000)}
-    const messageId=generateMessageIDV2(sock.user?.id)
-    if(!this.orders.recordNotice(jid,ref,messageId))return
-    const text=await this.freeOfferText(true)+`\n\n💬 Nosso grupo é gratuito. Entre por aqui:\nhttps://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
-    await delayAutomaticReply()
-    try{await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))}
-    catch{console.warn('[oferta] Não foi possível enviar a mensagem após o resgate grátis.')}
   }
   private async initializeManualStickerChannel(sock:Socket){
     const invite=channelInviteCode()
@@ -1215,7 +1083,6 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
         clearTimeout(this.deadline);this.reconnects=0
         const phone=jidNormalizedUser(sock.user!.id).split('@')[0]
         this.state={...this.state,state:'connected',phone,code:'',message:'Número do serviço conectado. Pedidos válidos serão atendidos.'}
-        void this.resolveWelcomeGroup(sock)
         void this.startChannelMirror(sock).catch(error=>console.warn(`[espelhamento] Não foi possível iniciar a sincronização dos canais: ${describeChannelError(error)}`))
         void this.initializeManualStickerChannel(sock)
       }
@@ -1239,23 +1106,6 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
           this.retry=setTimeout(()=>{if(!this.stopped)this.open().catch(()=>{this.state={...this.state,state:'error',message:'Não foi possível reconectar.'}})},delay)
         }else this.state={...this.state,state:'error',code:'',message:'Conexão interrompida. Gere um novo código quando estiver pronto.'}
       }
-    })
-    sock.ev.on('group-participants.update',update=>{
-      if(sock!==this.socket||this.state.state!=='connected'||update.action!=='add')return
-      const participants=[...new Set((update.participants||[])
-        .map((participant:any)=>typeof participant==='string'?participant:participant?.id)
-        .filter((participant:any):participant is string=>typeof participant==='string'&&/@(?:s\.whatsapp\.net|lid)$/.test(participant))
-        .map((participant:string)=>jidNormalizedUser(participant)))]
-      const own=new Set([sock.user?.id,sock.user?.lid]
-        .filter((participant):participant is string=>typeof participant==='string').map(jidNormalizedUser))
-      const newcomers=participants.filter(participant=>!own.has(participant))
-      if(!newcomers.length)return
-      void this.resolveWelcomeGroup(sock).then(async target=>{
-        if(sock!==this.socket||!target||target!==update.id)return
-        if(!this.sends.claimNotice('group-welcome:'+target,15*60_000))return
-        await delayAutomaticReply()
-        return this.sendWhileConnected(sock,()=>sock.sendMessage(target,{text:welcomeMessage}))
-      }).catch(()=>console.warn('[boas-vindas] Não foi possível enviar a mensagem no grupo.'))
     })
     sock.ev.on('messages.upsert',event=>{
       if((event.type!=='notify'&&event.type!=='append')||sock!==this.socket||this.state.paused)return
@@ -1304,16 +1154,6 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
         }
         if(message.key.fromMe){
           if(this.stickerCommands.isOutgoing(message.key.id))continue
-          const renewalText=String(content?.conversation||content?.extendedTextMessage?.text||'').trim()
-          if(self.map(jidNormalizedUser).includes(jidNormalizedUser(jid))&&
-            liveStickerCommandEvent(message,event.type,ownCommandsSince)&&/^\.renovar(?:\s|$)/i.test(renewalText)){
-            const id=String(message.key.id||'')
-            if(id&&!this.orders.isServiceMessage(id)&&!this.stickerCommands.isOutgoing(id)){
-              void this.renewFromSelfChat(sock,jid,renewalText,id)
-                .catch(()=>console.warn('[créditos] Não foi possível renovar o crédito pelo bot.'))
-            }
-            continue
-          }
           if(self.includes(jid)&&event.type==='notify'&&liveStickerCommandEvent(message,event.type,ownCommandsSince)){
             const selfUrl=findTikTokUrl(String(content?.conversation||content?.extendedTextMessage?.text||''))
             if(selfUrl&&this.claimTikTokRequest(jid,message.key.id)){
@@ -1344,7 +1184,7 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
           sentAt>=ownCommandsSince-5_000&&sentAt<=Date.now()+300_000
         const firstContact=privateIncoming
           ?this.senderPhone(jid,message.key.remoteJidAlt||'').then(async phone=>{
-            if(phone)await this.queueFirstContactWelcome(sock,jid,phone)
+            if(phone)void this.queueFirstContactWelcome(sock,jid,phone)
             return phone
           })
           :undefined
@@ -1369,6 +1209,8 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
           continue
         }
         const text=content?.conversation||content?.extendedTextMessage?.text||''
+        // Retired six-character trial codes must not trigger a reply or delivery.
+        if(/^[A-HJ-NP-Z0-9]{3}-[A-HJ-NP-Z0-9]{3}$/i.test(String(text).trim()))continue
         const ref:MessageRef={key:{id:message.key.id,remoteJid:jid,remoteJidAlt:message.key.remoteJidAlt,fromMe:!!message.key.fromMe},messageTimestamp:Number(message.messageTimestamp)}
         void (firstContact||Promise.resolve('')).then(()=>this.flow.incoming(jid,text,ref))
           .catch(()=>{this.state.message='Um pedido não foi processado. Consulte o painel; a mensagem não será reenviada automaticamente.'})
@@ -1501,7 +1343,7 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
   return async function remoteOperatorRoute(req:IncomingMessage,res:ServerResponse,url:URL){
     const path=url.pathname
     const known=['/operator','/operator/','/operator/api/login','/operator/api/logout','/operator/api/status',
-      '/operator/api/free-trial/renew','/operator/api/command-phones',
+      '/operator/api/command-phones',
       '/operator/api/connect','/operator/api/disconnect','/operator/api/settings','/operator/api/cakto/simulate','/operator/api/cakto/vip-code','/operator/api/cakto/retry-delivery',
       '/operator-login.js','/operator.js','/operator.css']
     if(!known.includes(path))return false
@@ -1585,16 +1427,6 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
       try{
         if(path==='/operator/api/command-phones'){
           json(res,200,{ok:true,phones:await replaceCommandPhones(data?.phones)});return true
-        }
-        if(path==='/operator/api/free-trial/renew'){
-          const rawPhone=typeof data?.phone==='string'?data.phone:''
-          const phone=rawPhone.replace(/\D/g,'')
-          if(!/^[1-9]\d{7,14}$/.test(phone))throw Error('Informe um número válido com DDI e DDD.')
-          const renewal=await renewFreeCredits(phone)
-          if(!renewal.siteRenewed&&!renewal.botRenewed){
-            json(res,renewal.siteState==='not-found'?404:409,{error:renewal.siteState==='not-found'?'Este número ainda não tem crédito grátis usado registrado no site ou no bot.':'O crédito já está disponível ou existe uma criação em andamento.'});return
-          }
-          json(res,200,{ok:true,credits:1,...renewal});return
         }
         if(path==='/operator/api/cakto/vip-code'){
           const code=await getStore().createLifetimeCode()

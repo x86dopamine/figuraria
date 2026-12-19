@@ -14,3 +14,20 @@ https://pay.cakto.com.br/7iineny_1444616?sck=pagina-de-vendas
 
 Informe no checkout o mesmo número do WhatsApp. A liberação é automática após a confirmação do pagamento.`
 }
+
+export function planWelcomeNotice(){
+  return `👻 *Bem-vindo(a) à Figuraria!* 💚
+
+Crie figurinhas estáticas, animadas e com áudio pelo WhatsApp. Escolha seu acesso para começar:
+
+🎟️ *Pacote 10* · 10 figurinhas
+https://pay.cakto.com.br/tcqdbwy_1444596?sck=pagina-de-vendas
+
+👑 *VIP vitalício* · figurinhas ilimitadas, com áudio de até 20 segundos
+💰 *R$ 13,48 no PIX* em pagamento único · 33% OFF por tempo limitado. No cartão e em parcelas, o total pode variar.
+https://pay.cakto.com.br/7iineny_1444616?sck=pagina-de-vendas
+
+Informe no checkout este mesmo número do WhatsApp. O acesso é liberado automaticamente após a confirmação do pagamento.
+
+🖼️ Depois de ativar, envie uma foto ou vídeo com *.estatica*, *.animada* ou *.som* na legenda, ou responda à mídia com o comando.`
+}

@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { pool } from './db.ts'
-import { freeTrialPhoneHash } from './free-trial-store.ts'
+import { freeTrialHash } from './free-trial-store.ts'
+import { commandPhoneVariants } from './whatsapp-command-access.ts'
 
 export type WelcomeReservationResult={reservationId:string}|{reason:'sent'|'busy'}
 
 function phoneHash(phone:string){
   const normalized=phone.replace(/\D/g,'')
   if(!/^[1-9]\d{7,14}$/.test(normalized))throw Error('Número de WhatsApp inválido.')
-  return freeTrialPhoneHash(normalized)
+  const variants=commandPhoneVariants(normalized)
+  const canonical=variants.find(value=>value.startsWith('55')&&value.length===13)||variants[0]||normalized
+  return freeTrialHash('plan-welcome-v1',canonical)
 }
 
 export async function reserveFirstContactWelcome(phone:string):Promise<WelcomeReservationResult>{

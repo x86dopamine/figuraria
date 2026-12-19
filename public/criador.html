@@ -32,11 +32,6 @@
       </div>
     <section class="upload-card" id="upload-section" aria-labelledby="upload-title">
       <div class="studio-topline"><span>Seu criador de figurinhas</span><span class="file-limit">Até 16 MB</span></div>
-      <aside class="first-sticker-offer" id="first-sticker-offer" aria-label="Primeira figurinha grátis">
-        <span class="first-sticker-icon" aria-hidden="true">✦</span>
-        <div><strong>Sua primeira figurinha é 100% grátis</strong><p>Escolha entre estática, animada ou com áudio. Basta confirmar seu WhatsApp.</p></div>
-        <span class="first-sticker-limit">1 por número</span>
-      </aside>
       <ol class="studio-steps" aria-label="Etapas"><li class="current"><span>1</span> Escolher</li><li><span>2</span> Editar</li><li><span>3</span> Receber no Zap</li></ol>
       <div class="section-heading">
         <div><h2 id="upload-title">O que vai virar figurinha?</h2></div>
@@ -170,9 +165,7 @@
             <button class="rotate-button" id="rotate" type="button"><span aria-hidden="true">⟳</span> Girar 90°</button>
           </section>
 
-          <div class="editor-actions">
-            <p class="editor-free-offer" id="editor-free-offer"><span aria-hidden="true">✦</span><span><strong>Primeira figurinha grátis</strong> — sem plano ou pagamento; basta confirmar seu WhatsApp.</span></p>
-            <button class="create-button" id="create" type="button" disabled>Criar figurinha <span aria-hidden="true">↗</span></button>
+          <div class="editor-actions">            <button class="create-button" id="create" type="button" disabled>Criar figurinha <span aria-hidden="true">↗</span></button>
             <p class="privacy-note">A mídia temporária é apagada após a conversão.</p>
           </div>
           <div class="feedback" id="feedback" role="status" aria-live="polite" hidden></div>
@@ -220,49 +213,7 @@
       <div class="account-plan" aria-live="polite" aria-atomic="true"><span class="account-plan-dot" aria-hidden="true"></span><span id="account-plan-label">Consultando acesso…</span><span id="account-plan-crown" class="account-plan-crown" aria-hidden="true" hidden>👑</span></div>
       <button class="account-action" id="account-action" type="button" disabled>Consultando…</button>
     </div>
-    <div class="free-trial-recovery" id="free-trial-recovery" hidden aria-live="polite">
-      <div class="free-trial-recovery-copy"><span>Seu código grátis está salvo</span><code id="free-trial-recovery-code"></code><p>O crédito só é usado depois que a figurinha chega pelo WhatsApp.</p></div>
-      <div class="free-trial-recovery-actions"><button id="free-trial-recovery-copy" type="button">Copiar código</button><button id="free-trial-recovery-reconfirm" type="button">Reconfirmar número</button><a id="free-trial-recovery-open" href="#" target="_blank" rel="noopener noreferrer" hidden>Abrir WhatsApp</a></div>
-      <p class="free-trial-recovery-status" id="free-trial-recovery-status" role="status"></p>
-    </div>
     <p class="account-message" id="billing-status" role="status" aria-live="polite" hidden></p>
   </aside>
-  <dialog class="free-trial-dialog" id="free-trial-dialog" aria-labelledby="free-trial-title">
-    <form id="free-trial-form" novalidate>
-      <button class="free-trial-close" id="free-trial-close" type="button" aria-label="Fechar">×</button>
-      <p class="free-trial-kicker">Uma criação por sua conta</p>
-      <h2 id="free-trial-title">Experimente grátis</h2>
-      <p class="free-trial-copy">Confirme seu WhatsApp para ativar 1 figurinha grátis. Escolha o formato estático, animado ou com áudio.</p>
-      <div id="free-trial-phone-step">
-        <label for="free-trial-phone">DDI e número do WhatsApp</label>
-        <div class="free-trial-phone-control">
-          <div class="free-trial-country-wrap">
-            <button class="free-trial-country-button" id="free-trial-country-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="free-trial-country-picker" aria-label="Brasil, código +55. Escolher país">
-              <span id="free-trial-country-flag" aria-hidden="true">🇧🇷</span>
-              <span id="free-trial-country-dial">+55</span>
-              <span class="free-trial-country-chevron" aria-hidden="true">⌄</span>
-            </button>
-            <div class="free-trial-country-picker" id="free-trial-country-picker" role="dialog" aria-label="Escolher país e DDI" hidden>
-              <div class="free-trial-country-columns"><span>País</span><span>DDI</span></div>
-              <label class="free-trial-country-search-label" for="free-trial-country-search">Buscar país ou DDI</label>
-              <input id="free-trial-country-search" class="free-trial-country-search" type="search" autocomplete="off" placeholder="Ex.: Portugal ou +351">
-              <div class="free-trial-country-list" id="free-trial-country-list" role="listbox" aria-label="País e DDI"></div>
-            </div>
-          </div>
-          <input id="free-trial-phone" name="phone" type="tel" autocomplete="tel-national" inputmode="tel" placeholder="DDD + número" aria-describedby="free-trial-phone-help" required>
-        </div>
-        <p class="free-trial-phone-help" id="free-trial-phone-help">Escolha o país e digite apenas o DDD ou código de área + número.</p>
-        <button class="free-trial-submit" id="free-trial-send" type="submit">Enviar código pelo WhatsApp</button>
-      </div>
-      <div id="free-trial-code-step" hidden>
-        <label for="free-trial-code">Código de confirmação de 8 números</label>
-        <input id="free-trial-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8">
-        <button class="free-trial-submit" id="free-trial-verify" type="submit">Confirmar e ativar crédito</button>
-        <button class="free-trial-back" id="free-trial-back" type="button">Trocar número</button>
-      </div>
-      <p class="free-trial-feedback" id="free-trial-feedback" role="status" aria-live="polite"></p>
-      <p class="free-trial-privacy">O número é usado para confirmar o crédito e permitir que o bot entregue a figurinha a você.</p>
-    </form>
-  </dialog>
 </body>
 </html>

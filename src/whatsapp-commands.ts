@@ -1,4 +1,3 @@
-import {freeVipNotice} from './free-vip-notice.ts'
 import {creditNotice} from './cakto.ts'
 import { convertMedia, type MediaOutput } from './media.ts'
 import { normalizeMessageContent,jidNormalizedUser } from 'baileys'
@@ -175,7 +174,9 @@ export class WhatsAppStickerCommands{
     const ownAccount=!groupSomChat&&!trustedNewsletterAdmin&&isOwnAccountMessage(message,phone,ownJids)
     const unlimited=trustedNewsletterAdmin||await this.dependencies.allowed(phone)
     const paidPackage=!unlimited&&Boolean(await this.dependencies.hasPackage?.(phone))
-    const allowedNumber=unlimited||ownAccount||paidPackage
+    const allowedNumber=unlimited||paidPackage
+    // Unpaid numbers receive only the one-time plan welcome in private chat.
+    if(!allowedNumber)return true
     const messageId=String(message?.key?.id||'')
     if(messageId&&this.processed.has(messageId))return true
     if(messageId){
@@ -190,7 +191,7 @@ export class WhatsAppStickerCommands{
     if(active&&match==='cancelar'){
       clearTimeout(active.timer);this.pending.delete(key)
       await this.releaseGroupSomUse(active.groupUse)
-      await this.safeText(jid,'Pedido cancelado. A criação gratuita não foi consumida.');return true
+      await this.safeText(jid,'Pedido cancelado. Nenhum crédito foi consumido.');return true
     }
     if(active&&!match){
       const duration=stickerDuration(text)??0
@@ -240,23 +241,6 @@ export class WhatsAppStickerCommands{
         if(!this.dependencies.reservePaid)throw Error('Não consegui consultar seu pacote agora.')
         try{groupUse={phone,reservationId:await this.dependencies.reservePaid(phone),paid:true}}
         catch{await this.safeText(jid,'Seu pacote está sem créditos disponíveis ou há uma criação em andamento. Confira seu saldo no site da Figuraria.');return true}
-      }else if(!allowedNumber){
-        let reservation:{reservationId:string}|{reason:'used'|'busy'}
-        try{reservation=await this.dependencies.reserveGroupSom(phone)}
-        catch(error){
-          this.dependencies.report(error)
-          await this.safeText(jid,'Não consegui consultar o uso gratuito agora. Tente novamente em instantes.');return true
-        }
-        if('reason'in reservation){
-          if(reservation.reason==='used'){
-            if(this.dependencies.allowRepeatedOffer?.(phone)===false)return true
-            if(this.dependencies.claimPromotion&&!await this.dependencies.claimPromotion(phone))return true
-            const notice=freeVipNotice()
-            await this.safeText(jid,notice);return true
-          }
-          await this.safeText(jid,'Já existe uma criação grátis em andamento para este número. Aguarde ou envie .cancelar.');return true
-        }
-        groupUse={phone,reservationId:reservation.reservationId}
       }
       const media=await this.dependencies.download(reference.envelope,reference.media)
       if(!media.bytes.length)throw Error('Arquivo vazio.')
@@ -277,9 +261,8 @@ export class WhatsAppStickerCommands{
       const previous=this.pending.get(key)
       if(previous){clearTimeout(previous.timer);await this.releaseGroupSomUse(previous.groupUse)}
       this.pending.set(key,pending)
-      const freeNote=groupUse&&!groupUse.paid?' 🎁 Este é o único uso grátis no bot para este número, compartilhado entre os três formatos no privado e em grupos.\n👑 O VIP vitalício permite criar figurinhas com áudio de até 20 segundos.':''
       const limit=allowedNumber&&!trustedNewsletterAdmin&&(paidPackage||!ownAccount||await this.dependencies.allowed(phone))?20:10
-      await this.safeText(jid,`Digite um tempo de 1 a ${limit} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.${freeNote}`)
+      await this.safeText(jid,`Digite um tempo de 1 a ${limit} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.`)
       return true
     }catch(error){
       await this.releaseGroupSomUse(groupUse)
@@ -324,12 +307,6 @@ export class WhatsAppStickerCommands{
                   if(typeof remaining==='number')await this.safeText(jid,creditNotice(remaining))
                   return
                 }
-                const used=await this.dependencies.completeGroupSom(groupUse.phone,groupUse.reservationId)
-                if(used){
-                  if(!this.dependencies.claimPromotion||await this.dependencies.claimPromotion(groupUse.phone))
-                    await this.safeText(jid,freeVipNotice(true))
-                }
-                else await this.safeText(jid,'A figurinha foi enviada, mas não consegui confirmar o uso grátis. Avise o operador para evitar uma repetição.')
               }catch(error){
                 this.dependencies.report(error)
                 await this.safeText(jid,'A figurinha foi enviada, mas não consegui confirmar o uso grátis. Avise o operador para evitar uma repetição.')

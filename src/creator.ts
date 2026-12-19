@@ -7,7 +7,6 @@ import { transferRoute } from './transfers.ts'
 import { clientAddress } from './client-address.ts'
 import {isMediaEffect} from './effects.ts'
 import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,walletFromRequest,creditNotice} from './cakto.ts'
-import {freeTrialSessionFromRequest,freeTrialStore,FreeTrialAccessError,type FreeTrialReservation} from './free-trial-store.ts'
 
 const types = new Set([
   'image/png','image/jpeg','image/webp','image/gif','video/mp4','video/quicktime',
@@ -116,6 +115,9 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     try{access=await caktoStore().status(wallet)}
     catch(error){if(caktoReady())throw error}
   }
+  if(!preview&&!access?.active){
+    reply(res,402,{error:'Escolha o Pacote 10 ou o VIP vitalício para criar figurinhas.'});return true
+  }
   const maxClip=access?.active===true&&mode!=='static'?20:10
   const duration=Number(url.searchParams.get('duration')||10)
   if(!Number.isFinite(start)||start<0||start>3600||!Number.isFinite(duration)||duration<1||duration>maxClip) {
@@ -155,16 +157,12 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
   if(limits.size>=2000)limits.delete(limits.keys().next().value!)
   limits.set(key,recent)
   let reservation:string|undefined
-  let freeReservation:FreeTrialReservation|undefined
-  const freeSession=freeTrialSessionFromRequest(req)
   if(!preview){
     try{
-      if(access?.active)reservation=await caktoStore().reserve(wallet)
-      else freeReservation=await freeTrialStore().reserve(freeSession)
+      reservation=await caktoStore().reserve(wallet)
     }
     catch(error){
       if(error instanceof CaktoCreditsError)reply(res,402,{error:error.message})
-      else if(error instanceof FreeTrialAccessError)reply(res,402,{error:error.message})
       else{console.error('Falha ao reservar crédito Cakto.');reply(res,503,{error:'A validação de créditos está temporariamente indisponível.'})}
       return true
     }
@@ -198,8 +196,7 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     } else {
       outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
     }
-    const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs)
-      :freeReservation?await freeTrialStore().receipt(freeSession,freeReservation,outputs):undefined
+    const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs):undefined
     let creditMessage:string|undefined
     if(reservation){
       await caktoStore().finish(reservation,true,undefined,true)
@@ -207,7 +204,6 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
       const updated=await caktoStore().status(wallet)
       if(!updated.lifetime&&typeof updated.credits==='number')creditMessage=creditNotice(updated.credits).replace(/\*/g,'')
     }
-    if(freeReservation){await freeTrialStore().finishReservation(freeReservation.id,true);freeReservation=undefined}
     console.info('[criador] Concluído',{mode,duration,bytes:bytes.length,ms:Date.now()-creationStarted})
     const outputDuration=(outputs.find(item=>item.type==='sticker')?.duration??Number(duration))||5
     respond(200,{generationReceipt,creditMessage,duration:outputDuration,outputs:outputs.map(item=>({
@@ -224,8 +220,6 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     try{if(reservation)await caktoStore().finish(reservation,false)}
     catch{console.error('Falha ao liberar reserva de crédito Cakto.')}
     finally{
-      try{if(freeReservation)await freeTrialStore().finishReservation(freeReservation.id,false)}
-      catch{console.error('Falha ao liberar o crédito grátis reservado.')}
       activeConversions--
     }
   }

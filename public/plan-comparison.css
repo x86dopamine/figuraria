@@ -46,3 +46,18 @@
   .pricing .pricing-grid-promo .plan-description,.pricing .pricing-grid-promo .plan-promo .plan-description { font-size:13px; }
   .pricing .pricing-grid-promo .plan-buy { font-size:12px; padding:8px; }
 }
+
+.comparison-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:16px; }
+.comparison-heading h2 { margin:0 0 5px; color:#edf7ef; font-size:clamp(22px,3vw,32px); }
+.comparison-heading p { margin:0; color:#b8c8bc; font-size:14px; }
+.comparison-heading>span { flex-shrink:0; padding:7px 11px; border-radius:999px; color:#90f2b0; background:#1a3022; font-size:12px; font-weight:700; }
+.plan-comparison .comparison-vip { background:#1d3828; color:#91f7b3; }
+.plan-comparison tbody .comparison-vip { border-left:1px solid #3c704e; }
+.plan-comparison thead .comparison-vip { box-shadow:inset 0 3px #39df83; }
+.plan-preference { align-self:flex-start; margin:12px 0 0; padding:8px 12px; border:1px solid #39734d; border-radius:12px; background:#1d3828; color:#d5f5df; font-size:13px; }
+.plan-preference strong { color:#8df5af; font-size:17px; }
+.plan-preference small { display:block; margin-top:3px; color:#b6cbbd; font-size:10px; }
+@media(max-width:600px) {
+  .comparison-heading { flex-wrap:wrap; }
+  .plan-preference { padding:7px; font-size:11px; }
+}

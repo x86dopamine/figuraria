@@ -63,6 +63,7 @@ export function renderPlanCatalog(){
   const cards=catalog.plans.filter(plan=>plan.available).map(plan=>`<article class="plan-card${plan.lifetime?' plan-vip plan-promo':''}" aria-labelledby="${plan.id}-title">
     ${plan.lifetime?'<div class="plan-promo-banner"><span>👑 Promoção por tempo limitado</span><strong>66% OFF</strong></div>':''}
     <div class="plan-topline"><h3 id="${plan.id}-title">${escape(plan.name)}</h3><span class="plan-kind">${plan.lifetime?'Ilimitado':`${plan.credits} créditos`}</span></div>
+    ${plan.lifetime?'<p class="plan-preference"><strong>90%</strong> das pessoas preferem o acesso vitalício <small>Dados informados pela Figuraria</small></p>':''}
     <p class="plan-description">${escape(plan.description)}</p>
     ${plan.lifetime?`<p class="plan-previous-price">De <s>${new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(plan.previousPriceCents/100)}</s> por</p>`:''}
     <p class="plan-price">${new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(plan.priceCents/100)}</p>
@@ -70,13 +71,9 @@ export function renderPlanCatalog(){
     <ul class="plan-features">${plan.features.map(feature=>`<li>${escape(feature)}</li>`).join('')}</ul>
     <button type="button" class="plan-buy" data-plan="${plan.id}" ${enabled?'':'disabled'} aria-describedby="plans-status">${enabled?(plan.lifetime?'Quero criar sem limites por R$ 13,48':'Comprar Pacote 10 por R$ 8,99'):'Compras em breve'}</button>
   </article>`).join('')
-  return `<section class="pricing" id="planos" aria-labelledby="plans-title">
-    <div class="pricing-heading"><div><h2 id="plans-title">Escolha seu plano.</h2><p>Crie com o Pacote 10 ou tenha figurinhas ilimitadas com o VIP vitalício.</p></div><span class="pricing-tag">Pagamento único</span></div>
-    <p class="pricing-preview" id="plans-status" role="status">${enabled?'Pagamento seguro pelo checkout da Cakto. Seu acesso é liberado após a confirmação do pagamento.':'O checkout da Cakto está sendo configurado.'}</p>
-    ${enabled?'<div class="billing-access"><details id="billing-restore-details"><summary>Inserir código de acesso</summary><form id="billing-restore"><label>Código privado de acesso <input name="code" autocomplete="off" required maxlength="64"></label><button type="submit">Recuperar acesso</button></form></details></div>':''}
-    <div class="pricing-grid pricing-grid-promo">${cards}</div>
+  return `<section class="comparison-section" aria-labelledby="comparison-title">
     <div class="plan-comparison">
-      <h3>Por que escolher a Figuraria?</h3>
+      <div class="comparison-heading"><div><h2 id="comparison-title">Por que escolher a Figuraria?</h2><p>Compare os recursos e veja o que o VIP vitalício inclui.</p></div><span>👑 Figuraria VIP</span></div>
       <div class="comparison-scroll" tabindex="0" role="region" aria-label="Comparação de ferramentas">
         <table>
           <thead><tr><th scope="col">Recurso</th><th scope="col">WhatsApp</th><th scope="col">Outros bots</th><th scope="col" class="comparison-vip">👑 Figuraria VIP</th></tr></thead>
@@ -93,6 +90,12 @@ export function renderPlanCatalog(){
       <p class="comparison-note">Os recursos do WhatsApp e de outros bots podem variar. O VIP da Figuraria inclui criações ilimitadas, sem mensalidade. O som depende da versão do WhatsApp. Consulte a <a href="https://faq.whatsapp.com/1056840314992666/" target="_blank" rel="noopener noreferrer">ajuda do WhatsApp</a> e um <a href="https://github.com/opgbl/BotStickers" target="_blank" rel="noopener noreferrer">exemplo de bot</a>.</p>
       <a class="comparison-link" href="#vip_lifetime-title">Ver oferta VIP vitalício <span aria-hidden="true">↗</span></a>
     </div>
+  </section>
+  <section class="pricing" id="planos" aria-labelledby="plans-title">
+    <div class="pricing-heading"><div><h2 id="plans-title">Escolha seu plano.</h2><p>Crie com o Pacote 10 ou tenha figurinhas ilimitadas com o VIP vitalício.</p></div><span class="pricing-tag">Pagamento único</span></div>
+    <p class="pricing-preview" id="plans-status" role="status">${enabled?'Pagamento seguro pelo checkout da Cakto. Seu acesso é liberado após a confirmação do pagamento.':'O checkout da Cakto está sendo configurado.'}</p>
+    ${enabled?'<div class="billing-access"><details id="billing-restore-details"><summary>Inserir código de acesso</summary><form id="billing-restore"><label>Código privado de acesso <input name="code" autocomplete="off" required maxlength="64"></label><button type="submit">Recuperar acesso</button></form></details></div>':''}
+    <div class="pricing-grid pricing-grid-promo">${cards}</div>
     ${enabled?'<p class="pricing-note"><a href="/pacote-10">Conheça o Pacote 10</a> · <a href="/upsell">Conheça a oferta VIP vitalício</a></p>':''}
     ${upgradeEnabled?'<div class="billing-upgrade" id="billing-upgrade" hidden><div><strong>Já tem um pacote?</strong><p>Complete o upgrade para VIP vitalício. O valor mantém a diferença atual entre os planos; no PIX, total R$ 11,01 com a taxa de serviço. No cartão, o total pode variar.</p></div><button id="billing-upgrade-button" type="button">Fazer upgrade para VIP</button></div>':''}
     <p class="pricing-note">No VIP, a quantidade de criações é ilimitada, sem mensalidade, e cada figurinha pode ter até 20 segundos. No cartão e em parcelas, o total pode variar. A reprodução de som depende da versão do WhatsApp.</p>

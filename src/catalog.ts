@@ -61,12 +61,11 @@ export function renderPlanCatalog(){
   const enabled=caktoReady()
   const upgradeEnabled=caktoUpgradeReady()
   const comparisonRows=[
-    ['Áudio conforme o app ou bot','Figurinhas com áudio incluídas'],
-    ['Duração varia por ferramenta','Até 20 segundos no VIP'],
-    ['Efeitos dependem da ferramenta','Esquilo, Estourado, Grave e 1.4x'],
-    ['Recorte depende do editor','Editor com recorte no site'],
-    ['Limites variam por serviço','Criações ilimitadas no VIP'],
-    ['Cobrança varia por serviço','R$ 13,48 no PIX, pagamento único'],
+    ['Só figurinha muda','Toca som na figurinha'],
+    ['Exige app extra','No Safari e Chrome, sem instalar app'],
+    ['Recorte de até 5 segundos','Estúdio com recorte e até 20s VIP'],
+    ['Entrega por fila','Receba no WhatsApp'],
+    ['Mensalidade no cartão','PIX único vitalício'],
   ]
   const cards=catalog.plans.filter(plan=>plan.available).map(plan=>`<article class="plan-card${plan.lifetime?' plan-vip plan-promo':''}" aria-labelledby="${plan.id}-title">
     ${plan.lifetime?'<div class="plan-promo-banner"><span>👑 Promoção por tempo limitado</span><strong>66% OFF</strong></div>':''}
@@ -84,13 +83,13 @@ export function renderPlanCatalog(){
       <div class="comparison-heading"><div><h2 id="comparison-title">Por que escolher a Figuraria?</h2><p>Compare os recursos e veja o que o VIP vitalício inclui.</p></div><span>👑 Figuraria VIP</span></div>
       <div class="comparison-scroll" tabindex="0" role="region" aria-label="Comparação de ferramentas">
         <table>
-          <thead><tr><th scope="col">WhatsApp / Outros bots</th><th scope="col" class="comparison-vip">👑 Figuraria VIP</th></tr></thead>
+          <thead><tr><th scope="col">WhatsApp / Outros bots <small>Exemplos de limitações</small></th><th scope="col" class="comparison-vip">🔊 Figuraria VIP</th></tr></thead>
           <tbody>
-            ${comparisonRows.map(([other,vip])=>`<tr><td><span class="comparison-marker" aria-hidden="true">–</span> ${escape(other)}</td><td class="comparison-vip"><span class="comparison-marker" aria-hidden="true">✓</span> ${escape(vip)}</td></tr>`).join('')}
+            ${comparisonRows.map(([other,vip])=>`<tr><td><span class="comparison-marker" aria-hidden="true">✕</span> ${escape(other)}</td><td class="comparison-vip"><span class="comparison-marker" aria-hidden="true">✓</span> ${escape(vip)}</td></tr>`).join('')}
           </tbody>
         </table>
       </div>
-      <p class="comparison-note">Os recursos do WhatsApp e de outros bots podem variar. O VIP da Figuraria inclui criações ilimitadas, sem mensalidade. O som depende da versão do WhatsApp. Consulte a <a href="https://faq.whatsapp.com/1056840314992666/" target="_blank" rel="noopener noreferrer">ajuda do WhatsApp</a> e um <a href="https://github.com/opgbl/BotStickers" target="_blank" rel="noopener noreferrer">exemplo de bot</a>.</p>
+      <p class="comparison-note">Os exemplos à esquerda representam limitações de algumas ferramentas. A reprodução do som depende da versão do WhatsApp.</p>
       <a class="comparison-link" href="#vip_lifetime-title">Ver oferta VIP vitalício <span aria-hidden="true">↗</span></a>
     </div>
   </section>

@@ -20,6 +20,7 @@ import {completeGroupSomUse,reserveGroupSomUse,releaseGroupSomUse} from './group
 import {completeTikTokFreeCredit,reserveTikTokFreeCredit,releaseTikTokFreeCredit} from './whatsapp-tiktok-credit-store.ts'
 import {completeFirstContactWelcome,reserveFirstContactWelcome,releaseFirstContactWelcome} from './whatsapp-welcome-store.ts'
 import { WhatsAppSendGuard } from './whatsapp-send-guard.ts'
+import {delayAutomaticReply,claimPromotionNotice,AutomaticTextDedup} from './whatsapp-notice-policy.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 // Automatic channel processing was disabled by the owner; keep it off across redeploys.
@@ -338,6 +339,7 @@ export class LocalWhatsApp {
   flow:LocalOrderFlow
   private stickerCommands:WhatsAppStickerCommands
   private sends = new WhatsAppSendGuard()
+  private automaticTexts=new AutomaticTextDedup()
   private stopped=true
   private reconnects=0
   private requested=false
@@ -376,6 +378,7 @@ export class LocalWhatsApp {
     this.flow=new LocalOrderFlow(this.orders,{
       prepare:order=>this.prepare(order),
       relay:async(jid,content,id)=>{
+        if((content as any)?.extendedTextMessage?.text)await delayAutomaticReply()
         const sock=this.requireSocket()
         await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId:id}))
       },
@@ -420,6 +423,10 @@ export class LocalWhatsApp {
       },
       afterFreeRedemption:order=>this.sendFreeRedemptionFollowup(order),
       freeOfferText:()=>this.freeOfferText(),
+      allowFreeOffer:async(jid,alternate)=>{
+        const phone=await this.senderPhone(jid,alternate||'')
+        return phone?claimPromotionNotice(phone):false
+      },
     },policy)
     soundProtocol()
     this.stickerCommands=new WhatsAppStickerCommands({
@@ -457,6 +464,9 @@ export class LocalWhatsApp {
         await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId}))
       },
       sendText:async(jid,text)=>{
+        if(!this.automaticTexts.claim(jid,text))return
+        await delayAutomaticReply()
+        try{
         const sock=this.requireSocket(),messageId=generateMessageIDV2(sock.user?.id)
         this.stickerCommands.trackOutgoing(messageId)
         if(jid.endsWith('@newsletter')){
@@ -465,9 +475,11 @@ export class LocalWhatsApp {
           return
         }
         await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
+        }catch(error){this.automaticTexts.release(jid,text);throw error}
       },
       report:error=>console.warn('[comandos] Falha ao criar figurinha:',error instanceof Error?error.message:'erro desconhecido'),
       reserveGroupSom:phone=>reserveGroupSomUse(phone),
+      claimPromotion:phone=>claimPromotionNotice(phone),
       completeGroupSom:(phone,reservationId)=>completeGroupSomUse(phone,reservationId),
       releaseGroupSom:(phone,reservationId)=>releaseGroupSomUse(phone,reservationId)
     })
@@ -563,6 +575,7 @@ export class LocalWhatsApp {
       if(sock!==this.socket||this.state.state!=='connected')throw new Error('WhatsApp desconectado antes do envio.')
       const messageId=generateMessageIDV2(sock.user?.id)
       this.stickerCommands.trackOutgoing(messageId)
+      await delayAutomaticReply()
       await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
     }
     let reservationId=''
@@ -635,6 +648,7 @@ ${stickerCommandGuide}
 🎁 Sua primeira figurinha no bot é grátis em qualquer um dos três formatos. Para *.animada* e *.som*, vou pedir a duração do trecho.
 
 Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, envie-o com o comando de figurinha que quiser.`
+      await delayAutomaticReply()
       await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
       const completed=await completeFirstContactWelcome(phone,reservationId)
       if(!completed)console.warn('[boas-vindas] A mensagem foi enviada, mas não consegui registrar o primeiro contato.')
@@ -722,10 +736,13 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
     let inboundKey:MessageRef['key']
     try{inboundKey=JSON.parse(order.inbound) as MessageRef['key']}catch{return}
     if(!inboundKey.id)return
+    const phone=await this.orderSenderPhone(order)
+    if(!phone||!await claimPromotionNotice(phone))return
     const ref:MessageRef={key:inboundKey,messageTimestamp:Number(order.inbound_time)||Math.floor(this.orders.now()/1000)}
     const messageId=generateMessageIDV2(sock.user?.id)
     if(!this.orders.recordNotice(jid,ref,messageId))return
     const text=await this.freeOfferText(true)+`\n\n💬 Nosso grupo é gratuito. Entre por aqui:\nhttps://chat.whatsapp.com/Im437HJxAsB4VFsi3glfw7`
+    await delayAutomaticReply()
     try{await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))}
     catch{console.warn('[oferta] Não foi possível enviar a mensagem após o resgate grátis.')}
   }
@@ -1221,9 +1238,10 @@ Também dá para colar um link público do TikTok. Quando eu devolver o vídeo, 
         .filter((participant):participant is string=>typeof participant==='string').map(jidNormalizedUser))
       const newcomers=participants.filter(participant=>!own.has(participant))
       if(!newcomers.length)return
-      void this.resolveWelcomeGroup(sock).then(target=>{
+      void this.resolveWelcomeGroup(sock).then(async target=>{
         if(sock!==this.socket||!target||target!==update.id)return
         if(!this.sends.claimNotice('group-welcome:'+target,15*60_000))return
+        await delayAutomaticReply()
         return this.sendWhileConnected(sock,()=>sock.sendMessage(target,{text:welcomeMessage}))
       }).catch(()=>console.warn('[boas-vindas] Não foi possível enviar a mensagem no grupo.'))
     })

@@ -15,6 +15,7 @@ type Dependencies={
   sendText(jid:string,text:string):Promise<void>
   report(error:unknown):void
   allowRepeatedOffer?(phone:string):boolean
+  claimPromotion?(phone:string):Promise<boolean>
   convert?:typeof convertMedia
   reserveGroupSom(phone:string):Promise<{reservationId:string}|{reason:'used'|'busy'}>
   completeGroupSom(phone:string,reservationId:string):Promise<boolean>
@@ -249,6 +250,7 @@ export class WhatsAppStickerCommands{
         if('reason'in reservation){
           if(reservation.reason==='used'){
             if(this.dependencies.allowRepeatedOffer?.(phone)===false)return true
+            if(this.dependencies.claimPromotion&&!await this.dependencies.claimPromotion(phone))return true
             const notice=freeVipNotice()
             await this.safeText(jid,notice);return true
           }
@@ -324,7 +326,8 @@ export class WhatsAppStickerCommands{
                 }
                 const used=await this.dependencies.completeGroupSom(groupUse.phone,groupUse.reservationId)
                 if(used){
-                  await this.safeText(jid,freeVipNotice(true))
+                  if(!this.dependencies.claimPromotion||await this.dependencies.claimPromotion(groupUse.phone))
+                    await this.safeText(jid,freeVipNotice(true))
                 }
                 else await this.safeText(jid,'A figurinha foi enviada, mas não consegui confirmar o uso grátis. Avise o operador para evitar uma repetição.')
               }catch(error){

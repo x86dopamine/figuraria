@@ -27,9 +27,9 @@ body {
 .showcase-header i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #5df493; box-shadow: 0 0 10px #39df83; margin-right: 5px; }
 .showcase-stage { position: relative; display: grid; place-items: center; height: clamp(240px, 27vw, 345px); overflow: hidden; background: radial-gradient(ellipse at center, #29683a, #14281b 57%, #0a150e); }
 .showcase-orbit { position: absolute; width: 75%; aspect-ratio: 1; border: 1px solid #62e88b55; border-radius: 50%; box-shadow: 0 0 0 24px #63f4940c, 0 0 0 48px #63f4940a, inset 0 0 45px #63f49424; }
-.showcase-stage video { position: relative; width: auto; height: 82%; max-width: 72%; aspect-ratio: 1; object-fit: cover; border: 2px solid #73ef9a; border-radius: 18px; box-shadow: 0 12px 32px #0008; }
-.showcase-stage video[controls] { width: 100%; height: 100%; max-width: 100%; aspect-ratio: auto; object-fit: contain; border: 0; border-radius: 0; }
-.showcase-play { position: absolute; width: 58px; height: 58px; border-radius: 50%; border: 1px solid #a4ffc1; background: #163622e8; color: #b1ffca; font-size: 21px; box-shadow: 0 0 25px #39df8370; }
+.showcase-stage video { position: absolute; inset: 0; width: 100%; height: 100%; max-width: 100%; object-fit: contain; border: 0; border-radius: 0; background: #0b150e; }
+.showcase-stage video[controls] { object-fit: contain; }
+.showcase-play { position: absolute; z-index: 2; top: 50%; left: 50%; transform: translate(-50%, -50%); display: grid; place-items: center; width: 58px; height: 58px; border-radius: 50%; border: 1px solid #a4ffc1; background: #163622ed; color: #b1ffca; font-size: 21px; box-shadow: 0 0 25px #39df8370; }
 .showcase-caption strong, .showcase-caption div span { display: block; }
 .showcase-caption div span { font-size: 12px; color: #a6bfad; }
 .sound-badge { white-space: nowrap; }

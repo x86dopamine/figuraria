@@ -1,4 +1,5 @@
 import {caktoReady,caktoUpgradeReady} from './cakto.ts'
+import {vipGroupUrl} from './free-vip-notice.ts'
 // Checkout stays disabled until the operator configures real Cakto offers and webhook secret.
 export const catalog = {
   currency:'BRL',
@@ -34,6 +35,7 @@ export const catalog = {
         'Efeitos: Esquilo, Estourado, Grave e 1.4x',
         'Figurinhas de até 20 segundos para assinantes',
         'Atendimento no privado',
+        'Acesso ao grupo VIP no WhatsApp',
         'Liberação automática após confirmação do pagamento',
       ],
     },
@@ -106,6 +108,11 @@ export function renderPlanCatalog(){
     <p class="pricing-preview" id="plans-status" role="status">${enabled?'Pagamento seguro pelo checkout da Cakto. Seu acesso é liberado após a confirmação do pagamento.':'O checkout da Cakto está sendo configurado.'}</p>
     ${enabled?'<div class="billing-access"><details id="billing-restore-details"><summary>Inserir código de acesso</summary><form id="billing-restore"><label>Código privado de acesso <input name="code" autocomplete="off" required maxlength="64"></label><button type="submit">Recuperar acesso</button></form></details></div>':''}
     <div class="pricing-grid pricing-grid-promo">${cards}</div>
+    <aside class="vip-group-card" aria-labelledby="vip-group-title">
+      <span class="vip-group-icon" aria-hidden="true">👑</span>
+      <div><h3 id="vip-group-title">Já pagou? Entrar no grupo VIP</h3><p>O VIP vitalício inclui acesso ao grupo exclusivo da Figuraria.</p></div>
+      <a href="${vipGroupUrl}" target="_blank" rel="noopener noreferrer">Entrar no grupo VIP <span aria-hidden="true">↗</span></a>
+    </aside>
     ${enabled?'<p class="pricing-note"><a href="/pacote-10">Conheça o Pacote 10</a> · <a href="/upsell">Conheça a oferta VIP vitalício</a></p>':''}
     ${upgradeEnabled?'<div class="billing-upgrade" id="billing-upgrade" hidden><div><strong>Já tem um pacote?</strong><p>Complete o upgrade para VIP vitalício. O valor mantém a diferença atual entre os planos; no PIX, total R$ 11,01 com a taxa de serviço. No cartão, o total pode variar.</p></div><button id="billing-upgrade-button" type="button">Fazer upgrade para VIP</button></div>':''}
     <p class="pricing-note">No VIP, a quantidade de criações é ilimitada, sem mensalidade, e cada figurinha pode ter até 20 segundos. No cartão e em parcelas, o total pode variar. A reprodução de som depende da versão do WhatsApp.</p>

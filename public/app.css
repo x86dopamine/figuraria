@@ -194,3 +194,12 @@ body.has-free-trial-recovery{padding-bottom:calc(175px + env(safe-area-inset-bot
 .plan-promo .plan-features li:first-child{font-weight:800;color:#a5f4c1}
 .plan-promo .plan-buy{min-height:62px;font-size:18px;border-radius:15px;margin-top:8px}
 @media(max-width:600px){.plan-promo{padding:25px 22px;border-radius:20px}.plan-promo-banner{margin:-25px -22px 24px;padding:14px 18px;font-size:13px}.plan-promo-banner strong{font-size:12px;padding:5px 9px}.plan-promo .plan-topline h3{font-size:25px}.plan-promo .plan-description{font-size:17px}.plan-promo .plan-features{grid-template-columns:1fr;gap:12px}.plan-promo .plan-buy{font-size:16px}}
+
+.vip-group-card{display:flex;align-items:center;gap:16px;margin:24px auto 0;max-width:820px;padding:20px 24px;border:1px solid #49795a;border-radius:18px;background:linear-gradient(115deg,#1b3023,#14231b);box-shadow:0 8px 24px #0003}
+.vip-group-icon{display:grid;place-items:center;flex:0 0 48px;height:48px;border:1px solid #49795a;border-radius:15px;background:#254331;font-size:24px}
+.vip-group-card h3{font-size:18px;color:#e5f8eb;margin:0}
+.vip-group-card p{margin:5px 0 0;color:#b8cbbd;font-size:13px;line-height:1.5}
+.vip-group-card a{display:inline-flex;align-items:center;justify-content:center;gap:8px;margin-left:auto;padding:12px 18px;min-height:46px;border:1px solid #80efa5;border-radius:12px;background:var(--green);color:#092314;font-weight:800;font-size:14px;text-decoration:none;white-space:nowrap}
+.vip-group-card a:hover{background:#80efa5}
+.vip-group-card a:focus-visible{outline:2px solid #a2f6bd;outline-offset:4px}
+@media(max-width:600px){.vip-group-card{flex-wrap:wrap;padding:18px;gap:12px}.vip-group-card>div{flex:1;min-width:0}.vip-group-card a{width:100%;margin-left:0;white-space:normal}}

@@ -24,11 +24,12 @@ ${offers}`
 
 export function planWelcomeNotice(){
   return `👻 *Bem-vindo(a) à Figuraria!* 💚
+
+🌐 https://figuraria.onrender.com/
+
 Crie figurinhas pelo WhatsApp ou pelo site.
 
 🖼️ Envie uma foto ou vídeo com *.estatica*, *.animada* ou *.som* na legenda, ou responda à mídia com o comando.
 
-${offers}
-
-🌐 https://figuraria.onrender.com/`
+${offers}`
 }

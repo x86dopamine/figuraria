@@ -17,3 +17,4 @@ form#purchase-simulation input:focus-visible,form#purchase-simulation select:foc
 @media(max-width:550px){.delivery-status{padding:12px}}
 
 .command-phone-list{display:grid;gap:8px;margin:14px 0}.command-phone-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid #e3e0f0;border-radius:10px;background:#faf9ff}.command-phone-row code{font-size:14px;font-weight:700}.remove-command-phone{padding:8px 12px;background:#eeeaff;color:#493ba8}#command-phones-feedback{color:#235d38}
+#reply-delay-form{margin-top:14px;display:grid;gap:4px}#reply-delay{width:110px;padding:10px 12px;border:1px solid #c8c2de;border-radius:9px;font:inherit}#reply-delay-feedback{color:#235d38}

@@ -18,7 +18,8 @@ import {completeGroupSomUse,reserveGroupSomUse,releaseGroupSomUse} from './group
 import {completeFirstContactWelcome,reserveFirstContactWelcome,releaseFirstContactWelcome} from './whatsapp-welcome-store.ts'
 import { WhatsAppSendGuard } from './whatsapp-send-guard.ts'
 import {recordWhatsAppHealth,whatsappHealthSummary} from './whatsapp-health.ts'
-import {delayAutomaticReply,claimPromotionNotice,AutomaticTextDedup} from './whatsapp-notice-policy.ts'
+import {delayAutomaticReply,claimPromotionNotice,AutomaticTextDedup,getAutomaticReplyDelayMs,
+  setAutomaticReplyDelaySeconds,loadRemoteReplyDelay,saveRemoteReplyDelay} from './whatsapp-notice-policy.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 // Automatic channel processing was disabled by the owner; keep it off across redeploys.
@@ -365,6 +366,10 @@ export class LocalWhatsApp {
     this.directory=directory
     this.orders=new LocalOrders(join(directory,'orders.sqlite'))
     const settings=this.orders.settings()
+    if(!remoteAdminEnabled()){
+      const row=this.orders.db.prepare("SELECT value FROM settings WHERE key='reply-delay'").get()
+      if(row)setAutomaticReplyDelaySeconds(Number(row.value))
+    }
     this.state.paused=settings?.paused??false
     const daily=Number(process.env.LOCAL_WHATSAPP_DAILY_LIMIT||200)
     const perFiveMinutes=Number(process.env.LOCAL_WHATSAPP_USER_LIMIT||10)
@@ -590,6 +595,13 @@ export class LocalWhatsApp {
     })
   }
   ready(){return this.state.state==='connected'&&!this.state.paused&&this.orders.today()<this.flow.policy.daily}
+  async setReplyDelay(value:unknown){
+    if(remoteAdminEnabled())await saveRemoteReplyDelay(value)
+    else{
+      setAutomaticReplyDelaySeconds(value)
+      this.orders.db.prepare("INSERT INTO settings(key,value) VALUES('reply-delay',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(value))
+    }
+  }
   configure(paused:boolean,archive:boolean){
     this.orders.setSettings(paused,archive);this.state.paused=paused;this.flow.policy.archive=archive
     if(paused){this.resetChannelMirrorSession()}
@@ -1265,6 +1277,7 @@ export async function startLocalWhatsApp(){
   }
   const directory=resolve(process.env.LOCAL_WHATSAPP_DATA_DIR||'.local-whatsapp')
   await mkdir(directory,{recursive:true,mode:0o700})
+  if(remoteAdminEnabled())await loadRemoteReplyDelay()
   service=new LocalWhatsApp(directory)
   if(!remoteAdminEnabled()){
     const adminPort=Number(process.env.LOCAL_WHATSAPP_ADMIN_PORT||3002)
@@ -1306,7 +1319,7 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
   const cookie=/(?:^|;\s*)figuraria_admin=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1]||''
   if(cookie.length!==session.length||!timingSafeEqual(Buffer.from(cookie),Buffer.from(session))){json(res,401,{error:'Abra o painel local para iniciar uma sessão.'});return}
   if(req.method==='GET'&&path==='/api/status'){
-    json(res,200,{...bot.state,archive:bot.flow.policy.archive,today:bot.orders.today(),daily:bot.flow.policy.daily,
+    json(res,200,{...bot.state,replyDelaySeconds:getAutomaticReplyDelayMs()/1000,archive:bot.flow.policy.archive,today:bot.orders.today(),daily:bot.flow.policy.daily,
       perFiveMinutes:bot.flow.policy.perFiveMinutes,orders:bot.orders.list(),commandPhones:await bot.getCommandPhones()});return
   }
   if(req.method!=='POST'||req.headers.origin!==`http://${host}`||req.headers['content-type']!=='application/json'){
@@ -1320,6 +1333,7 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
     if(path==='/api/connect')await bot.connect(String(body.phone||'').replace(/\D/g,''))
     else if(path==='/api/disconnect')await bot.disconnect()
     else if(path==='/api/command-phones')await bot.setCommandPhones(body.phones)
+    else if(path==='/api/reply-delay')await bot.setReplyDelay(body?.seconds)
     else if(path==='/api/settings'){
       if(typeof body.paused!=='boolean'||typeof body.archive!=='boolean')throw Error('Confira as opções do painel.')
       bot.configure(body.paused,body.archive)
@@ -1328,7 +1342,7 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
   }catch(error){json(res,400,{error:error instanceof Error?error.message:'Solicitação recusada.'})}
 }
 
-type OperatorBot=Pick<LocalWhatsApp,'state'|'orders'|'flow'|'connect'|'disconnect'|'configure'|'sendText'|'channelStatus'>
+type OperatorBot=Pick<LocalWhatsApp,'state'|'orders'|'flow'|'connect'|'disconnect'|'configure'|'setReplyDelay'|'sendText'|'channelStatus'>
 type OperatorCaktoStore={
   createLifetimeCode():string|Promise<string>
   simulatePurchase(plan:'pack_10'|'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}):{code:string,expiresAt:number|null}|Promise<{code:string,expiresAt:number|null}>
@@ -1340,13 +1354,14 @@ type OperatorCaktoStore={
 type LoginAttempt={start:number,count:number}
 const operatorFile=(name:string)=>new URL('../operator/'+name,import.meta.url)
 
-export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSecret:()=>string,getStore:()=>OperatorCaktoStore=()=>caktoStore() as any){
+export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSecret:()=>string,getStore:()=>OperatorCaktoStore=()=>caktoStore() as any,
+  getCommandPhones:()=>Promise<string[]>=listCommandPhones){
   const sessions=new Map<string,number>(),attempts=new Map<string,LoginAttempt>()
   const maxAttempts=5,windowMs=15*60_000,sessionMs=12*60*60_000
   return async function remoteOperatorRoute(req:IncomingMessage,res:ServerResponse,url:URL){
     const path=url.pathname
     const known=['/operator','/operator/','/operator/api/login','/operator/api/logout','/operator/api/status',
-      '/operator/api/command-phones',
+      '/operator/api/command-phones','/operator/api/reply-delay',
       '/operator/api/connect','/operator/api/disconnect','/operator/api/settings','/operator/api/cakto/simulate','/operator/api/cakto/vip-code','/operator/api/cakto/retry-delivery',
       '/operator-login.js','/operator.js','/operator.css']
     if(!known.includes(path))return false
@@ -1411,8 +1426,9 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
       try{channelPosts=await getStore().channelPostSummary()}catch{}
       try{if(bot)channelPublishing=await bot.channelStatus()}catch{channelPublishing={canPublish:false,canAttempt:false,role:'UNKNOWN',state:'unavailable'}}
       json(res,200,{...(bot?.state||{state:'disconnected',message:'WhatsApp ainda não iniciou neste servidor.',code:'',phone:'',paused:false}),
+        replyDelaySeconds:getAutomaticReplyDelayMs()/1000,
         archive:bot?.flow.policy.archive??true,today:bot?.orders.today()??0,daily:bot?.flow.policy.daily??0,
-        perFiveMinutes:bot?.flow.policy.perFiveMinutes??0,orders:bot?.orders.list()??[],commandPhones:await listCommandPhones(),
+        perFiveMinutes:bot?.flow.policy.perFiveMinutes??0,orders:bot?.orders.list()??[],commandPhones:await getCommandPhones(),
         caktoConfigured:caktoReady(),upgradeConfigured:caktoUpgradeReady(),
         whatsappDeliveryReady:bot?.state.state==='connected',emailDeliveryReady:Boolean(process.env.BREVO_API_KEY&&process.env.BREVO_SENDER_EMAIL),
         channelOwnerConfigured:/^[a-f0-9]{64}$/.test(process.env.FIGURARIA_CHANNEL_OWNER_WALLET_HASH||''),channelPublishing,channelPosts,delivery,health,
@@ -1453,7 +1469,8 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
           json(res,200,{ok:true,simulated:true,...result});return true
         }
         const bot=getBot();if(!bot){json(res,503,{error:'WhatsApp ainda não iniciou neste servidor.'});return true}
-        if(path==='/operator/api/connect')await bot.connect(String(data?.phone||'').replace(/\D/g,''))
+        if(path==='/operator/api/reply-delay')await bot.setReplyDelay(data?.seconds)
+        else if(path==='/operator/api/connect')await bot.connect(String(data?.phone||'').replace(/\D/g,''))
         else if(path==='/operator/api/disconnect')await bot.disconnect()
         else if(path==='/operator/api/settings'){
           if(typeof data?.paused!=='boolean'||typeof data?.archive!=='boolean')throw Error('Confira as opções do painel.')

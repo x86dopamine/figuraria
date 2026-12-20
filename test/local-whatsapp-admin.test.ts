@@ -25,7 +25,7 @@ function response(){
 test('remote operator panel requires login and protects state-changing requests',async()=>{
   const directory=mkdtempSync(join(tmpdir(),'figuraria-operator-'))
   const bot=new LocalWhatsApp(directory)
-  const route=createRemoteOperatorRoute(()=>bot,()=>'z'.repeat(48))
+  const route=createRemoteOperatorRoute(()=>bot,()=>'z'.repeat(48),undefined,async()=>[])
   try{
     const page=response()
     await route(request('GET','/operator'),page, new URL(origin+'/operator'))
@@ -57,6 +57,17 @@ test('remote operator panel requires login and protects state-changing requests'
       {origin,cookie,'content-type':'application/json'}),save,new URL(origin+'/operator/api/settings'))
     assert.equal(save.statusCode,200)
     assert.equal(bot.state.paused,true)
+
+    const delay=response()
+    await route(request('POST','/operator/api/reply-delay',{seconds:12},
+      {origin,cookie,'content-type':'application/json'}),delay,new URL(origin+'/operator/api/reply-delay'))
+    assert.equal(delay.statusCode,200)
+    assert.equal(bot.orders.db.prepare("SELECT value FROM settings WHERE key='reply-delay'").get()?.value,'12')
+    const invalidDelay=response()
+    await route(request('POST','/operator/api/reply-delay',{seconds:61},
+      {origin,cookie,'content-type':'application/json'}),invalidDelay,new URL(origin+'/operator/api/reply-delay'))
+    assert.equal(invalidDelay.statusCode,400)
+    await bot.setReplyDelay(5)
 
     const logout=response()
     await route(request('POST','/operator/api/logout',{},

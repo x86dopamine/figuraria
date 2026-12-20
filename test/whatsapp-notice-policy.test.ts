@@ -1,6 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {AutomaticTextDedup,claimPromotionNotice,automaticReplyDelayMs,promotionCooldownMs} from '../src/whatsapp-notice-policy.ts'
+import {AutomaticTextDedup,claimPromotionNotice,automaticReplyDelayMs,promotionCooldownMs,
+  getAutomaticReplyDelayMs,setAutomaticReplyDelaySeconds} from '../src/whatsapp-notice-policy.ts'
+
+test('atraso aceita segundos inteiros e rejeita valores inválidos',()=>{
+  try{
+    assert.equal(getAutomaticReplyDelayMs(),5000)
+    setAutomaticReplyDelaySeconds(12)
+    assert.equal(getAutomaticReplyDelayMs(),12000)
+    for(const value of [-1,61,1.5,'5',null])assert.throws(()=>setAutomaticReplyDelaySeconds(value))
+    assert.equal(getAutomaticReplyDelayMs(),12000)
+  }finally{setAutomaticReplyDelaySeconds(5)}
+})
 
 test('text deduplication is scoped to the conversation and expires',()=>{
   const dedup=new AutomaticTextDedup()

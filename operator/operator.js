@@ -3,6 +3,7 @@ let current={paused:false,archive:true};
 let dirty=false;
 let commandPhones=[];
 let commandPhonesDirty=false;
+let replyDelayDirty=false;
 const prefix=location.pathname.startsWith('/operator')?'/operator':'';
 const labels={pending:'Aguardando código',preparing:'Preparando',attempted:'Enviando',waiting:'Aguardando entrega',
   archived:'Entregue e arquivado',delivered:'Entregue',archive_failed:'Entregue; falha ao arquivar',kept:'Entregue; conversa preservada',
@@ -16,6 +17,7 @@ if(prefix){el('logout').hidden=false;el('logout').addEventListener('click',async
 async function refresh(){
   try{
     current=await request('/api/status');
+    if(!replyDelayDirty&&Number.isInteger(current.replyDelaySeconds))el('reply-delay').value=current.replyDelaySeconds;
     el('status').textContent=current.message;
     const health=current.health;
     const date=value=>value?new Date(value).toLocaleString('pt-BR'):'sem registro';
@@ -88,6 +90,16 @@ el('connect').addEventListener('submit',async event=>{
 });
 el('disconnect').addEventListener('click',async()=>{try{await request('/api/disconnect',{});await refresh();}catch(error){el('feedback').textContent=error.message;}});
 for(const id of ['archive','paused'])el(id).addEventListener('change',()=>{dirty=true;});
+el('reply-delay').addEventListener('input',()=>{replyDelayDirty=true;});
+el('reply-delay-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const seconds=Number(el('reply-delay').value);
+  try{
+    await request('/api/reply-delay',{seconds});
+    replyDelayDirty=false;el('reply-delay-feedback').textContent='Atraso atualizado.';
+    await refresh();
+  }catch(error){el('reply-delay-feedback').textContent=error.message;}
+});
 el('save').addEventListener('click',async()=>{
   try{await request('/api/settings',{archive:el('archive').checked,paused:el('paused').checked});dirty=false;el('feedback').textContent='Opções atualizadas.';await refresh();}
   catch(error){el('feedback').textContent=error.message;}

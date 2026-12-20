@@ -4,12 +4,29 @@ import {pool} from './db.ts'
 import {commandPhoneVariants} from './whatsapp-command-access.ts'
 
 export const automaticReplyDelayMs=5000
+let configuredReplyDelayMs=automaticReplyDelayMs
+export const getAutomaticReplyDelayMs=()=>configuredReplyDelayMs
+export function setAutomaticReplyDelaySeconds(value:unknown){
+  if(typeof value!=='number'||!Number.isInteger(value)||value<0||value>60)
+    throw Error('Informe um atraso inteiro de 0 a 60 segundos.')
+  configuredReplyDelayMs=value*1000
+}
+export async function loadRemoteReplyDelay(){
+  const result=await pool.query<{delay_seconds:number}>("SELECT delay_seconds FROM whatsapp_reply_settings WHERE id=1")
+  if(result.rows[0])setAutomaticReplyDelaySeconds(Number(result.rows[0].delay_seconds))
+}
+export async function saveRemoteReplyDelay(value:unknown){
+  if(typeof value!=='number'||!Number.isInteger(value)||value<0||value>60)
+    throw Error('Informe um atraso inteiro de 0 a 60 segundos.')
+  await pool.query("INSERT INTO whatsapp_reply_settings(id,delay_seconds) VALUES(1,$1) ON CONFLICT(id) DO UPDATE SET delay_seconds=EXCLUDED.delay_seconds",[value])
+  setAutomaticReplyDelaySeconds(value)
+}
 export const promotionCooldownMs=24*60*60_000
 
 export const isPromotionNotice=(text:string)=>text.startsWith('🎉 Sua figurinha grátis foi entregue!')||
   text.startsWith('🎁 Seu crédito grátis já foi usado.')
 
-export async function delayAutomaticReply(){await wait(automaticReplyDelayMs)}
+export async function delayAutomaticReply(){await wait(getAutomaticReplyDelayMs())}
 
 // Store only a digest. Reserve before sending so restarts and concurrent events
 // cannot repeat a promotion whose delivery may already have succeeded.

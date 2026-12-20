@@ -1,6 +1,6 @@
 # Efeitos e seleção de vídeo
 
-- Colar um link público de vídeo TikTok no criador importa a mídia e abre o editor. O servidor aceita somente links TikTok de vídeo individual, com duração confirmada de até 60 segundos e arquivo de até 16 MB. Links privados, removidos ou bloqueados podem exigir que a pessoa selecione o arquivo da galeria.
+- Colar um link público de vídeo TikTok no criador importa a mídia e abre o editor. O servidor aceita links de vídeos individuais sem limite de duração na origem, com arquivo de até 16 MB. Os limites de duração da figurinha continuam em vigor. Links privados, removidos ou bloqueados podem exigir que a pessoa selecione o arquivo da galeria.
 - Vídeos TikTok importados usam os mesmos controles de enquadramento, corte, efeitos e conversão que os vídeos enviados da galeria. A mídia baixada fica apenas em diretório temporário e é apagada após a importação.
 
 - Remover do VIP a promessa de envio de vídeos diretamente ao WhatsApp.

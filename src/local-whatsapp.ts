@@ -528,8 +528,7 @@ export class LocalWhatsApp {
     }catch(error){
       if(sock!==this.socket||this.state.state!=='connected')return
       const reason=error instanceof Error?error.message:'unavailable'
-      const message=reason==='duration-too-long'?'Esse vídeo passa de 1 minuto. Envie um vídeo do TikTok de até 60 segundos.'
-        :reason==='duration-unknown'?'Não consegui confirmar a duração desse vídeo do TikTok.'
+      const message=reason==='duration-unknown'?'Não consegui ler a duração desse vídeo do TikTok.'
         :reason==='too-large'?'Esse vídeo ultrapassa 16 MB, o limite para envio pelo bot.'
         :reason==='busy'?'O importador está ocupado. Tente novamente em alguns segundos.'
         :reason==='rate-limited'?'Você já pediu vários vídeos. Aguarde um minuto para enviar outro link.'

@@ -195,7 +195,7 @@ body.has-free-trial-recovery{padding-bottom:calc(175px + env(safe-area-inset-bot
 .plan-promo .plan-buy{min-height:62px;font-size:18px;border-radius:15px;margin-top:8px}
 @media(max-width:600px){.plan-promo{padding:25px 22px;border-radius:20px}.plan-promo-banner{margin:-25px -22px 24px;padding:14px 18px;font-size:13px}.plan-promo-banner strong{font-size:12px;padding:5px 9px}.plan-promo .plan-topline h3{font-size:25px}.plan-promo .plan-description{font-size:17px}.plan-promo .plan-features{grid-template-columns:1fr;gap:12px}.plan-promo .plan-buy{font-size:16px}}
 
-.vip-group-card{display:flex;align-items:center;gap:16px;margin:24px auto 0;max-width:820px;padding:20px 24px;border:1px solid #49795a;border-radius:18px;background:linear-gradient(115deg,#1b3023,#14231b);box-shadow:0 8px 24px #0003}
+.vip-group-card{display:flex;align-items:center;gap:16px;box-sizing:border-box;width:100%;max-width:1050px;margin:0 auto;padding:20px 24px;border:1px solid #49795a;border-radius:20px;background:linear-gradient(115deg,#1b3023,#14231b);box-shadow:0 8px 24px #0003}
 .vip-group-icon{display:grid;place-items:center;flex:0 0 48px;height:48px;border:1px solid #49795a;border-radius:15px;background:#254331;font-size:24px}
 .vip-group-card h3{font-size:18px;color:#e5f8eb;margin:0}
 .vip-group-card p{margin:5px 0 0;color:#b8cbbd;font-size:13px;line-height:1.5}

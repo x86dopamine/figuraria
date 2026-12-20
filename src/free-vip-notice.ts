@@ -18,6 +18,8 @@ Informe no checkout o mesmo número do WhatsApp. A liberação é automática ap
 export function planWelcomeNotice(){
   return `👻 *Bem-vindo(a) à Figuraria!* 💚
 
+🌐 Acesse o site: https://figuraria.onrender.com/
+
 Crie figurinhas estáticas, animadas e com áudio pelo WhatsApp. Escolha seu acesso para começar:
 
 🎟️ *Pacote 10* · 10 figurinhas

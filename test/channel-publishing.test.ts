@@ -36,6 +36,7 @@ test('Canal Figuraria: mantém a fila sem permissão e publica a figurinha quand
         :{canPublish:false,role:'SUBSCRIBER',state:'admin-required'}},
       channelMessageId(){return 'MSG-CHANNEL-1'},
       async publishStickerToChannel(){published++},
+      async publishTextToChannel(){throw Error('Publicação de texto inesperada.')},
     }
     assert.equal(await processChannelPost(store,sender),false)
     assert.equal(store.channelPostSummary().queued,1)

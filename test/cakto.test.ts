@@ -120,7 +120,7 @@ test('canal: somente a carteira proprietária enfileira a figurinha da geração
     assert.equal(store.channelPostSummary().queued,1)
     const job=store.claimChannelPost('MSG-ID-1')
     assert.ok(job)
-    assert.equal(job!.sticker.toString(),outputs[0].bytes.toString())
+    assert.equal(job!.sticker?.toString(),outputs[0].bytes.toString())
     assert.equal(job!.messageId,'MSG-ID-1')
     store.finishChannelPost(job!.id,false,'Envio incerto')
     assert.equal(store.channelPostSummary().uncertain,1)

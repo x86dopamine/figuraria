@@ -9,7 +9,7 @@ import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
-import {convertMedia,prepareSoundStickerImage,type MediaOutput} from './media.ts'
+import {bindStickerAudio,convertMedia,prepareSoundStickerImage,type MediaOutput} from './media.ts'
 import {hasCommandUnlimitedAccess,listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
 import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
@@ -199,9 +199,12 @@ function buildSoundStickerWrapper(sticker:any,audio:any):Buffer{
 async function createAudioStreamingSidecar(audio:Buffer,audioMessage:any):Promise<Buffer>{
   const mediaKey=channelBytes(audioMessage?.mediaKey)
   const expectedHash=channelBytes(audioMessage?.fileEncSha256)
-  if(!mediaKey||!mediaKey.length||!expectedHash||expectedHash.length!==32){
+  const plainHash=channelBytes(audioMessage?.fileSha256)
+  if(!mediaKey||mediaKey.length!==32||!expectedHash||expectedHash.length!==32||!plainHash||plainHash.length!==32){
     throw Error('O upload do áudio não retornou as chaves necessárias para reproduzir a figurinha.')
   }
+  if(!timingSafeEqual(createHash('sha256').update(audio).digest(),plainHash))
+    throw Error('O áudio preparado não corresponde ao arquivo da figurinha.')
   const keys=await getMediaKeys(mediaKey,'audio')
   if(!keys?.iv||!keys.cipherKey||!keys.macKey)throw Error('Não foi possível preparar o streaming do áudio.')
   const iv=Buffer.from(keys.iv)
@@ -926,6 +929,7 @@ export class LocalWhatsApp {
     await caktoStore().queueChannelAutomation({source:'whatsapp-redemption',eventId:order.hash,sticker:Buffer.from(order.sticker)})
   }
   async publishStickerToChannel(sticker:Buffer,jid:string,messageId:string,audio?:Buffer,audioDuration=0){
+    if(audio)sticker=bindStickerAudio(sticker,audio)
     const isAnimated=sticker.includes(Buffer.from('ANMF'))
     const stickerLimit=audio?16*1024*1024:(isAnimated?500_000:100_000)
     if(!sticker.length||sticker.length>stickerLimit)throw Error('Figurinha inválida para o Canal.')
@@ -1003,11 +1007,12 @@ export class LocalWhatsApp {
     const sock=this.requireSocket()
     const sticker=outputs.find(output=>output.type==='sticker')
     if(!sticker)throw Error('A conversão não produziu uma figurinha.')
-    const content=await prepareWAMessageMedia({sticker:Buffer.from(sticker.bytes),mimetype:'image/webp',
+    const audio=outputs.find(output=>output.type==='audio')
+    const stickerBytes=audio?bindStickerAudio(sticker.bytes,audio.bytes):Buffer.from(sticker.bytes)
+    const content=await prepareWAMessageMedia({sticker:stickerBytes,mimetype:'image/webp',
       isAnimated:sticker.bytes.includes(Buffer.from('ANMF'))},
       {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
     Object.assign(content.stickerMessage!,{width:512,height:512,stickerSentTs:Date.now()})
-    const audio=outputs.find(output=>output.type==='audio')
     if(!audio)return content
     const preparedAudio=await prepareWAMessageMedia({audio:Buffer.from(audio.bytes),mimetype:'audio/ogg; codecs=opus',
       ptt:false,seconds:Math.ceil(sticker.duration??seconds)},
@@ -1019,7 +1024,7 @@ export class LocalWhatsApp {
   private async prepare(order:Order){
     const sock=this.requireSocket()
     if(!order.sticker)throw Error('Figurinha expirada.')
-    const sticker=Buffer.from(order.sticker)
+    const sticker=order.audio?bindStickerAudio(Buffer.from(order.sticker),Buffer.from(order.audio)):Buffer.from(order.sticker)
     const content=await prepareWAMessageMedia({sticker,mimetype:'image/webp',isAnimated:sticker.includes(Buffer.from('ANMF'))},
       {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
     Object.assign(content.stickerMessage!,{width:512,height:512,stickerSentTs:Date.now()})

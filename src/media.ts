@@ -103,7 +103,7 @@ function cropFilter(crop:CropRegion,width:number,height:number,target=512,scaleF
 
 // libwebp folds identical frames into a still. Keep the animation container for
 // WhatsApp by reusing that encoded frame twice with the source's display time.
-function keepAnimation(bytes: Buffer, seconds: number): Buffer {
+function keepAnimation(bytes: Buffer, seconds: number, fullFrames=false): Buffer {
   const frameParts: Buffer[] = []
   const frames: Buffer[] = []
   for (let offset = 12; offset + 8 <= bytes.length;) {
@@ -114,7 +114,21 @@ function keepAnimation(bytes: Buffer, seconds: number): Buffer {
     if (['ALPH', 'VP8 ', 'VP8L'].includes(tag)) frameParts.push(bytes.subarray(offset, end))
     offset = end
   }
-  if (frames.length > 1) return bytes
+  if (frames.length > 1 && !fullFrames) return bytes
+  if (frames.length > 1) {
+    // The non-optimizing encoder emits complete canvas frames. Replace the
+    // canvas on each frame so transparent pixels cannot retain old edges.
+    const result=Buffer.from(bytes)
+    for(let offset=12;offset+8<=result.length;){
+      const size=result.readUInt32LE(offset+4)
+      if(result.toString('ascii',offset,offset+4)==='ANMF'&&size>=16&&
+        result.readUIntLE(offset+8,3)===0&&result.readUIntLE(offset+11,3)===0&&
+        result.readUIntLE(offset+14,3)===511&&result.readUIntLE(offset+17,3)===511)
+        result[offset+23]=(result[offset+23]&~1)|2
+      offset+=8+size+(size&1)
+    }
+    return result
+  }
   if (!frames.length && !frameParts.length) throw new MediaError('O arquivo não gerou quadros para a figurinha.')
   function chunk(tag: string, data: Buffer): Buffer {
     const header = Buffer.alloc(8)
@@ -132,6 +146,8 @@ function keepAnimation(bytes: Buffer, seconds: number): Buffer {
     frame.writeUIntLE(511, 9, 3)
     frame[15] = 2 // replace the full canvas without blending
   }
+  if(fullFrames&&frame.readUIntLE(0,3)===0&&frame.readUIntLE(3,3)===0&&
+    frame.readUIntLE(6,3)===511&&frame.readUIntLE(9,3)===511)frame[15]=(frame[15]&~1)|2
   const duration = Math.max(200, Math.min(20000, Math.round(seconds * 1000) || 200))
   frame.writeUIntLE(Math.floor(duration / 2), 12, 3)
   const first = chunk('ANMF', frame)
@@ -239,6 +255,17 @@ function withSoundHash(input:Buffer,audioHash:string,sourceMeta?:SoundStickerMet
   header.writeUInt32LE(4+body.length,4)
   header.write('WEBP',8,4,'ascii')
   return Buffer.concat([header,body])
+}
+
+// Bind the exact uploaded Opus file to the WebP, including older saved orders.
+// This only rewrites metadata and leaves every encoded animation frame intact.
+export function bindStickerAudio(sticker:Buffer,audio:Buffer):Buffer{
+  if(!Buffer.isBuffer(audio)||audio.length<32||audio.length>maxAudio||
+    audio.toString('ascii',0,4)!=='OggS'||!audio.includes(Buffer.from('OpusHead')))
+    throw new MediaError('O áudio da figurinha não é um arquivo Opus/Ogg válido.')
+  const meta=extractSoundStickerMeta(parseSoundStickerChunks(sticker))
+  const hash=createHash('sha256').update(audio).digest('base64')
+  return meta['sound-sha256']===hash?sticker:withSoundHash(sticker,hash,meta)
 }
 
 export function prepareStickerAttribution(input:Buffer):Buffer{
@@ -519,9 +546,13 @@ async function convertMediaImpl(
             ? `scale=${detail}:${detail}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop=${detail}:${detail},setsar=1`
             : `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1`
         : frameFit
+      // Resize the picture before adding transparent margins. Scaling across
+      // transparent black can introduce thin dark edges in the animation.
+      const upscale=detail<512&&animatedSticker?`,scale=round(iw*512/${detail}):round(ih*512/${detail}):flags=lanczos`
+        :detail<512?`,scale=round(iw*${detail}/512):round(ih*${detail}/512):flags=area,scale=round(iw*512/${detail}):round(ih*512/${detail}):flags=lanczos`:''
       return (animatedSticker ? timing+'fps=' + fps + ':round=near:eof_action=pass,' : '') + fastFrameFit +
-        `,format=yuva420p,pad=${animatedSticker?detail:512}:${animatedSticker?detail:512}:(ow-iw)/2:(oh-ih)/2:color=black@0` +
-        (detail < 512 ? (animatedSticker?'':',scale='+detail+':'+detail+':flags=area')+',scale=512:512:flags=lanczos' : '')
+        (animatedSticker?'':',format=bgra') + upscale +
+        `,format=bgra,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0`
     }
     const audioFile = join(directory, 'audio.ogg')
     const encodeAudio = async (seekStart: number, duration: number): Promise<MediaOutput> => {
@@ -533,7 +564,7 @@ async function convertMediaImpl(
       if (!hasAudio) throw new MediaError('O vídeo não tem faixa de áudio.')
       const [fps, quality, detail] = settings[0]
       try {
-        await encode(['-map', '0:' + index, '-an', '-vf', stickerFilter(fps, detail), '-c:v', 'libwebp_anim',
+        await encode(['-map', '0:' + index, '-an', '-vf', stickerFilter(fps, detail), '-c:v', 'libwebp',
           '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : '4',
           '-loop', '0', file], deadline - 15_000)
       } catch (error) {
@@ -544,13 +575,22 @@ async function convertMediaImpl(
       // Direct sound messages carry a WebP and an Opus attachment. Keep the
       // pack size limit on the other paths and bound this upload independently.
       const maxDirectStickerBytes = 4 * 1024 * 1024
+      let fullFrames=true
+      if ((await stat(file)).size > maxDirectStickerBytes){
+        // Preserve the same frame rate and quality with WebP's delta encoding
+        // when independent frames exceed the upload limit.
+        await encode(['-map','0:'+index,'-an','-vf',stickerFilter(fps,detail),'-c:v','libwebp_anim',
+          '-threads','1','-quality',String(quality),'-loop','0',file],deadline-15_000)
+        fullFrames=false
+      }
       if ((await stat(file)).size > maxDirectStickerBytes)
         throw new MediaError('O trecho ficou grande demais para uma única figurinha com essa qualidade. Escolha um trecho menor.')
       const encoded = await artifact(file, 'sticker', 'image/webp', maxDirectStickerBytes)
-      const bytes = prepareStickerAttribution(keepAnimation(encoded.bytes, renderedDuration))
+      const unbound = prepareStickerAttribution(keepAnimation(encoded.bytes, renderedDuration,fullFrames))
+      const audio = await encodeAudio(clipStart, renderedDuration)
+      const bytes = bindStickerAudio(unbound,audio.bytes)
       if (bytes.length > maxDirectStickerBytes)
         throw new MediaError('O trecho ficou grande demais para uma única figurinha com essa qualidade. Escolha um trecho menor.')
-      const audio = await encodeAudio(clipStart, renderedDuration)
       console.info('[mídia] Figurinha única com som pronta', { bytes: bytes.length, fps, quality, detail, duration: renderedDuration })
       return [{ ...encoded, bytes, duration: renderedDuration }, audio]
     }
@@ -560,6 +600,7 @@ async function convertMediaImpl(
       options.onProgress?.(`Codificando a animação: tentativa ${settings.findIndex(s=>s[0]===fps&&s[1]===quality)+1} de ${settings.length}.`)
       const attemptStarted=Date.now()
       const filter = stickerFilter(fps, detail)
+      let fullFrames=animatedSticker
       try{
         // Measure a short sample before paying for a full animation at this setting.
         if(animatedSticker&&renderedDuration>2){
@@ -582,8 +623,9 @@ async function convertMediaImpl(
             ? sampleSize-frameBytes+frames[0]+(frameBytes-frames[0])/(frames.length-1)*Math.max(1,Math.ceil(fps*renderedDuration)-1)
             : sampleSize
           if(estimated>limit*1.05&&detail>160)continue
+          if(frames.length>1&&frames[0]*Math.ceil(fps*renderedDuration)>limit*1.05)fullFrames=false
         }
-        await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker ? 'libwebp_anim' : 'libwebp',
+        await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker&&!fullFrames?'libwebp_anim':'libwebp',
           '-threads', '1', '-quality', String(quality), '-compression_level', animatedSticker ? (fastProfile ? '2' : '4') : '1',
           ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file], Math.min(deadline,Date.now()+(fastProfile?18_000:35_000)))
       }catch(error){
@@ -598,7 +640,13 @@ async function convertMediaImpl(
         throw error
       }
       let encoded = await readFile(file)
-      let candidate = animatedSticker ? keepAnimation(encoded, renderedDuration) : encoded
+      if(animatedSticker&&encoded.length>limit){
+        await encode(['-map','0:'+index,'-an','-vf',filter,'-c:v','libwebp_anim',
+          '-threads','1','-quality',String(quality),'-loop','0',file],Math.min(deadline,Date.now()+(fastProfile?18_000:35_000)))
+        encoded=await readFile(file)
+        fullFrames=false
+      }
+      let candidate = animatedSticker ? keepAnimation(encoded, renderedDuration,fullFrames) : encoded
       let attributed = candidate.length ? prepareStickerAttribution(candidate) : Buffer.alloc(0)
       const isLastSetting=quality===settings[settings.length-1][1]
       let trimAttempts=0
@@ -623,7 +671,9 @@ async function convertMediaImpl(
         console.info('[mídia] Ajuste mínimo de duração',{fps,quality,detail,duration:renderedDuration,bytes:attributed.length})
       }
       console.info('[mídia] Tentativa concluída', {fps,quality,detail,bytes:attributed.length,ms:Date.now()-attemptStarted})
-      if(attributed.length<=limit&&candidate.length){sticker=attributed;break}
+      // Leave room for the audio digest in the EXIF when a sound is attached.
+      const metadataReserve=animatedSticker&&hasAudio&&audioMode==='separate'?64:0
+      if(attributed.length+metadataReserve<=limit&&candidate.length){sticker=attributed;break}
     }
     if (!sticker) {
       if(conversionTimedOut)throw new MediaError('A conversão demorou mais do que o servidor permite. Tente um trecho menor.')
@@ -631,7 +681,9 @@ async function convertMediaImpl(
     }
     const outputs: MediaOutput[] = [{ type: 'sticker', mime: 'image/webp', bytes: sticker, duration: renderedDuration }]
     if (animatedSticker && hasAudio && audioMode === 'separate') {
-      outputs.push(await encodeAudio(clipStart, renderedDuration))
+      const audio=await encodeAudio(clipStart, renderedDuration)
+      outputs[0].bytes=bindStickerAudio(outputs[0].bytes,audio.bytes)
+      outputs.push(audio)
     }
     return outputs
   } catch (error) {

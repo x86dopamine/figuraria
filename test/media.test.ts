@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { convertMedia } from '../src/media.ts'
+import { bindStickerAudio, convertMedia } from '../src/media.ts'
 
 const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg'
 const ffprobe = process.env.FFPROBE_PATH || 'ffprobe'
@@ -78,6 +79,13 @@ test('vídeo com áudio respeita os três modos e o recorte de dez segundos', as
     for (const output of outputs) {
       if (output.type === 'sticker') {
         assert.ok(checkAnimation(output.bytes) >= 9000)
+        if(mode==='separate'){
+          const audio=outputs.find(item=>item.type==='audio')!
+          const hash=createHash('sha256').update(audio.bytes).digest('base64')
+          assert.ok(output.bytes.includes(Buffer.from(`\"sound-sha256\":\"${hash}\"`)))
+          assert.deepEqual(bindStickerAudio(output.bytes,audio.bytes),output.bytes)
+          assert.throws(()=>bindStickerAudio(output.bytes,Buffer.from('invalid audio')),/Opus\/Ogg/)
+        }
         continue
       }
       const file = join(dir, output.type === 'video' ? 'converted.mp4' : 'converted.ogg')
@@ -104,6 +112,42 @@ test('vídeos muito curtos e cenas paradas continuam animados', async () => {
     const [out] = await convertMedia(await readFile(file), 'video/mp4', 'silent')
     const duration = checkAnimation(out.bytes)
     if (name === 'parado') assert.ok(duration >= 900 && duration <= 1100)
+  }
+})
+
+test('margens transparentes não criam linhas escuras no quadro da animação',async()=>{
+  const file=join(dir,'wide-red.mp4')
+  execFileSync(ffmpeg,['-v','error','-f','lavfi','-i','color=red:size=638x358:rate=15',
+    '-t','1','-c:v','libx264',file],{windowsHide:true})
+  const [sticker]=await convertMedia(await readFile(file),'video/mp4','silent')
+  const bytes=sticker.bytes
+  let frame:Buffer|undefined
+  for(let p=12;p+8<=bytes.length;){
+    const size=bytes.readUInt32LE(p+4)
+    if(bytes.toString('ascii',p,p+4)==='ANMF'){frame=bytes.subarray(p+8,p+8+size);break}
+    p+=8+size+(size&1)
+  }
+  assert.ok(frame)
+  assert.equal(frame.readUIntLE(0,3),0)
+  assert.equal(frame.readUIntLE(3,3),0)
+  assert.equal(frame.readUIntLE(6,3)+1,512)
+  assert.equal(frame.readUIntLE(9,3)+1,512)
+  assert.equal(frame[15]&2,2)
+  const width=frame.readUIntLE(6,3)+1,height=frame.readUIntLE(9,3)+1
+  const payload=frame.subarray(16)
+  const header=Buffer.alloc(12)
+  const vp8x=Buffer.alloc(18)
+  vp8x.write('VP8X');vp8x.writeUInt32LE(10,4);vp8x[8]=0x10
+  vp8x.writeUIntLE(width-1,12,3);vp8x.writeUIntLE(height-1,15,3)
+  header.write('RIFF');header.writeUInt32LE(payload.length+4+vp8x.length,4);header.write('WEBP',8)
+  const still=join(dir,'first-frame.webp')
+  await writeFile(still,Buffer.concat([header,vp8x,payload]))
+  const rgba=execFileSync(ffmpeg,['-v','error','-i',still,'-pix_fmt','rgba','-f','rawvideo','pipe:1'],
+    {maxBuffer:2_000_000,windowsHide:true})
+  assert.equal(rgba.length,width*height*4)
+  for(let y=Math.floor(height*0.25);y<Math.floor(height*0.75);y++)for(const x of [3,Math.floor(width/2),width-4]){
+    const i=4*(y*width+x)
+    assert.ok(rgba[i]>180&&rgba[i+3]>240,`pixel escuro em ${x},${y}: ${rgba.subarray(i,i+4)}`)
   }
 })
 
@@ -146,6 +190,8 @@ test('som VIP preserva os 20 s e o perfil em uma única figurinha com áudio', a
       { maxDurationSeconds: 20, fast: true, singleLongSound: true })
     assert.deepEqual(outputs.map(item => [item.type, item.duration]), [['sticker', 20], ['audio', 20]])
     const [sticker, audio] = outputs
+    const hash=createHash('sha256').update(audio.bytes).digest('base64')
+    assert.ok(sticker.bytes.includes(Buffer.from(`\"sound-sha256\":\"${hash}\"`)))
     assert.equal(sticker.bytes.length > 500 * 1024, complex)
     const videoMs = checkAnimation(sticker.bytes, 20_100, complex ? 239 : 2, 4 * 1024 * 1024)
     const audioFile = join(dir, 'vip.ogg')

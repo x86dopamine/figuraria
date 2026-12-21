@@ -8,51 +8,42 @@ showcasePlay?.addEventListener('click',async()=>{
 });
 showcaseVideo?.addEventListener('ended',()=>{showcasePlay.hidden=false;showcaseVideo.controls=false;});
 
-const purchaseExample=document.getElementById('purchase-example');
-if(purchaseExample){
+const vipMembers=["Lucas B.","Gabriel M.","Mariana S.","Pedro H.","Juliana C.","Rafael A.","Beatriz R.","Matheus L.","Camila F.","Bruno P.","Larissa G.","Felipe D.","Isabela V.","Gustavo N.","Amanda T.","Vinícius R.","Letícia M.","André S.","Carolina B.","Daniel F.","Fernanda A.","João C.","Patrícia L.","Leonardo G.","Gabriela P.","Thiago V.","Jéssica N.","Henrique D.","Victoria R.","Diego M.","Luana S.","Marcelo B.","Renata H.","Eduardo F.","Natália C.","Ricardo A.","Sofia L.","Rodrigo P.","Alice G.","Guilherme T.","Manuela D.","Arthur V.","Helena N.","Bernardo R.","Laura M.","Miguel S.","Valentina B.","Davi H.","Lorena F.","Samuel C.","Yasmin A.","Nicolas L.","Cecília P.","Heitor G.","Bianca T.","Enzo D.","Ana V.","Murilo N.","Clara R.","Breno M.","Aline S.","Caio B.","Sabrina H.","Vitor F.","Carla C.","Antônio A.","Vanessa L.","Marcos P.","Priscila G.","Alexandre T.","Débora D.","Igor V.","Mônica N.","Renan R.","Tatiane M.","Fábio S.","Luiza B.","César H.","Melissa F.","Otávio C.","Bruna A.","Emanuel L.","Ester P.","Danilo G.","Raquel T.","Paulo D.","Elisa V.","José N.","Adriana R.","Wesley M.","Bárbara S.","Alex B.","Mirella H.","Luiz F.","Giovanna C.","Erick A.","Sarah L.","Christian P.","Rebeca G.","Francisco T."];
+const purchaseNotice=document.getElementById('purchase-example');
+if(purchaseNotice){
   const title=document.getElementById('purchase-example-title');
   const payment=document.getElementById('purchase-example-payment');
   const dismiss=document.getElementById('purchase-example-dismiss');
-  const notices=[
-    { title:'VIP vitalício no Pix', payment:'Um pagamento para criar sem limite.' },
-    { title:'VIP vitalício no cartão', payment:'Figurinhas ilimitadas. Veja o total no checkout.' },
-  ];
-  let noticeIndex=0;
-  let next;
-  let close;
-  let dismissed=false;
-
-  function showExample(){
-    if(dismissed)return;
-    if(document.hidden||document.querySelector('dialog[open]')){
-      next=setTimeout(showExample,3500);
-      return;
-    }
-    const notice=notices[noticeIndex];
-    noticeIndex=(noticeIndex+1)%notices.length;
-    title.textContent=notice.title;
-    payment.textContent=notice.payment;
-    purchaseExample.hidden=false;
-    close=setTimeout(hideExample,6500);
-    next=setTimeout(showExample,26000+Math.floor(Math.random()*18001));
-  }
-
-  function hideExample(){
-    if(purchaseExample.contains(document.activeElement))return;
-    purchaseExample.hidden=true;
-  }
-
-  dismiss.addEventListener('blur',()=>{
-    if(!dismissed&&!purchaseExample.hidden){
-      clearTimeout(close);
-      close=setTimeout(hideExample,1500);
-    }
-  });
-  dismiss.addEventListener('click',()=>{
-    dismissed=true;
-    purchaseExample.hidden=true;
+  const key='figuraria:vip-notices:shown:v1';
+  let shown=new Set();
+  try {
+    const saved=JSON.parse(sessionStorage.getItem(key)||'[]');
+    if(Array.isArray(saved))shown=new Set(saved.filter(name=>vipMembers.includes(name)));
+  } catch {}
+  let next,close,dismissed=false;
+  function schedule(delay){
     clearTimeout(next);
+    if(!dismissed&&!document.hidden&&shown.size<vipMembers.length)next=setTimeout(showNotice,delay);
+  }
+  function showNotice(){
+    if(dismissed||document.hidden)return;
+    if(document.querySelector('dialog[open]')){schedule(3500);return;}
+    const remaining=vipMembers.filter(name=>!shown.has(name));
+    if(!remaining.length)return;
+    const name=remaining[Math.floor(Math.random()*remaining.length)];
+    shown.add(name);
+    try{sessionStorage.setItem(key,JSON.stringify([...shown]));}catch{}
+    title.textContent=name+' ativou o Acesso Ilimitado';
+    payment.textContent='Pix aprovado • liberado no WhatsApp';
     clearTimeout(close);
-  });
-  next=setTimeout(showExample,3000);
+    purchaseNotice.hidden=false;
+    close=setTimeout(()=>{purchaseNotice.hidden=true;},4000);
+    schedule(Math.floor(Math.random()*10001));
+  }
+  function clear(){clearTimeout(next);clearTimeout(close);purchaseNotice.hidden=true;}
+  dismiss.addEventListener('click',()=>{dismissed=true;clear();});
+  document.addEventListener('visibilitychange',()=>{clear();if(!document.hidden)schedule(shown.size?Math.floor(Math.random()*10001):3000);});
+  window.addEventListener('pagehide',clear);
+  window.addEventListener('pageshow',event=>{if(event.persisted)schedule(shown.size?Math.floor(Math.random()*10001):3000);});
+  schedule(shown.size?Math.floor(Math.random()*10001):3000);
 }

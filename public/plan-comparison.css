@@ -53,12 +53,18 @@
 .comparison-scroll { border: 1px solid var(--compare-line); border-radius: 14px; overflow: hidden; }
 .comparison-scroll table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 14px; text-align: left; }
 .comparison-scroll th, .comparison-scroll td { padding: 13px clamp(9px, 2vw, 22px); border-bottom: 1px solid #344d3c; overflow-wrap: break-word; }
-.comparison-scroll th { width: 41%; color: #d2ddd5; background: #1b2a21; }
-.comparison-scroll th.comparison-vip { width: 59%; background: #a4f9ba; color: #112718; }
+.comparison-scroll thead th { width: 36%; color: #ccdacf; background: #1b2a21; }
+.comparison-scroll thead th:first-child { width: 18%; }
+.comparison-scroll thead th.comparison-vip { width: 46%; background: #a4f9ba; color: #112718; }
+.comparison-scroll tbody th { color: #eff7f0; font-weight: 750; }
 .comparison-scroll td { color: #becdc2; }
+.comparison-scroll tbody tr:nth-child(even) { background: #19271e; }
 .comparison-scroll td.comparison-vip { background: #213b2a; color: #e0f9e7; font-weight: 700; }
-.comparison-scroll tr:last-child td { border-bottom: 0; }
-.comparison-marker { margin-right: .35em; color: var(--compare-mint); }
+.comparison-scroll tbody tr:nth-child(even) td.comparison-vip { background: #254330; }
+.comparison-scroll tbody tr:last-child > * { border-bottom: 0; }
+.comparison-benefit { display: flex; align-items: baseline; gap: .55em; }
+.comparison-benefit > span:last-child { min-width: 0; }
+.comparison-marker { flex: none; color: var(--compare-mint); }
 
 .intro-copy .community-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .community-stats span { display: inline-flex; align-items: center; gap: 5px; padding: 7px 12px; border: 1px solid #326344; border-radius: 999px; background: #173122; color: #cde5d5; font-size: 12px; }
@@ -82,7 +88,7 @@
 .pricing-grid-promo .plan-price { margin: 0 0 5px; font-size: clamp(38px, 5vw, 60px); letter-spacing: -.05em; }
 .pricing-grid-promo .plan-vip .plan-price { color: #a4f9ba; }
 .plan-price small { margin-left: 3px; color: #d2dfd4; font-size: 14px; font-weight: 650; letter-spacing: 0; white-space: nowrap; }
-.plan-reference-price { margin: 0 0 5px; color: #c0d3c5; font-size: 13px; }
+.plan-reference-price { margin: 5px 0 0; color: #c0d3c5; font-size: 13px; }
 .plan-value { margin-top: 19px; padding: 12px 14px; border: 1px solid #4a7258; border-radius: 10px; background: #203429; color: #deefe2; font-size: 14px; line-height: 1.5; }
 .plan-vip .plan-value { border-color: #72b987; background: #294e36; color: #e6fbeb; }
 .plan-value strong { color: #b6ffc9; }
@@ -94,6 +100,11 @@
 .pricing-grid-promo .plan-vip .plan-buy:not(:disabled) { background: #a4f9ba; }
 .pricing-grid-promo .plan-vip .plan-buy:not(:disabled):hover { background: #c4ffd3; }
 
+@media (min-width: 681px) {
+  .pricing .pricing-grid-promo { column-gap: 18px; row-gap: 0; }
+  .pricing-grid-promo .plan-card { display: grid; grid-row: span 7; grid-template-rows: subgrid; }
+}
+
 @media (max-width: 680px) {
   .plan-comparison { margin-bottom: 30px; border-radius: 19px; }
   .comparison-heading { grid-template-columns: minmax(0, 1fr); }
@@ -101,7 +112,11 @@
   .comparison-wave { margin: 0; }
   .comparison-sound strong { font-size: clamp(44px, 11vw, 60px); }
   .comparison-sound p > span, .comparison-scroll table { font-size: 12px; }
-  .comparison-scroll th, .comparison-scroll td { padding-block: 10px; }
+  .comparison-scroll thead th { width: 34%; }
+  .comparison-scroll thead th:first-child { width: 23%; }
+  .comparison-scroll thead th.comparison-vip { width: 43%; }
+  .comparison-scroll th, .comparison-scroll td { padding: 10px 7px; }
+  .comparison-benefit { gap: .3em; }
   .pricing .pricing-grid-promo { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {

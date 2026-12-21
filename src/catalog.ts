@@ -77,10 +77,10 @@ export function renderPlanCatalog(){
   const vipDifference=money(vip.priceCents-pack.priceCents)
   const discount=Math.round(100*(1-vip.priceCents/vip.previousPriceCents))
   const comparisonRows=[
-    ['Figurinha tradicional sem som','Áudio na própria figurinha'],
-    ['Recursos de edição variam por ferramenta','Recorte e efeitos de voz no navegador, sem instalar app'],
-    ['Duração depende do editor','Até 20 segundos por figurinha com som'],
-    ['Planos com cotas ou mensalidades','Criações ilimitadas em um pagamento único'],
+    ['Áudio','Figurinha tradicional sem som','Som na própria figurinha'],
+    ['Edição','Recursos variam por ferramenta','Recorte e efeitos de voz no navegador'],
+    ['Duração','Limite depende do editor','Até 20 segundos com áudio'],
+    ['Acesso','Planos com cotas ou mensalidades','Criações ilimitadas com pagamento único'],
   ]
   const offerFeatures={
     pack_10:['10 figurinhas com áudio de até 20 segundos','Créditos que não expiram','Editor com recorte e efeitos de voz','Liberação após a confirmação do pagamento'],
@@ -92,8 +92,8 @@ export function renderPlanCatalog(){
     <p class="plan-description">${plan.lifetime?'Crie hoje e volte sempre que quiser. O acesso é seu para sempre.':'Tenha 10 criações prontas para usar no seu ritmo.'}</p>
     <div class="plan-price-box">
       <p class="plan-price">${money(plan.priceCents)} <small>no Pix</small></p>
-      ${plan.lifetime?`<p class="plan-reference-price">Antes <s>${money(plan.previousPriceCents)}</s></p>`:''}
       <p class="plan-payment">Pagamento único com taxa de serviço de ${money(plan.priceCents-plan.offerPriceCents)} incluída.</p>
+      ${plan.lifetime?`<p class="plan-reference-price">Antes <s>${money(plan.previousPriceCents)}</s></p>`:''}
     </div>
     <p class="plan-value">${plan.lifetime?'<strong>O plano mais completo da Figuraria.</strong> Criações ilimitadas para sempre.':`Com o VIP, por <strong>${vipDifference} a mais no Pix</strong>, você passa de 10 criações para ilimitadas.`}</p>
     <ul class="plan-features">${offerFeatures[plan.id].map(feature=>`<li>${escape(feature)}</li>`).join('')}</ul>
@@ -107,9 +107,9 @@ export function renderPlanCatalog(){
       </div>
       <div class="comparison-scroll">
         <table>
-          <thead><tr><th scope="col">WhatsApp / Outros bots</th><th scope="col" class="comparison-vip">🔊 Figuraria VIP</th></tr></thead>
+          <thead><tr><th scope="col">Recurso</th><th scope="col">WhatsApp e outros bots</th><th scope="col" class="comparison-vip">Figuraria VIP</th></tr></thead>
           <tbody>
-            ${comparisonRows.map(([other,benefit])=>`<tr><td>${escape(other)}</td><td class="comparison-vip"><span class="comparison-marker" aria-hidden="true">✓</span> ${escape(benefit)}</td></tr>`).join('')}
+            ${comparisonRows.map(([feature,other,benefit])=>`<tr><th scope="row">${escape(feature)}</th><td>${escape(other)}</td><td class="comparison-vip"><div class="comparison-benefit"><span class="comparison-marker" aria-hidden="true">✓</span><span>${escape(benefit)}</span></div></td></tr>`).join('')}
           </tbody>
         </table>
       </div>

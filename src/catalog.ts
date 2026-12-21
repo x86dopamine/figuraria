@@ -78,9 +78,9 @@ export function renderPlanCatalog(){
   const discount=Math.round(100*(1-vip.priceCents/vip.previousPriceCents))
   const comparisonRows=[
     ['Áudio','Figurinha tradicional sem som','Som na própria figurinha'],
-    ['Edição','Recursos variam por ferramenta','Recorte e efeitos de voz no navegador'],
-    ['Duração','Limite depende do editor','Até 20 segundos com áudio'],
-    ['Acesso','Planos com cotas ou mensalidades','Criações ilimitadas com pagamento único'],
+    ['Edição','Recorta todo errado','Recorte e efeitos de voz no navegador'],
+    ['Duração','Só 5 segundos em alguns editores','Até 20 segundos com áudio'],
+    ['Acesso','Planos caros ou que cobram mensalmente','Criações ilimitadas com pagamento único'],
   ]
   const offerFeatures={
     pack_10:['10 figurinhas com áudio de até 20 segundos','Créditos que não expiram','Editor com recorte e efeitos de voz','Liberação após a confirmação do pagamento'],

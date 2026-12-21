@@ -30,40 +30,31 @@
         <p class="intro-kicker"><span class="status-dot" aria-hidden="true"></span> Estúdio de figurinhas com áudio</p>
         <h1 id="hero-title">Sua reação merece <em>som.</em></h1>
         <p class="intro-text">Transforme seus vídeos em figurinhas com áudio de até 20 segundos. Escolha o trecho, personalize e leve sua reação para o WhatsApp.</p>
-        <div class="hero-actions"><a class="hero-primary" href="#upload-section">Criar minha figurinha <span aria-hidden="true">↗</span></a><a class="hero-secondary" href="#planos">Conhecer os planos</a></div>
+      </div>
+      <section class="upload-card" id="upload-section" aria-labelledby="upload-title">
+        <div class="studio-topline"><span>Seu criador de figurinhas</span><span class="file-limit">Até 16 MB</span></div>
+        <ol class="studio-steps" aria-label="Etapas"><li class="current"><span>1</span> Escolher</li><li><span>2</span> Editar</li><li><span>3</span> Receber no Zap</li></ol>
+        <div class="section-heading">
+          <div><h2 id="upload-title">O que vai virar figurinha?</h2></div>
+        </div>
+        <label class="dropzone" id="dropzone" for="media" tabindex="0" role="button" aria-label="Escolher vídeo">
+          <input id="media" type="file" accept="video/mp4,video/quicktime,video/webm,video/3gpp,video/3gpp2" hidden>
+          <span class="upload-symbol" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none"><path d="M16 21V5m0 0-6 6m6-6 6 6M6 19v7h20v-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="drop-title">Escolher vídeo</span>
+          <span class="drop-hint">Toque para abrir a galeria ou arraste aqui</span>
+          <span class="selected-file" id="selected-file" hidden></span>
+        </label>
+        <p class="upload-feedback" id="upload-feedback" role="status" aria-live="polite" hidden></p>
+
+        <div class="upload-formats"><span>Figurinhas com áudio</span><span>Até 20 segundos</span></div>
+      </section>
+      <div class="intro-support">
+        <div class="hero-actions"><a class="hero-secondary" href="#planos">Conhecer os planos</a></div>
         <div class="hero-benefits" aria-label="Benefícios"><span>♫ Áudio personalizado</span><span>◷ Até 20 segundos de áudio</span><span>✂ Recorte no editor</span><span>✦ Efeitos personalizados</span><span>♾ VIP ilimitado</span><span>✓ Pagamento único</span></div>
         <div class="community-stats" aria-label="Comunidade Figuraria"><span><b>+100 mil</b> figurinhas com som criadas</span><span><b>+700</b> assinantes ativos</span></div>
-
-        <p class="intro-footnote">Funciona no navegador · Pagamento único no VIP</p>
       </div>
-      <div class="hero-showcase">
-        <div class="showcase-header"><span><i aria-hidden="true"></i> Na prática</span><span>FIGURARIA STUDIO</span></div>
-        <div class="showcase-stage">
-          <div class="showcase-orbit" aria-hidden="true"></div>
-          <video id="showcase-video" playsinline preload="none" poster="/examples/figuraria-uso-real.jpg" src="/examples/figuraria-uso-real.mp4" aria-label="Demonstração de figurinhas com áudio em uma conversa no WhatsApp"></video>
-          <button class="showcase-play" id="showcase-play" type="button" aria-label="Reproduzir demonstração com som"><span aria-hidden="true">▶</span></button>
-        </div>
-        <div class="showcase-caption"><div><strong>Figurinhas com áudio no WhatsApp</strong><span>Veja as figurinhas em uso. Toque para ouvir.</span></div><span class="sound-badge">♫ Com áudio</span></div>
-      </div>
-    </section>
-    <section class="upload-card" id="upload-section" aria-labelledby="upload-title">
-      <div class="studio-topline"><span>Seu criador de figurinhas</span><span class="file-limit">Até 16 MB</span></div>
-      <ol class="studio-steps" aria-label="Etapas"><li class="current"><span>1</span> Escolher</li><li><span>2</span> Editar</li><li><span>3</span> Receber no Zap</li></ol>
-      <div class="section-heading">
-        <div><h2 id="upload-title">O que vai virar figurinha?</h2></div>
-      </div>
-      <label class="dropzone" id="dropzone" for="media" tabindex="0" role="button" aria-label="Escolher vídeo">
-        <input id="media" type="file" accept="video/mp4,video/quicktime,video/webm,video/3gpp,video/3gpp2" hidden>
-        <span class="upload-symbol" aria-hidden="true">
-          <svg viewBox="0 0 32 32" fill="none"><path d="M16 21V5m0 0-6 6m6-6 6 6M6 19v7h20v-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </span>
-        <span class="drop-title">Escolher vídeo</span>
-        <span class="drop-hint">Toque para abrir a galeria ou arraste aqui</span>
-        <span class="selected-file" id="selected-file" hidden></span>
-      </label>
-      <p class="upload-feedback" id="upload-feedback" role="status" aria-live="polite" hidden></p>
-
-      <div class="upload-formats"><span>Figurinhas com áudio</span><span>Até 20 segundos</span><span>Máximo de 16 MB por arquivo</span></div>
     </section>
 
     <section class="editor-board" id="editor" hidden aria-labelledby="editor-title">
@@ -186,6 +177,15 @@
       <div class="share-actions"><button id="share" class="share-button" type="button">Preparar código de entrega</button><a id="wa-open-chat" class="share-button" href="#" target="_blank" rel="noopener noreferrer" hidden>Abrir WhatsApp <span aria-hidden="true">↗</span></a><button id="download-all" class="download-button" type="button">Baixar arquivos</button></div>
       <p id="share-hint" class="share-hint" role="status" aria-live="polite">Seu código vai aparecer aqui antes de abrir o WhatsApp. A Figuraria continua aberta nesta aba.</p>
       <div id="artifact-list" class="artifact-list"></div>
+    </section>
+    <section class="hero-showcase" aria-labelledby="showcase-title">
+      <div class="showcase-header"><span><i aria-hidden="true"></i> Na prática</span><span>FIGURARIA STUDIO</span></div>
+      <div class="showcase-stage">
+        <div class="showcase-orbit" aria-hidden="true"></div>
+        <video id="showcase-video" playsinline preload="none" poster="/examples/figuraria-uso-real.jpg" src="/examples/figuraria-uso-real.mp4" aria-label="Demonstração de figurinhas com áudio em uma conversa no WhatsApp"></video>
+        <button class="showcase-play" id="showcase-play" type="button" aria-label="Reproduzir demonstração com som"><span aria-hidden="true">▶</span></button>
+      </div>
+      <div class="showcase-caption"><div><h2 id="showcase-title">Figurinhas com áudio no WhatsApp</h2><span>Veja as figurinhas em uso. Toque para ouvir.</span></div><span class="sound-badge">♫ Com áudio</span></div>
     </section>
     <section class="examples" id="exemplos" aria-labelledby="examples-title">
       <div class="examples-heading"><div><h2 id="examples-title">Já dá pra imaginar no grupo.</h2><p>Ouça um exemplo ou use um deles para testar o editor.</p></div><span class="example-label">Vídeos com som</span></div>

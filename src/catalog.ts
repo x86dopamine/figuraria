@@ -72,42 +72,55 @@ export function renderPackAlternative(){
 export function renderPlanCatalog(){
   const enabled=caktoReady()
   const upgradeEnabled=caktoUpgradeReady()
+  const [pack,vip]=catalog.plans
+  const money=(cents:number)=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(cents/100)
+  const vipDifference=money(vip.priceCents-pack.priceCents)
+  const discount=Math.round(100*(1-vip.priceCents/vip.previousPriceCents))
   const comparisonRows=[
-    ['Figurinha tradicional sem som','Toca som na figurinha'],
-    ['Alguns bots exigem app extra','No Safari e Chrome, sem instalar app'],
-    ['Recorte de 5 segundos','Estúdio com recorte e até 20s VIP'],
-    ['Entrega demora e trava','Receba direto no WhatsApp'],
-    ['Mensalidade no cartão','PIX único vitalício'],
+    ['Figurinha tradicional sem som','Áudio na própria figurinha'],
+    ['Recursos de edição variam por ferramenta','Recorte e efeitos de voz no navegador, sem instalar app'],
+    ['Duração depende do editor','Até 20 segundos por figurinha com som'],
+    ['Planos com cotas ou mensalidades','Criações ilimitadas em um pagamento único'],
   ]
+  const offerFeatures={
+    pack_10:['10 figurinhas com áudio de até 20 segundos','Créditos que não expiram','Editor com recorte e efeitos de voz','Liberação após a confirmação do pagamento'],
+    vip_lifetime:['Figurinhas ilimitadas com áudio de até 20 segundos','Editor com recorte e efeitos de voz','Grupo VIP no WhatsApp e atendimento no privado','Liberação após a confirmação do pagamento'],
+  }
   const cards=catalog.plans.filter(plan=>plan.available).map(plan=>`<article class="plan-card${plan.lifetime?' plan-vip plan-promo':''}" aria-labelledby="${plan.id}-title">
-    ${plan.lifetime?'<div class="plan-promo-banner"><span>👑 Promoção por tempo limitado</span><strong>66% OFF</strong></div>':''}
+    <div class="plan-offer-label">${plan.lifetime?`<span>Oferta por tempo limitado</span><strong>${discount}% OFF</strong>`:'<span>Para criar de vez em quando</span>'}</div>
     <div class="plan-topline"><h3 id="${plan.id}-title">${escape(plan.name)}</h3><span class="plan-kind">${plan.lifetime?'Ilimitado':`${plan.credits} créditos`}</span></div>
-    ${plan.lifetime?'<p class="plan-preference"><strong>90%</strong> das pessoas preferem o acesso vitalício <small>Dados informados pela Figuraria</small></p>':''}
-    <p class="plan-description">${escape(plan.description)}</p>
-    ${plan.lifetime?`<p class="plan-previous-price">De <s>${new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(plan.previousPriceCents/100)}</s> por</p>`:''}
-    <p class="plan-price">${new Intl.NumberFormat('pt-BR',{style:'currency',currency:catalog.currency}).format(plan.priceCents/100)}</p>
-    <p class="plan-payment">Pagamento único no PIX <span>taxa de serviço de R$ 0,99 incluída</span></p>
-    <ul class="plan-features">${plan.features.map(feature=>`<li>${escape(feature)}</li>`).join('')}</ul>
-    <button type="button" class="plan-buy" data-plan="${plan.id}" ${enabled?'':'disabled'} aria-describedby="plans-status">${enabled?(plan.lifetime?'Quero criar sem limites por R$ 13,48':'Comprar Pacote 10 por R$ 8,99'):'Compras em breve'}</button>
+    <p class="plan-description">${plan.lifetime?'Crie hoje e volte sempre que quiser. O acesso é seu para sempre.':'Tenha 10 criações prontas para usar no seu ritmo.'}</p>
+    <div class="plan-price-box">
+      <p class="plan-price">${money(plan.priceCents)} <small>no Pix</small></p>
+      ${plan.lifetime?`<p class="plan-reference-price">Antes <s>${money(plan.previousPriceCents)}</s></p>`:''}
+      <p class="plan-payment">Pagamento único com taxa de serviço de ${money(plan.priceCents-plan.offerPriceCents)} incluída.</p>
+    </div>
+    <p class="plan-value">${plan.lifetime?'<strong>O plano mais completo da Figuraria.</strong> Criações ilimitadas para sempre.':`Com o VIP, por <strong>${vipDifference} a mais no Pix</strong>, você passa de 10 criações para ilimitadas.`}</p>
+    <ul class="plan-features">${offerFeatures[plan.id].map(feature=>`<li>${escape(feature)}</li>`).join('')}</ul>
+    <button type="button" class="plan-buy" data-plan="${plan.id}" ${enabled?'':'disabled'} aria-describedby="plans-status">${enabled?(plan.lifetime?'Quero meu VIP vitalício':'Comprar Pacote 10'):'Compras em breve'} <span aria-hidden="true">↗</span></button>
   </article>`).join('')
   return `<section class="comparison-section" aria-labelledby="comparison-title">
     <div class="plan-comparison">
-      <div class="comparison-heading"><div><h2 id="comparison-title">Por que escolher a Figuraria?</h2><p>Compare os recursos e veja o que o VIP vitalício inclui.</p></div><span>👑 Figuraria VIP</span></div>
-      <div class="comparison-scroll" tabindex="0" role="region" aria-label="Comparação de ferramentas">
+      <div class="comparison-heading">
+        <div class="comparison-intro"><h2 id="comparison-title">Por que escolher a Figuraria?</h2><p class="comparison-headline">A reação é sua.<br>Até o som.</p><p class="comparison-summary">Escolha o trecho, ajuste a voz e transforme seu vídeo em figurinha para o WhatsApp.</p></div>
+        <div class="comparison-sound"><div class="comparison-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><p><span>Até</span><strong>${vip.maxAudioSeconds}<span>s</span></strong><span>de áudio por figurinha</span></p></div>
+      </div>
+      <div class="comparison-scroll">
         <table>
           <thead><tr><th scope="col">WhatsApp / Outros bots</th><th scope="col" class="comparison-vip">🔊 Figuraria VIP</th></tr></thead>
           <tbody>
-            ${comparisonRows.map(([other,vip])=>`<tr><td><span class="comparison-marker" aria-hidden="true">✕</span> ${escape(other)}</td><td class="comparison-vip"><span class="comparison-marker" aria-hidden="true">✓</span> ${escape(vip)}</td></tr>`).join('')}
+            ${comparisonRows.map(([other,benefit])=>`<tr><td>${escape(other)}</td><td class="comparison-vip"><span class="comparison-marker" aria-hidden="true">✓</span> ${escape(benefit)}</td></tr>`).join('')}
           </tbody>
         </table>
       </div>
     </div>
   </section>
   <section class="pricing" id="planos" aria-labelledby="plans-title">
-    <div class="pricing-heading"><div><h2 id="plans-title">Escolha seu plano.</h2><p>Crie com o Pacote 10 ou tenha figurinhas ilimitadas com o VIP vitalício.</p></div><span class="pricing-tag">Pagamento único</span></div>
+    <div class="pricing-heading"><div><h2 id="plans-title">Escolha seu plano.</h2><p>Comece com 10 criações ou libere o estúdio para sempre.</p></div></div>
     <p class="pricing-preview" id="plans-status" role="status">${enabled?'Pagamento seguro pelo checkout da Cakto. Seu acesso é liberado após a confirmação do pagamento.':'O checkout da Cakto está sendo configurado.'}</p>
     ${enabled?'<div class="billing-access"><details id="billing-restore-details"><summary>Inserir código de acesso</summary><form id="billing-restore"><label>Código privado de acesso <input name="code" autocomplete="off" required maxlength="64"></label><button type="submit">Recuperar acesso</button></form></details></div>':''}
     <div class="pricing-grid pricing-grid-promo">${cards}</div>
+    <p class="account-message" id="billing-status" role="status" aria-live="polite" hidden></p>
     <aside class="vip-group-card" aria-labelledby="vip-group-title">
       <span class="vip-group-icon" aria-hidden="true">👑</span>
       <div><h3 id="vip-group-title">Já pagou? Entrar no grupo VIP</h3><p>O VIP vitalício inclui acesso ao grupo exclusivo da Figuraria.</p></div>

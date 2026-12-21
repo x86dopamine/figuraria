@@ -1,91 +1,109 @@
+/* The comparison leads with the editor's signature feature: sound. */
 .plan-comparison {
-  margin: 25px 0;
-  padding: clamp(16px, 3vw, 30px);
-  background: #111b16;
-  border: 1px solid #355342;
-  border-radius: 18px;
+  --compare-mint: #a4f9ba;
+  --compare-line: #35503f;
+  margin: 26px 0 46px;
+  padding: clamp(16px, 4vw, 44px);
+  border: 1px solid var(--compare-line);
+  border-radius: 26px;
+  background: #142019;
 }
-.plan-comparison h3 {
-  margin: 0 0 16px;
-  color: #edf7ef;
-  font-size: clamp(19px, 2.4vw, 25px);
+.comparison-heading {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr;
+  align-items: center;
+  gap: clamp(16px, 4vw, 48px);
+  margin-bottom: clamp(22px, 4vw, 42px);
 }
-.comparison-scroll { overflow-x: auto; border-radius: 10px; }
-.comparison-scroll:focus-visible,.comparison-link:focus-visible { outline: 2px solid #50e594; outline-offset: 3px; }
-.plan-comparison table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
-.plan-comparison th,.plan-comparison td { padding: 13px 12px; border-bottom: 1px solid #29392f; }
-.plan-comparison thead th { color: #dcebe0; background: #1b2a20; }
-.plan-comparison tbody th { color: #e5efe7; font-weight: 650; }
-.plan-comparison td { color: #b8c8bc; }
-.plan-comparison .comparison-vip { background: #1a3022; color: #83f0a8; font-weight: 700; }
-.plan-comparison .comparison-note { margin: 14px 0 8px; color: #b2c3b7; font-size: 13px; line-height: 1.5; }
-.comparison-link { display: inline-block; color: #79efa5; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
-@media(max-width: 520px) {
-  .plan-comparison th,.plan-comparison td { padding: 10px 7px; font-size: 12px; }
+.comparison-intro h2 { color: var(--compare-mint); font-size: 14px; letter-spacing: normal; }
+.comparison-headline {
+  margin: 13px 0;
+  font-size: clamp(36px, 5.6vw, 70px);
+  font-weight: 850;
+  line-height: .99;
+  letter-spacing: -.065em;
 }
+.comparison-summary { max-width: 36ch; color: #c1d2c5; font-size: 15px; line-height: 1.6; }
+.comparison-sound {
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  padding: clamp(18px, 3vw, 36px);
+  border: 1px solid #508460;
+  border-radius: 20px;
+  background: radial-gradient(ellipse at 85% 0%, #315a3c, transparent 85%), #172e21;
+  color: var(--compare-mint);
+}
+.comparison-wave {
+  display: flex;
+  align-items: center;
+  gap: clamp(3px, .8vw, 10px);
+  height: clamp(42px, 6vw, 72px);
+  margin-bottom: 12px;
+}
+.comparison-wave i { flex: 1; max-width: 14px; height: 25%; border-radius: 10px; background: currentColor; }
+.comparison-wave i:nth-child(3n) { height: 46%; opacity: .85; }
+.comparison-wave i:nth-child(3n + 2) { height: 66%; }
+.comparison-wave i:nth-child(6), .comparison-wave i:nth-child(8) { height: 100%; }
+.comparison-wave i:nth-child(9), .comparison-wave i:nth-child(13) { height: 33%; }
+.comparison-sound p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
+.comparison-sound strong { font-size: clamp(60px, 9vw, 112px); line-height: .9; letter-spacing: -.08em; }
+.comparison-sound strong span { font-size: .56em; margin-left: 4px; }
+.comparison-sound p > span { color: #ddf7e3; font-size: 14px; font-weight: 650; }
+.comparison-scroll { border: 1px solid var(--compare-line); border-radius: 14px; overflow: hidden; }
+.comparison-scroll table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 14px; text-align: left; }
+.comparison-scroll th, .comparison-scroll td { padding: 13px clamp(9px, 2vw, 22px); border-bottom: 1px solid #344d3c; overflow-wrap: break-word; }
+.comparison-scroll th { width: 41%; color: #d2ddd5; background: #1b2a21; }
+.comparison-scroll th.comparison-vip { width: 59%; background: #a4f9ba; color: #112718; }
+.comparison-scroll td { color: #becdc2; }
+.comparison-scroll td.comparison-vip { background: #213b2a; color: #e0f9e7; font-weight: 700; }
+.comparison-scroll tr:last-child td { border-bottom: 0; }
+.comparison-marker { margin-right: .35em; color: var(--compare-mint); }
 
-.intro-copy .community-stats { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
-.community-stats span { display:inline-flex; align-items:center; gap:5px; padding:7px 12px; border:1px solid #326344; border-radius:999px; background:#173122; color:#cde5d5; font-size:12px; }
-.community-stats b { color:#80f2a8; font-size:15px; }
-.pricing .pricing-grid-promo { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; align-items:stretch; max-width:1050px; margin:24px auto; }
-.pricing .pricing-grid-promo .plan-card { display:flex; flex-direction:column; min-width:0; padding:clamp(18px,2.5vw,30px); border-radius:20px; }
-.pricing .pricing-grid-promo .plan-promo-banner { margin:calc(-1 * clamp(18px,2.5vw,30px)) calc(-1 * clamp(18px,2.5vw,30px)) 20px; padding:12px 16px; flex-wrap:wrap; }
-.pricing .pricing-grid-promo .plan-promo .plan-topline h3 { font-size:clamp(22px,3vw,30px); }
-.pricing .pricing-grid-promo .plan-promo .plan-price { font-size:clamp(34px,5vw,62px); letter-spacing:-2px; }
-.pricing .pricing-grid-promo .plan-promo .plan-description { font-size:16px; }
-.pricing .pricing-grid-promo .plan-features { display:grid; grid-template-columns:1fr; gap:10px; margin-bottom:20px; }
-.pricing .pricing-grid-promo .plan-buy { margin-top:auto; min-height:52px; font-size:14px; }
-.plan-comparison .comparison-scroll table { min-width:570px; }
-@media(max-width:600px) {
-  .pricing .pricing-grid-promo { gap:8px; }
-  .pricing .pricing-grid-promo .plan-card { padding:12px; border-radius:14px; }
-  .pricing .pricing-grid-promo .plan-promo-banner { margin:-12px -12px 12px; padding:8px; font-size:11px; }
-  .pricing .pricing-grid-promo .plan-topline { flex-wrap:wrap; gap:5px; }
-  .pricing .pricing-grid-promo .plan-topline h3,.pricing .pricing-grid-promo .plan-promo .plan-topline h3 { font-size:19px; }
-  .pricing .pricing-grid-promo .plan-promo .plan-price,.pricing .pricing-grid-promo .plan-price { font-size:27px; letter-spacing:-1px; }
-  .pricing .pricing-grid-promo .plan-description,.pricing .pricing-grid-promo .plan-promo .plan-description { font-size:13px; }
-  .pricing .pricing-grid-promo .plan-buy { font-size:12px; padding:8px; }
-}
+.intro-copy .community-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.community-stats span { display: inline-flex; align-items: center; gap: 5px; padding: 7px 12px; border: 1px solid #326344; border-radius: 999px; background: #173122; color: #cde5d5; font-size: 12px; }
+.community-stats b { color: #80f2a8; font-size: 15px; }
 
-.comparison-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:16px; }
-.comparison-heading h2 { margin:0 0 5px; color:#edf7ef; font-size:clamp(22px,3vw,32px); }
-.comparison-heading p { margin:0; color:#b8c8bc; font-size:14px; }
-.comparison-heading>span { flex-shrink:0; padding:7px 11px; border-radius:999px; color:#90f2b0; background:#1a3022; font-size:12px; font-weight:700; }
-.plan-comparison .comparison-vip { background:#1d3828; color:#91f7b3; }
-.plan-comparison tbody .comparison-vip { border-left:1px solid #3c704e; }
-.plan-comparison thead .comparison-vip { box-shadow:inset 0 3px #39df83; }
-.plan-preference { align-self:flex-start; margin:12px 0 0; padding:8px 12px; border:1px solid #39734d; border-radius:12px; background:#1d3828; color:#d5f5df; font-size:13px; }
-.plan-preference strong { color:#8df5af; font-size:17px; }
-.plan-preference small { display:block; margin-top:3px; color:#b6cbbd; font-size:10px; }
-@media(max-width:600px) {
-  .comparison-heading { flex-wrap:wrap; }
-  .plan-preference { padding:7px; font-size:11px; }
+.pricing .pricing-grid-promo { gap: 18px; margin: 24px auto; }
+.pricing-grid-promo .plan-card { padding: clamp(18px, 3vw, 34px); border-radius: 22px; background: #161f1a; }
+.pricing-grid-promo .plan-card:before { content: none; }
+.pricing-grid-promo .plan-vip {
+  background: linear-gradient(155deg, #244831, #18291f 58%);
+  border-color: #77d795;
+  box-shadow: 0 16px 45px #0005;
 }
+.plan-offer-label { display: flex; align-items: center; justify-content: space-between; gap: 9px; min-height: 32px; margin-bottom: 15px; color: #bfcfc3; font-weight: 650; font-size: 13px; }
+.plan-vip .plan-offer-label { color: #b5fbca; }
+.plan-offer-label strong { display: inline-block; padding: 4px 10px; border-radius: 7px; background: #a4f9ba; color: #112718; white-space: nowrap; }
+.pricing-grid-promo .plan-topline { flex-wrap: wrap; gap: 8px; }
+.pricing-grid-promo .plan-topline h3 { font-size: clamp(24px, 3.2vw, 38px); letter-spacing: -.045em; }
+.pricing-grid-promo .plan-description { min-height: 0; margin: 8px 0 0; color: #c4d4c8; }
+.plan-price-box { margin-top: 19px; }
+.pricing-grid-promo .plan-price { margin: 0 0 5px; font-size: clamp(38px, 5vw, 60px); letter-spacing: -.05em; }
+.pricing-grid-promo .plan-vip .plan-price { color: #a4f9ba; }
+.plan-price small { margin-left: 3px; color: #d2dfd4; font-size: 14px; font-weight: 650; letter-spacing: 0; white-space: nowrap; }
+.plan-reference-price { margin: 0 0 5px; color: #c0d3c5; font-size: 13px; }
+.plan-value { margin-top: 19px; padding: 12px 14px; border: 1px solid #4a7258; border-radius: 10px; background: #203429; color: #deefe2; font-size: 14px; line-height: 1.5; }
+.plan-vip .plan-value { border-color: #72b987; background: #294e36; color: #e6fbeb; }
+.plan-value strong { color: #b6ffc9; }
+.pricing-grid-promo .plan-features { flex: 0 1 auto; margin: 18px 0 20px; padding: 0; border: 0; gap: 8px; }
+.pricing-grid-promo .plan-features li { font-size: 14px; }
+.pricing-grid-promo .plan-buy { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; text-align: left; }
+.pricing-grid-promo .plan-card:not(.plan-vip) .plan-buy:not(:disabled) { border-color: #628d70; background: #294234; color: #edfbf0; box-shadow: none; }
+.pricing-grid-promo .plan-card:not(.plan-vip) .plan-buy:not(:disabled):hover { background: #355744; }
+.pricing-grid-promo .plan-vip .plan-buy:not(:disabled) { background: #a4f9ba; }
+.pricing-grid-promo .plan-vip .plan-buy:not(:disabled):hover { background: #c4ffd3; }
 
-/* Two columns keep the comparison readable on both phones and desktops. */
-.plan-comparison .comparison-scroll { overflow:visible; border:1px solid #30483a; border-radius:12px; }
-.plan-comparison .comparison-scroll table { min-width:0; table-layout:fixed; font-size:15px; }
-.plan-comparison .comparison-scroll th,
-.plan-comparison .comparison-scroll td { width:50%; padding:14px clamp(10px,2vw,22px); line-height:1.4; overflow-wrap:anywhere; vertical-align:middle; }
-.plan-comparison .comparison-scroll thead th:first-child { color:#ff8296; }
-.plan-comparison .comparison-scroll tbody td:first-child { color:#c0cfc5; }
-.plan-comparison .comparison-scroll tbody tr:last-child td { border-bottom:0; }
-.comparison-marker { display:inline-block; margin-right:4px; font-weight:800; color:#ff8296; }
-.comparison-vip .comparison-marker { color:#69ee99; }
-@media(max-width:600px) {
-  .plan-comparison .comparison-scroll table { font-size:13px; }
-  .plan-comparison .comparison-scroll th,
-  .plan-comparison .comparison-scroll td { padding:11px 8px; }
-  .comparison-marker { margin-right:2px; }
+@media (max-width: 680px) {
+  .plan-comparison { margin-bottom: 30px; border-radius: 19px; }
+  .comparison-heading { grid-template-columns: minmax(0, 1fr); }
+  .comparison-sound { grid-template-columns: minmax(0, .75fr) minmax(0, 1fr); align-items: center; gap: 12px; }
+  .comparison-wave { margin: 0; }
+  .comparison-sound strong { font-size: clamp(44px, 11vw, 60px); }
+  .comparison-sound p > span, .comparison-scroll table { font-size: 12px; }
+  .comparison-scroll th, .comparison-scroll td { padding-block: 10px; }
+  .pricing .pricing-grid-promo { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
-
-@media(max-width:680px) {
-  .pricing .pricing-grid-promo { grid-template-columns:minmax(0,1fr); gap:16px; }
-  .pricing .pricing-grid-promo .plan-card { padding:20px; border-radius:18px; }
-  .pricing .pricing-grid-promo .plan-promo-banner { margin:-20px -20px 18px; padding:12px 16px; font-size:13px; }
-  .pricing .pricing-grid-promo .plan-topline h3 { font-size:24px; }
-  .pricing .pricing-grid-promo .plan-price,
-  .pricing .pricing-grid-promo .plan-promo .plan-price { font-size:40px; }
-  .pricing .pricing-grid-promo .plan-description { font-size:16px; }
-  .pricing .pricing-grid-promo .plan-buy { padding:12px; font-size:15px; white-space:normal; }
+@media (prefers-reduced-motion: reduce) {
+  .pricing-grid-promo .plan-buy { transition: none; }
 }

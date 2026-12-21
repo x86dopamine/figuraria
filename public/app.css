@@ -102,9 +102,10 @@
 .account-action.account-action-logout:hover:not(:disabled){border-color:#82c496;background:#2b4032}
 .account-action:disabled{opacity:.65;cursor:wait}
 .account-message{padding:8px 11px 2px;color:#bdd0c3;font-size:12px;line-height:1.45}
-body{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+body{padding-bottom:env(safe-area-inset-bottom)}
+body.has-account-dock{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
 @media(max-width:680px){
-  body{padding-bottom:calc(108px + env(safe-area-inset-bottom))}
+  body.has-account-dock{padding-bottom:calc(108px + env(safe-area-inset-bottom))}
   .account-dock{bottom:calc(9px + env(safe-area-inset-bottom));width:calc(100% - 24px);padding:7px;border-radius:15px}
   .account-dock-row{gap:7px}
   .account-plan{gap:7px;min-height:46px;padding:8px 10px;font-size:12px;line-height:1.35}
@@ -179,22 +180,6 @@ body.has-free-trial-recovery{padding-bottom:calc(175px + env(safe-area-inset-bot
 
 .creation-progress{margin-top:10px;width:min(100%,420px)}.creation-progress[hidden]{display:none}.creation-progress-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;color:var(--muted);font-size:12px;line-height:1.4}.creation-progress-heading>span:first-child{min-width:0}.creation-progress-value{display:inline-flex;align-items:baseline;gap:5px;flex:0 0 auto;color:#91f4b1;font-variant-numeric:tabular-nums}.creation-progress-value small{color:var(--muted);font-size:10px}.creation-progress-track{height:7px;overflow:hidden;border-radius:999px;background:#26332b;border:1px solid #33483a}.creation-progress-indicator{display:block;width:0;height:100%;border-radius:inherit;background:var(--green);transition:width .12s linear;will-change:width}
 
-/* Temporary lifetime promotion */
-.pricing-grid-promo{grid-template-columns:minmax(0,820px);justify-content:center}
-.plan-promo{position:relative;overflow:hidden;border:2px solid var(--green);border-radius:24px;padding:34px;background:#14251b;box-shadow:0 14px 48px #0005,0 0 0 6px #35dc7c0d}
-.plan-promo-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-34px -34px 26px;padding:16px 28px;background:var(--green);color:#082514;font-size:15px;font-weight:800}
-.plan-promo-banner strong{padding:6px 12px;border-radius:999px;background:#082514;color:#8cf5b4;white-space:nowrap;font-size:13px}
-.plan-promo .plan-topline h3{font-size:30px}
-.plan-promo .plan-kind{border-radius:999px}
-.plan-promo .plan-description{min-height:0;margin-top:14px;font-size:19px;line-height:1.55;color:#e7f7ec;max-width:560px}
-.plan-previous-price{margin-top:26px;color:#b5c5ba;font-size:16px}
-.plan-previous-price s{margin:0 4px;text-decoration-thickness:2px}
-.plan-promo .plan-price{margin:4px 0 10px;font-size:clamp(58px,7vw,78px);line-height:1.06;color:#7cf4a8;letter-spacing:-3px}
-.plan-promo .plan-features{grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 24px;margin-top:26px}
-.plan-promo .plan-features li:first-child{font-weight:800;color:#a5f4c1}
-.plan-promo .plan-buy{min-height:62px;font-size:18px;border-radius:15px;margin-top:8px}
-@media(max-width:600px){.plan-promo{padding:25px 22px;border-radius:20px}.plan-promo-banner{margin:-25px -22px 24px;padding:14px 18px;font-size:13px}.plan-promo-banner strong{font-size:12px;padding:5px 9px}.plan-promo .plan-topline h3{font-size:25px}.plan-promo .plan-description{font-size:17px}.plan-promo .plan-features{grid-template-columns:1fr;gap:12px}.plan-promo .plan-buy{font-size:16px}}
-
 .vip-group-card{display:flex;align-items:center;gap:16px;box-sizing:border-box;width:100%;max-width:1050px;margin:0 auto;padding:20px 24px;border:1px solid #49795a;border-radius:20px;background:linear-gradient(115deg,#1b3023,#14231b);box-shadow:0 8px 24px #0003}
 .vip-group-icon{display:grid;place-items:center;flex:0 0 48px;height:48px;border:1px solid #49795a;border-radius:15px;background:#254331;font-size:24px}
 .vip-group-card h3{font-size:18px;color:#e5f8eb;margin:0}
@@ -203,32 +188,3 @@ body.has-free-trial-recovery{padding-bottom:calc(175px + env(safe-area-inset-bot
 .vip-group-card a:hover{background:#80efa5}
 .vip-group-card a:focus-visible{outline:2px solid #a2f6bd;outline-offset:4px}
 @media(max-width:600px){.vip-group-card{flex-wrap:wrap;padding:18px;gap:12px}.vip-group-card>div{flex:1;min-width:0}.vip-group-card a{width:100%;margin-left:0;white-space:normal}}
-
-/* Comparison cards share the same row rhythm on desktop and mobile. */
-.comparison-section .plan-comparison{padding:clamp(20px,3.5vw,38px);border-color:#31523c;border-radius:24px;background:linear-gradient(145deg,#18271e,#111b15 72%);box-shadow:0 14px 38px #0003}
-.comparison-section .comparison-heading{align-items:center;margin-bottom:24px;gap:14px}
-.comparison-section .comparison-heading h2{font-size:clamp(25px,3.2vw,36px);letter-spacing:-.045em;line-height:1.15;margin-bottom:7px}
-.comparison-section .comparison-heading p{color:#b7cbbd;line-height:1.5}
-.comparison-section .comparison-heading>span{border:1px solid #396749;padding:8px 13px}
-.comparison-section .comparison-scroll{border:0;overflow:visible;border-radius:0}
-.comparison-section .comparison-scroll table{display:block;border-collapse:separate;border-spacing:0;min-width:0}
-.comparison-section .comparison-scroll thead,.comparison-section .comparison-scroll tbody{display:block}
-.comparison-section .comparison-scroll tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
-.comparison-section .comparison-scroll tbody{display:grid;gap:8px}
-.comparison-section .comparison-scroll th,.comparison-section .comparison-scroll td{display:flex;align-items:center;width:auto;min-width:0;border:1px solid #304438;padding:13px 16px;text-align:left;line-height:1.4;overflow-wrap:break-word}
-.comparison-section .comparison-scroll th{border-radius:12px 12px 5px 5px;background:#203027;color:#d4e1d8;font-size:13px;font-weight:750;margin-bottom:10px}
-.comparison-section .comparison-scroll td{border-radius:11px;background:#18251d;color:#c2d0c6;font-size:15px;gap:11px;min-height:54px}
-.comparison-section .comparison-scroll td.comparison-vip,.comparison-section .comparison-scroll th.comparison-vip{background:#203d2a;color:#9bf4b7;border-color:#356748;font-weight:700;box-shadow:none}
-.comparison-section .comparison-scroll th.comparison-vip{border-top:2px solid #39df83}
-.comparison-section .comparison-marker{display:inline-grid;place-items:center;flex:0 0 24px;width:24px;height:24px;border-radius:50%;margin:0;background:#39262a;color:#ff92a2;font-size:13px;font-weight:800}
-.comparison-section .comparison-vip .comparison-marker{background:#315c3d;color:#8ff7ac}
-@media(max-width:600px){
-  .comparison-section .plan-comparison{padding:16px;border-radius:18px}
-  .comparison-section .comparison-heading{align-items:flex-start;flex-wrap:wrap;gap:8px;margin-bottom:16px}
-  .comparison-section .comparison-heading p{font-size:13px}
-  .comparison-section .comparison-scroll tr{gap:6px}
-  .comparison-section .comparison-scroll th,.comparison-section .comparison-scroll td{padding:10px 8px}
-  .comparison-section .comparison-scroll th{font-size:12px}
-  .comparison-section .comparison-scroll td{font-size:12px;gap:6px;align-items:flex-start}
-  .comparison-section .comparison-marker{flex-basis:19px;width:19px;height:19px;font-size:11px}
-}

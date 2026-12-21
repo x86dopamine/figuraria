@@ -23,14 +23,17 @@ test('catálogo mostra o total com taxa e habilita checkout configurado',()=>{
     const html=renderPlanCatalog()
     assert.match(html,/class="plan-price">R\$\s*13,48/)
     assert.match(html,/data-plan="vip_lifetime"/)
-    assert.match(html,/Quero criar sem limites por R\$ 13,48/)
+    assert.match(html,/Quero meu VIP vitalício/)
     assert.match(html,/taxa de serviço de R\$\s*0,99 incluída/)
     assert.match(html,/data-plan="pack_10"/)
-    assert.match(html,/Comprar Pacote 10 por R\$ 8,99/)
+    assert.match(html,/Comprar Pacote 10/)
     assert.match(html,/href="\/pacote-10"/)
     assert.doesNotMatch(html,/billing-upgrade-button/)
-    assert.match(html,/33% OFF/)
-    assert.match(html,/De <s>R\$ 20,00<\/s> por/)
+    assert.match(html,/66% OFF/)
+    assert.match(html,/Antes <s>R\$\s*40,00<\/s>/)
+    const [,packCard,vipCard]=html.split('<article class="plan-card')
+    assert.match(packCard,/R\$\s*4,49 a mais no Pix/)
+    assert.doesNotMatch(vipCard,/a mais no Pix/)
   }finally{
     for(const key of keys){
       if(previous[key]===undefined)delete process.env[key]

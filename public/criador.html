@@ -31,7 +31,7 @@
         <h1 id="hero-title">Sua reação merece <em>som.</em></h1>
         <p class="intro-text">Transforme seus vídeos em figurinhas com áudio de até 20 segundos. Escolha o trecho, personalize e leve sua reação para o WhatsApp.</p>
         <div class="hero-actions"><a class="hero-primary" href="#upload-section">Criar minha figurinha <span aria-hidden="true">↗</span></a><a class="hero-secondary" href="#planos">Conhecer os planos</a></div>
-        <div class="hero-benefits" aria-label="Benefícios"><span>♫ Áudio personalizado</span><span>✂ Recorte no editor</span><span>✦ Efeitos personalizados</span><span>♾ VIP ilimitado</span><span>✓ Pagamento único</span></div>
+        <div class="hero-benefits" aria-label="Benefícios"><span>♫ Áudio personalizado</span><span>◷ Até 20 segundos de áudio</span><span>✂ Recorte no editor</span><span>✦ Efeitos personalizados</span><span>♾ VIP ilimitado</span><span>✓ Pagamento único</span></div>
         <div class="community-stats" aria-label="Comunidade Figuraria"><span><b>+100 mil</b> figurinhas com som</span><span><b>+700</b> assinantes ativos</span></div>
 
         <p class="intro-footnote">Funciona no navegador · Pagamento único no VIP</p>
@@ -215,12 +215,11 @@
   </main>
 
   <footer><img class="brand-footer" src="/figuraria-logo.svg" alt="Figuraria" width="176" height="40"><span>Feita para virar figurinha.</span></footer>
-  <aside class="account-dock" aria-label="Seu acesso">
+  <aside class="account-dock" id="account-dock" aria-label="Seu acesso" hidden>
     <div class="account-dock-row">
       <div class="account-plan" aria-live="polite" aria-atomic="true"><span class="account-plan-dot" aria-hidden="true"></span><span id="account-plan-label">Consultando acesso…</span><span id="account-plan-crown" class="account-plan-crown" aria-hidden="true" hidden>👑</span></div>
-      <button class="account-action" id="account-action" type="button" disabled>Consultando…</button>
+      <button class="account-action account-action-logout" id="account-action" type="button" disabled>Sair da conta</button>
     </div>
-    <p class="account-message" id="billing-status" role="status" aria-live="polite" hidden></p>
   </aside>
 </body>
 </html>

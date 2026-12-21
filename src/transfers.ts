@@ -5,12 +5,13 @@ import { pool } from './db.ts'
 import { localWhatsApp,localWhatsAppEnabled } from './local-whatsapp.ts'
 import { clientAddress } from './client-address.ts'
 import {consumePending} from './pending-redemption.ts'
+import {validateWhatsAppSticker,whatsappAnimatedStickerMaxBytes} from './media.ts'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const recentTransfers = new Map<string, number[]>()
 const statusChecks = new Map<string,{start:number,count:number}>()
 const formats = {
-  sticker: { mime: 'image/webp', max: 500 * 1024 },
+  sticker: { mime: 'image/webp', max: whatsappAnimatedStickerMaxBytes },
   audio: { mime: 'audio/ogg', max: 1_000_000 },
   video: { mime: 'video/mp4', max: 8_000_000 },
 } as const
@@ -52,7 +53,7 @@ export function parseTransferOutputs(value: unknown): { outputs: TransferOutput[
   const sticker = outputs.find(output => output.type === 'sticker')
   if (!sticker) throw Error('A figurinha não foi encontrada. Crie novamente antes de enviar.')
   const animated = sticker.bytes.includes(Buffer.from('ANIM')) || sticker.bytes.includes(Buffer.from('ANMF'))
-  if (!animated && sticker.bytes.length > 100 * 1024) throw Error('A figurinha estática ultrapassa o limite de 100 KB do WhatsApp.')
+  validateWhatsAppSticker(sticker.bytes)
   return { outputs, animated }
 }
 

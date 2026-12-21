@@ -3,10 +3,11 @@ import test from 'node:test'
 import { normalizeTransferCode, parseTransferOutputs, transferCodeHash } from '../src/transfers.ts'
 
 function webp(...chunks: string[]) {
-  const bytes = Buffer.alloc(12 + chunks.join('').length)
+  const bytes = Buffer.alloc(12 + chunks.length*8)
   bytes.write('RIFF', 0)
+  bytes.writeUInt32LE(bytes.length-8,4)
   bytes.write('WEBP', 8)
-  bytes.write(chunks.join(''), 12)
+  chunks.forEach((tag,index)=>bytes.write(tag,12+index*8))
   return bytes
 }
 

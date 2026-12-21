@@ -344,7 +344,7 @@ export class WhatsAppStickerCommands{
       const audioMode=command==='som'?'separate':'silent'
       const staticMode=command==='estatica'?'static':'source'
       const maxDurationSeconds=command==='estatica'?1:maxDuration
-      const singleLongSound=command==='som'&&seconds>10&&!jid.endsWith('@newsletter')
+      const singleLongSound=command==='som'&&seconds>10
       const outputs=await (this.dependencies.convert||convertMedia)(media.bytes,media.mime,audioMode,staticMode,'contain',undefined,0,seconds,
         {maxDurationSeconds,fast:command!=='estatica',singleLongSound})
       if(!outputs.some(output=>output.type==='sticker'))throw Error('Não foi possível produzir a figurinha.')

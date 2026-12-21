@@ -195,8 +195,8 @@ test('som VIP preserva os 20 s e o perfil em uma única figurinha com áudio', a
     const [sticker, audio] = outputs
     const hash=createHash('sha256').update(audio.bytes).digest('base64')
     assert.ok(sticker.bytes.includes(Buffer.from(`\"sound-sha256\":\"${hash}\"`)))
-    assert.equal(sticker.bytes.length > 500 * 1024, complex)
-    const videoMs = checkAnimation(sticker.bytes, 20_100, complex ? 239 : 2, 4 * 1024 * 1024)
+    assert.ok(sticker.bytes.length<=500_000,String(sticker.bytes.length))
+    const videoMs = checkAnimation(sticker.bytes, 20_100, complex ? 100 : 2, 500_000)
     const audioFile = join(dir, 'vip.ogg')
     await writeFile(audioFile, audio.bytes)
     const { streams, format } = JSON.parse(execFileSync(ffprobe, ['-v', 'error', '-show_format', '-show_streams',
@@ -302,4 +302,15 @@ test('bordas transparentes ficam alinhadas aos blocos de cor do WebP',async()=>{
   assert.ok(first>0&&last<511)
   assert.equal(first%2,0)
   assert.equal((last+1)%2,0)
+})
+
+
+test('rejeita WebP final acima do limite mesmo depois de incluir metadados',async()=>{
+  const {validateWhatsAppSticker}=await import('../src/media.ts')
+  const input=await fixture('size-check.png',['-frames:v','1'])
+  const [result]=await convertMedia(input,'image/png','silent','static','contain',undefined,0,1)
+  validateWhatsAppSticker(result.bytes)
+  const oversized=Buffer.concat([result.bytes,Buffer.alloc(100_002)])
+  oversized.writeUInt32LE(oversized.length-8,4)
+  assert.throws(()=>validateWhatsAppSticker(oversized),/tamanho permitido/)
 })

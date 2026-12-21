@@ -419,7 +419,7 @@ async function convertMediaImpl(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',
   externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
-  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,singleLongSound?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
+  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,quick?:boolean,singleLongSound?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
 ): Promise<MediaOutput[]> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > maxInput) {
     throw new MediaError('Envie um arquivo de mídia de até 16 MiB.')
@@ -428,7 +428,8 @@ async function convertMediaImpl(
   const effect=options.effect??'normal'
   if(!isMediaEffect(effect))throw new MediaError('Escolha um efeito de vídeo válido.')
   const modifier=mediaEffects[effect]
-  const fastProfile=options.fast===true
+  const quickProfile=options.quick===true
+  const fastProfile=options.fast===true||quickProfile
   const singleLongSound = options.singleLongSound === true && audioMode === 'separate' && !externalAudio
   const deadline = options.deadlineAt ?? Date.now() + (singleLongSound ? 180_000 : 90_000)
   let directory: string | undefined
@@ -503,9 +504,9 @@ async function convertMediaImpl(
     if (format.animated && (options.preview || (hasAudio && audioMode === 'video' && stickerMode === 'source'))) {
       const file = join(directory, 'video.mp4')
       const includeAudio=hasAudio&&audioMode!=='silent'
-      const videoSettings:[[number,number,string],[number,number,string],[number,number,string]]=[
-        [frameRateFor(25),24,'veryfast'],[frameRateFor(20),27,'superfast'],[frameRateFor(15),30,'ultrafast'],
-      ]
+      const videoSettings:Array<[number,number,string]>=quickProfile
+        ?[[frameRateFor(18),28,'ultrafast'],[frameRateFor(12),31,'ultrafast']]
+        :[[frameRateFor(25),24,'veryfast'],[frameRateFor(20),27,'superfast'],[frameRateFor(15),30,'ultrafast']]
       let videoOutput:MediaOutput|undefined
       let videoTimedOut=false
       for(const [fps,crf,preset] of videoSettings){
@@ -533,22 +534,25 @@ async function convertMediaImpl(
     const limit = animatedSticker ? 500 * 1024 : 100 * 1024
     const rate=(cap:number)=>Math.max(1,Math.min(targetFrameRate,cap))
     const settings = animatedSticker
-      ? fastProfile
+      ? quickProfile
+        ? [[rate(12),36,384],[rate(10),28,320],[rate(8),20,256]]
+        : fastProfile
         ? [[rate(12),30,320],[rate(10),26,320],[rate(10),22,288],[rate(10),18,256],
           [rate(8),15,224],[rate(6),12,192],[rate(5),10,160]]
         : [[rate(15),58,512],[rate(12),46,448],[rate(10),34,384],[rate(10),26,320],[rate(10),20,256],
           [rate(8),16,224],[rate(6),12,192],[rate(5),10,160]]
       : [[1,80,512],[1,45,512],[1,20,384]]
     const stickerFilter = (fps: number, detail: number) => {
+      const scaleFlags=quickProfile?'bilinear':'lanczos'
       const fastFrameFit=animatedSticker
-        ? crop?cropFilter(crop,width,height,detail,'lanczos')
+        ? crop?cropFilter(crop,width,height,detail,scaleFlags)
           : framing==='cover'
-            ? `scale=${detail}:${detail}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop=${detail}:${detail},setsar=1`
-            : `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1`
+            ? `scale=${detail}:${detail}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=${scaleFlags},crop=${detail}:${detail},setsar=1`
+            : `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=${scaleFlags},setsar=1`
         : frameFit
       // Resize the picture before adding transparent margins. Scaling across
       // transparent black can introduce thin dark edges in the animation.
-      const upscale=detail<512&&animatedSticker?`,scale=round(iw*512/${detail}):round(ih*512/${detail}):flags=lanczos`
+      const upscale=detail<512&&animatedSticker?`,scale=round(iw*512/${detail}):round(ih*512/${detail}):flags=${scaleFlags}`
         :detail<512?`,scale=round(iw*${detail}/512):round(ih*${detail}/512):flags=area,scale=round(iw*512/${detail}):round(ih*512/${detail}):flags=lanczos`:''
       return (animatedSticker ? timing+'fps=' + fps + ':round=near:eof_action=pass,' : '') + fastFrameFit +
         (animatedSticker?'':',format=bgra') + upscale +
@@ -600,10 +604,10 @@ async function convertMediaImpl(
       options.onProgress?.(`Codificando a animação: tentativa ${settings.findIndex(s=>s[0]===fps&&s[1]===quality)+1} de ${settings.length}.`)
       const attemptStarted=Date.now()
       const filter = stickerFilter(fps, detail)
-      let fullFrames=animatedSticker
+      let fullFrames=animatedSticker&&!quickProfile
       try{
         // Measure a short sample before paying for a full animation at this setting.
-        if(animatedSticker&&renderedDuration>2){
+        if(animatedSticker&&renderedDuration>2&&!quickProfile){
           const sample=join(directory,'sample.webp')
           await encode(['-map','0:'+index,'-an','-vf',filter,'-c:v','libwebp_anim',
             '-threads','1','-quality',String(quality),'-compression_level',fastProfile?'2':'4','-loop','0',
@@ -626,8 +630,8 @@ async function convertMediaImpl(
           if(frames.length>1&&frames[0]*Math.ceil(fps*renderedDuration)>limit*1.05)fullFrames=false
         }
         await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', animatedSticker&&!fullFrames?'libwebp_anim':'libwebp',
-          '-threads', '1', '-quality', String(quality), '-compression_level', animatedSticker ? (fastProfile ? '2' : '4') : '1',
-          ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file], Math.min(deadline,Date.now()+(fastProfile?18_000:35_000)))
+          '-threads', '1', '-quality', String(quality), '-compression_level', animatedSticker ? (quickProfile ? '0' : fastProfile ? '2' : '4') : '1',
+          ...(animatedSticker ? ['-loop', '0'] : ['-frames:v', '1']), file], Math.min(deadline,Date.now()+(quickProfile?9_000:fastProfile?18_000:35_000)))
       }catch(error){
         if(isMediaTimeout(error)){
           conversionTimedOut=true
@@ -640,7 +644,7 @@ async function convertMediaImpl(
         throw error
       }
       let encoded = await readFile(file)
-      if(animatedSticker&&encoded.length>limit){
+      if(animatedSticker&&encoded.length>limit&&!quickProfile){
         await encode(['-map','0:'+index,'-an','-vf',filter,'-c:v','libwebp_anim',
           '-threads','1','-quality',String(quality),'-loop','0',file],Math.min(deadline,Date.now()+(fastProfile?18_000:35_000)))
         encoded=await readFile(file)
@@ -650,7 +654,7 @@ async function convertMediaImpl(
       let attributed = candidate.length ? prepareStickerAttribution(candidate) : Buffer.alloc(0)
       const isLastSetting=quality===settings[settings.length-1][1]
       let trimAttempts=0
-      while(animatedSticker&&isLastSetting&&attributed.length>limit&&renderedDuration>0.25&&trimAttempts<4&&deadline-Date.now()>2_000){
+      while(animatedSticker&&isLastSetting&&attributed.length>limit&&renderedDuration>0.25&&trimAttempts<(quickProfile?1:4)&&deadline-Date.now()>2_000){
         const previousDuration=renderedDuration
         const nextDuration=Math.max(0.2,Math.min(previousDuration-0.05,previousDuration*limit/attributed.length*0.995))
         if(nextDuration>=previousDuration-0.01)break
@@ -658,7 +662,7 @@ async function convertMediaImpl(
         options.onProgress?.(`O WhatsApp pede um arquivo menor. Ajustei o trecho para ${renderedDuration.toFixed(1)} s.`)
         try{
           await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', 'libwebp_anim',
-            '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : '4',
+            '-threads', '1', '-quality', String(quality), '-compression_level', quickProfile ? '0' : fastProfile ? '2' : '4',
             '-loop', '0', file], Math.min(deadline,Date.now()+(fastProfile?18_000:35_000)))
         }catch(error){
           if(isMediaTimeout(error)){conversionTimedOut=true;break}

@@ -59,7 +59,7 @@ function message(text,state='') {
   feedback.hidden=!text;
 }
 
-const minimumCreationDisplayTime=2750;
+const minimumCreationDisplayTime=1250;
 let creationInProgress=false;
 let creationProgressMode='idle';
 let creationProgressFrame=0;
@@ -968,7 +968,7 @@ createButton.addEventListener('click',async()=>{
       const job=data.job;
       let failures=0;
       while(response.status===202){
-        await new Promise(resolve=>setTimeout(resolve,2000));
+        await new Promise(resolve=>setTimeout(resolve,750));
         try{
           response=await fetch('/api/creation-jobs/'+encodeURIComponent(job),{cache:'no-store',signal:AbortSignal.timeout(15000)});
           data=await readJsonResponse(response,'Não foi possível consultar sua criação.');
@@ -992,7 +992,7 @@ createButton.addEventListener('click',async()=>{
       code.textContent=data.freeTrial.code;
       document.getElementById('redemption').hidden=false;
       document.getElementById('redemption-title').textContent='Seu código grátis';
-      document.getElementById('redemption-status').textContent='Copie o código, entre no grupo e envie-o como mensagem para receber a figurinha no privado. Válido por 30 minutos.';
+      document.getElementById('redemption-status').textContent='Copie o código, entre no grupo e envie-o como mensagem para receber a figurinha no grupo. Válido por 30 minutos.';
       const link=document.getElementById('redeem-upsell');
       link.href='https://chat.whatsapp.com/JBPZEf5eTdr4DKIV0HEsX3';
       link.target='_blank';link.rel='noopener noreferrer';

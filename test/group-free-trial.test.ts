@@ -14,9 +14,19 @@ test('resgate grátis limita duração, código e número',()=>{
     const outputs=[{type:'sticker',mime:'image/webp',filename:'figuraria.webp',bytes:Buffer.from('teste')}]
     await assert.rejects(()=>m.createGroupFreeTrial(outputs,11))
     const first=await m.createGroupFreeTrial(outputs,10)
+    assert.equal(m.normalizeGroupTrialCode('Meu código: '+first.code+'\u200b'),first.code)
+    assert.equal(m.normalizeGroupTrialCode(first.code+'A'),'')
     const second=await m.createGroupFreeTrial(outputs,5)
     const claim=await m.claimGroupFreeTrial(first.code,'5584123456789')
     assert.equal(claim.state,'claimed')
+    assert.equal((await m.claimGroupFreeTrial(second.code,'5584123456789')).state,'busy')
+    assert.equal((await m.claimGroupFreeTrial(first.code,'5584123456789')).state,'busy')
+    const realNow=Date.now
+    Date.now=()=>realNow()+91_000
+    const retry=await m.claimGroupFreeTrial(first.code,'5584123456789')
+    Date.now=realNow
+    assert.equal(retry.state,'claimed')
+    assert.equal(retry.resumed,true)
     await m.completeGroupFreeTrial(claim.codeHash,claim.phoneHash)
     assert.equal((await m.claimGroupFreeTrial(first.code,'5584987654321')).state,'invalid')
     assert.equal((await m.claimGroupFreeTrial(second.code,'5584123456789')).state,'used')

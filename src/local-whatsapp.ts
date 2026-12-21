@@ -485,16 +485,47 @@ export class LocalWhatsApp {
     const groups=await this.sendWhileConnected(sock,()=>sock.groupFetchAllParticipating())
     const jid=groups[info.id]?info.id:await this.sendWhileConnected(sock,()=>sock.groupAcceptInvite(freeTrialGroupInvite))
     if(!jid?.endsWith('@g.us'))throw Error('A participação no grupo ainda não foi confirmada.')
-    if(sock===this.socket)this.freeTrialGroupJid=jid
+    if(sock===this.socket){
+      this.freeTrialGroupJid=jid
+      console.info('[resgate grátis] Grupo de resgate conectado.')
+    }
   }
   private async redeemGroupFreeTrial(sock:Socket,message:any,jid:string,code:string) {
     if(sock!==this.socket||this.state.paused||message.key?.fromMe)return
     const groupJid=this.freeTrialGroupJid||(await this.sendWhileConnected(sock,()=>sock.groupGetInviteInfo(freeTrialGroupInvite))).id
-    if(groupJid!==jid)return
-    const phone=await this.senderPhone(String(message.key?.participant||''),String(message.key?.participantAlt||''))
-    if(!phone)return
+    if(groupJid!==jid){console.info('[resgate grátis] Código recebido em outro grupo.');return}
+    const participant=String(message.key?.participant||message.participant||'')
+    const alternate=String(message.key?.participantAlt||'')
+    let phone=await this.senderPhone(participant,alternate)
+    if(!phone&&participant){
+      const metadata=await sock.groupMetadata(jid)
+      const normalized=jidNormalizedUser(participant)
+      const member=metadata.participants.find(p=>[p.id,p.lid].some(id=>id&&jidNormalizedUser(id)===normalized))
+      if(member)phone=await this.senderPhone(member.id,member.phoneNumber||'')
+    }
+    if(!phone){
+      console.warn('[resgate grátis] Não foi possível identificar o número do participante.')
+      if(this.sends.claimNotice('free-identify:'+jid+':'+participant,60_000)){
+        await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text:'Não consegui identificar seu número para entregar a figurinha. Tente enviar o código novamente.'}))
+      }
+      return
+    }
     const claim=await claimGroupFreeTrial(code,phone)
-    const recipient=phone+'@s.whatsapp.net'
+    const recipient=jid
+    if(claim.state==='busy'){
+      console.info('[resgate grátis] Entrega em andamento.')
+      if(this.sends.claimNotice('free-busy:'+phone,60_000)){
+        await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:'Sua entrega está em andamento. Se a figurinha não chegar, envie o mesmo código novamente após 90 segundos.'}))
+      }
+      return
+    }
+    if(claim.state==='invalid'){
+      console.info('[resgate grátis] Código indisponível ou expirado.')
+      if(this.sends.claimNotice('free-invalid:'+phone,30_000)){
+        await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:'Esse código expirou ou já foi resgatado. Gere um novo código no site e tente novamente.'}))
+      }
+      return
+    }
     if(claim.state==='used'){
       await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:freeVipNotice(false)}))
       return
@@ -506,14 +537,25 @@ export class LocalWhatsApp {
       const duration=Number(outputs.find(item=>item.type==='sticker')?.duration)||10
       content=await this.prepareCommand(outputs,duration)
     }catch(error){
-      await releaseGroupFreeTrial(claim.codeHash,claim.phoneHash)
+      if(!claim.resumed)await releaseGroupFreeTrial(claim.codeHash,claim.phoneHash)
       throw error
     }
-    const id=generateMessageIDV2(sock.user?.id)
+    const id='3EB0'+createHash('sha256').update('group-free:'+claim.codeHash).digest('hex').toUpperCase().slice(0,18)
     this.stickerCommands.trackOutgoing(id)
-    await this.sendWhileConnected(sock,()=>sock.relayMessage(recipient,content as any,{messageId:id}))
+    let attempted=false
+    try{
+      await this.sendWhileConnected(sock,()=>{
+        attempted=true
+        return sock.relayMessage(recipient,content as any,{messageId:id})
+      })
+    }catch(error){
+      if(!attempted&&!claim.resumed)await releaseGroupFreeTrial(claim.codeHash,claim.phoneHash)
+      console.warn('[resgate grátis] Falha no envio da figurinha.',{attempted})
+      throw error
+    }
     await completeGroupFreeTrial(claim.codeHash,claim.phoneHash)
-    await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:freeVipNotice(true)}))
+    console.info('[resgate grátis] Figurinha encaminhada ao WhatsApp.')
+    await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:freeVipNotice(true)},{quoted:message}))
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
     const participant=String(message?.key?.participant||(message?.key?.fromMe?sock.user?.id||'':''))
@@ -1228,8 +1270,12 @@ export class LocalWhatsApp {
         if(jid.endsWith('@g.us')){
           const groupText=content?.conversation||content?.extendedTextMessage?.text||''
           const freeCode=normalizeGroupTrialCode(groupText)
-          const sentAt=Number(message.messageTimestamp)*1000
-          if(freeCode&&!message.key.fromMe&&event.type==='notify'&&sentAt>=ownCommandsSince-5000&&sentAt<=Date.now()+300000){
+          const rawTime=message.messageTimestamp as any
+          const seconds=typeof rawTime?.toNumber==='function'?rawTime.toNumber():Number(rawTime)
+          const sentAt=seconds*1000
+          const liveFreeCode=(event.type==='notify'&&(!Number.isFinite(sentAt)||sentAt>=ownCommandsSince-5000&&sentAt<=Date.now()+300000))
+            ||(event.type==='append'&&Number.isFinite(sentAt)&&sentAt>=ownCommandsSince-5000&&sentAt<=Date.now()+300000)
+          if(freeCode&&!message.key.fromMe&&liveFreeCode&&!this.stickerCommands.isOutgoing(message.key.id)){
             void this.redeemGroupFreeTrial(sock,message,jid,freeCode)
               .catch(()=>console.warn('[resgate grátis] Falha ao processar código.'))
             continue

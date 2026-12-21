@@ -183,21 +183,22 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
       creationJobs.set(id,job)
       reply(res,202,{job:id,state:'processing',stage:job.stage})
     }
-    const conversionDeadline=Date.now()+(job?600_000:90_000)
+    const conversionDeadline=Date.now()+40_000
     const onProgress=(stage:string)=>{if(job)job.stage=stage}
     let outputs
     if(preview){
-      outputs=await convertMedia(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,preview:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+      outputs=await convertMedia(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,quick:true,preview:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
     }else if(mode==='sound') {
-      const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+      const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,quick:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
       outputs=sticker
       if(!outputs.some(item=>item.type==='audio')) throw Error('Não encontramos som no vídeo. Escolha uma faixa de áudio para continuar.')
     } else {
-      outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+      outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,quick:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
     }
     const outputDuration=(outputs.find(item=>item.type==='sticker')?.duration??Number(duration))||5
     if(freeTrial){
       const result=await createGroupFreeTrial(outputs.map(item=>({...item,filename:item.type==='sticker'?'figuraria.webp':item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4'})),outputDuration)
+      console.info('[criador] Grátis pronta',{mode,duration:outputDuration,ms:Date.now()-creationStarted})
       respond(200,{freeTrial:result,duration:outputDuration});return true
     }
     const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs):undefined

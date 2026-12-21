@@ -59,6 +59,8 @@ function message(text,state='') {
   feedback.hidden=!text;
 }
 
+const minimumCreationDisplayTime=2750;
+let creationInProgress=false;
 let creationProgressMode='idle';
 let creationProgressFrame=0;
 let creationProgressValue=0;
@@ -79,10 +81,10 @@ function paintCreationProgress(value,complete=false) {
 function animateCreationProgress(now) {
   if(creationProgressMode==='preparing') {
     const elapsed=Math.max(0,now-creationProgressStartedAt);
-    creationProgressValue=16*(1-Math.exp(-elapsed/850));
+    creationProgressValue=16*(1-Math.exp(-elapsed/480));
   } else if(creationProgressMode==='processing') {
     const elapsed=Math.max(0,now-creationProgressPhaseAt);
-    creationProgressValue=creationProgressPhaseBase+(94-creationProgressPhaseBase)*(1-Math.exp(-elapsed/9000));
+    creationProgressValue=creationProgressPhaseBase+(94-creationProgressPhaseBase)*(1-Math.exp(-elapsed/980));
   } else {
     creationProgressFrame=0;
     return;
@@ -106,16 +108,19 @@ function setCreationProgress(text,phase='preparing') {
     creationProgressPhaseBase=creationProgressValue;
   }
   if(creationProgressReducedMotion) {
-    if(phase==='processing')paintCreationProgress(94);
+    if(phase==='processing')paintCreationProgress(35);
   } else if(!creationProgressFrame)creationProgressFrame=requestAnimationFrame(animateCreationProgress);
 }
 
-function finishCreationProgress(text) {
+async function finishCreationProgress(text) {
+  const remaining=minimumCreationDisplayTime-(performance.now()-creationProgressStartedAt);
+  if(remaining>0)await new Promise(resolve=>setTimeout(resolve,remaining));
   creationProgressLabel.textContent=text;
   if(creationProgressFrame)cancelAnimationFrame(creationProgressFrame);
   creationProgressFrame=0;
   creationProgressMode='done';
   paintCreationProgress(100,true);
+  await new Promise(resolve=>setTimeout(resolve,250));
 }
 
 function clearCreationProgress() {
@@ -242,7 +247,7 @@ function updateModes() {
   document.getElementById('effect-options').hidden=!video||selectedMode==='static';
   updateEffects();
   updateClipControls();
-  createButton.disabled=!selectedFile;
+  createButton.disabled=creationInProgress||!selectedFile;
 }
 
 function updateEffects(){
@@ -905,6 +910,7 @@ function encodeBase64(bytes) {
 }
 
 createButton.addEventListener('click',async()=>{
+  if(creationInProgress)return;
   if(!selectedFile) {
     message('Escolha um vídeo para começar.','error');
     return;
@@ -917,6 +923,7 @@ createButton.addEventListener('click',async()=>{
     message('Para uma figurinha com som, escolha um vídeo com áudio.','error');
     return;
   }
+  creationInProgress=true;
   createButton.disabled=true;
   window.figurariaOutputDuration=undefined;
   createButton.textContent='Criando sua figurinha…';
@@ -929,17 +936,21 @@ createButton.addEventListener('click',async()=>{
       return;
     }
     setCreationProgress('Preparando sua mídia para a conversão.');
-    const upload=isPhoto(selectedFile)?await editedPhoto(selectedFile):selectedFile;
-    const params=new URLSearchParams({mode:selectedMode,fit:fitMode,
-      start:selectedFile.type.startsWith('video/')?document.getElementById('clip-start').value:'0',
+    const sourceFile=selectedFile;
+    const sourceAudio=selectedAudio;
+    const sourceMode=selectedMode;
+    const sourceDuration=clipSelection().outputDuration;
+    const upload=isPhoto(sourceFile)?await editedPhoto(sourceFile):sourceFile;
+    const params=new URLSearchParams({mode:sourceMode,fit:fitMode,
+      start:sourceFile.type.startsWith('video/')?document.getElementById('clip-start').value:'0',
       duration:document.getElementById('clip-duration').value,effect:selectedEffect});
-    if(cropActive&&!isPhoto(selectedFile))params.set('crop',cropQueryValue());
+    if(cropActive&&!isPhoto(sourceFile))params.set('crop',cropQueryValue());
     let body=upload;
-    const headers={'Content-Type':upload.type||selectedFile.type};
-    if(selectedFile.type.startsWith('video/')||selectedFile.type==='image/gif') {
+    const headers={'Content-Type':upload.type||sourceFile.type};
+    if(sourceFile.type.startsWith('video/')||sourceFile.type==='image/gif') {
       const form=new FormData();
-      form.append('media',selectedFile);
-      if(selectedAudio&&selectedMode==='sound') form.append('audio',selectedAudio);
+      form.append('media',sourceFile);
+      if(sourceAudio&&sourceMode==='sound') form.append('audio',sourceAudio);
       body=form;
       delete headers['Content-Type'];
     }
@@ -963,11 +974,11 @@ createButton.addEventListener('click',async()=>{
           continue;
         }
         if(!response.ok)throw Error(data.error||'Não foi possível criar a figurinha.');
-        if(data.stage)message(data.stage,'loading');
+        if(data.stage)setCreationProgress(data.stage,'processing');
       }
     }
     if(data.pendingRedemption){
-      finishCreationProgress('Figurinha pronta.');
+      await finishCreationProgress('Figurinha pronta.');
       resetShareLink();clearArtifacts();
       results.hidden=false;
       document.getElementById('pending-redemption').hidden=false;
@@ -981,12 +992,11 @@ createButton.addEventListener('click',async()=>{
       return;
     }
     if(!Array.isArray(data.outputs)||!data.outputs.length) throw Error('Não foi possível criar os arquivos.');
-    finishCreationProgress('Figurinha pronta. Abrindo a prévia…');
-    await new Promise(resolve=>setTimeout(resolve,320));
+    await finishCreationProgress('Figurinha pronta. Abrindo a prévia…');
     window.figurariaGenerationReceipt=data.generationReceipt;
-    window.figurariaOutputDuration=Number.isFinite(Number(data.duration))&&Number(data.duration)>0?Number(data.duration):clipSelection().outputDuration;
+    window.figurariaOutputDuration=Number.isFinite(Number(data.duration))&&Number(data.duration)>0?Number(data.duration):sourceDuration;
     window.dispatchEvent(new Event('figuraria:created'));
-    displayFiles(data.outputs,selectedMode==='sound'?{file:selectedFile,audio:selectedAudio,params:new URLSearchParams(params)}:null);
+    displayFiles(data.outputs,sourceMode==='sound'?{file:sourceFile,audio:sourceAudio,params:new URLSearchParams(params)}:null);
     clearCreationProgress();
     message(data.creditMessage|| (data.channelPublication?.state==='queued'
       ?'Pronto. Confira a prévia; sua figurinha entrou na fila de publicação do Canal Figuraria.'
@@ -996,6 +1006,7 @@ createButton.addEventListener('click',async()=>{
     message(error instanceof Error?error.message:'Não foi possível criar a figurinha.','error');
   } finally {
     clearCreationProgress();
+    creationInProgress=false;
     createButton.disabled=!selectedFile;
     createButton.innerHTML="Criar figurinha <svg class=\"ui-icon ui-icon-arrow\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 17L17 7M8 7h9v9\"/></svg>";
   }

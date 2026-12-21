@@ -1,0 +1,179 @@
+/* Seasonal styling shared by the studio, offers and confirmation pages. */
+.seasonal {
+  --holiday-gold: #f4d396;
+  --holiday-red: #d96166;
+  --holiday-pine: #163123;
+  --holiday-border: #506548;
+  background: radial-gradient(ellipse at 88% 2%, #1a3d2b 0, transparent 34rem),
+    radial-gradient(ellipse at 7% 17%, #223a26 0, transparent 29rem), #0b1510;
+  background-repeat: no-repeat;
+}
+
+.seasonal .topbar,
+.seasonal .offer-header {
+  position: relative;
+  border-bottom-color: #536347;
+}
+
+.seasonal .topbar::after,
+.seasonal .offer-header::after {
+  position: absolute;
+  inset: auto 0 -7px;
+  height: 13px;
+  content: "";
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 14px 8px, #ffe1a7 0 2px, #ffe1a733 3px, transparent 7px),
+    radial-gradient(ellipse at 45px 8px, #80e5ab 0 2px, #80e5ab30 3px, transparent 7px),
+    radial-gradient(ellipse at 76px 8px, #ed7881 0 2px, #ed788130 3px, transparent 7px);
+  background-size: 93px 13px;
+}
+
+.holiday-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: #effbf0;
+  text-decoration: none;
+  font-size: clamp(1.15rem, 3vw, 1.5rem);
+  font-weight: 800;
+  letter-spacing: -.045em;
+  white-space: nowrap;
+}
+
+.seasonal .holiday-brand img {
+  display: block;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  border: 1px solid #4e7056;
+}
+
+.seasonal .offer-header { justify-content: space-between; }
+.holiday-greeting { margin: 0; color: var(--holiday-gold); font-size: .83rem; font-weight: 650; }
+
+.seasonal .intro-copy {
+  position: relative;
+  padding-top: 116px;
+}
+
+.holiday-ornaments {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  height: 111px;
+  padding-left: 9px;
+  pointer-events: none;
+}
+
+.holiday-bauble {
+  --bauble-size: 22px;
+  --cord: 18px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--bauble-size);
+  height: var(--bauble-size);
+  margin-top: var(--cord);
+  border: 1px solid #e9d49a95;
+  border-radius: 50%;
+}
+
+.holiday-bauble::before {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  width: 1px;
+  height: var(--cord);
+  content: "";
+  background: #ccb87a83;
+}
+
+.holiday-bauble::after {
+  position: absolute;
+  bottom: calc(100% - 2px);
+  left: 50%;
+  width: 9px;
+  height: 4px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  content: "";
+  background: #907448;
+}
+
+.holiday-bauble-gold {
+  --bauble-size: 30px;
+  --cord: 45px;
+  background: repeating-linear-gradient(135deg, #fcdfa1 0 3px, #bb894a 3px 7px);
+}
+.holiday-bauble-mint {
+  --bauble-size: 24px;
+  --cord: 52px;
+  background: radial-gradient(circle at 28% 24%, #c6f5ce, #408e65 63%);
+}
+.holiday-bauble-brand {
+  --bauble-size: 91px;
+  --cord: 12px;
+  padding: 4px;
+  border-color: #d7ab6499;
+  background: #0a1510;
+  box-shadow: 0 0 24px #fbc46820;
+}
+.holiday-bauble-brand img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+
+.seasonal .intro-kicker,
+.seasonal .offer-label,
+.seasonal .pricing-tag { color: var(--holiday-gold); }
+
+.seasonal .showcase-hero .upload-card,
+.seasonal .editor-board,
+.seasonal .results,
+.seasonal .offer-card {
+  border-color: var(--holiday-border);
+  background: linear-gradient(145deg, #1c3427, #111f17 62%);
+}
+
+.seasonal .dropzone {
+  border-color: #83a476;
+  background: radial-gradient(ellipse at 50% 0%, #2a4b35, #172a1f 75%);
+}
+.seasonal .dropzone:hover,
+.seasonal .dropzone.dragging { border-color: #a1f3bc; }
+.seasonal .preview-panel { border-color: #51634d; }
+.seasonal .creation-progress-track { height: 10px; background: #17271b; border-color: #678461; }
+.seasonal .creation-progress-indicator { background: linear-gradient(90deg, #50df90, #a1f6b9 78%, #f4d396); }
+
+.seasonal .hero-showcase,
+.seasonal .examples,
+.seasonal .how-it-works,
+.seasonal .pricing,
+.seasonal .showcase-faq,
+.seasonal footer { border-color: #536347; }
+
+.seasonal .example-card,
+.seasonal .faq-list details { border-color: #506348; background: #16281d; }
+.seasonal .step-mark { color: var(--holiday-gold); background: #334033; }
+.seasonal .plan-comparison { --compare-line: #506348; }
+.seasonal .pricing-grid-promo .plan-vip {
+  border-color: #c2ab6a;
+  background: linear-gradient(150deg, #294831, #1a2b20 60%);
+}
+.seasonal .plan-vip .plan-offer-label strong { color: #212617; background: var(--holiday-gold); }
+.seasonal .purchase-example { border-color: #9f8e61; }
+.seasonal .offer-promotion { color: var(--holiday-gold); }
+.seasonal .offer-promotion > span { background: var(--holiday-red); }
+.seasonal .offer-intro .ghost-tile { border-color: #bd9a5f; }
+.seasonal .offer-intro .holiday-art { object-fit: cover; border-radius: 18px; }
+
+@media (max-width: 680px) {
+  .seasonal .intro-copy { padding-top: 93px; }
+  .holiday-ornaments { height: 90px; gap: 10px; }
+  .holiday-bauble-brand { --bauble-size: 71px; }
+  .holiday-bauble-gold { --bauble-size: 23px; --cord: 35px; }
+  .holiday-bauble-mint { --bauble-size: 19px; --cord: 43px; }
+  .seasonal .holiday-brand { gap: 6px; }
+  .seasonal .holiday-brand img { width: 31px; height: 31px; border-radius: 8px; }
+  .seasonal .topbar { gap: 8px; }
+}

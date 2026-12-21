@@ -51,6 +51,32 @@ body {
 .faq-list details { border: 1px solid #34523e; border-radius: 12px; background: #142019; padding: 13px 16px; }
 .faq-list summary { cursor: pointer; color: #dceee1; font-weight: 700; }
 .faq-list details p { margin-top: 9px; color: #b6cbbd; line-height: 1.55; }
+.purchase-example {
+  position: fixed;
+  z-index: 19;
+  inset-inline-start: max(12px, env(safe-area-inset-left));
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 36px;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: min(360px, calc(100% - 32px));
+  padding: 10px;
+  border: 1px solid #397950;
+  border-radius: 14px;
+  background: #10221a;
+  color: #effaf2;
+  box-shadow: 0 9px 24px #0006;
+}
+body.has-account-dock .purchase-example { bottom: calc(90px + env(safe-area-inset-bottom)); }
+.purchase-example img { padding: 5px; border-radius: 9px; background: #204631; }
+.purchase-example-copy { display: grid; gap: 1px; font-size: 12px; line-height: 1.4; color: #b7ccbe; }
+.purchase-example-copy strong { font-size: 13px; color: #effaf2; }
+.purchase-example-label { color: #9be4b3; font-size: 11px; font-weight: 700; }
+.purchase-example button { width: 36px; height: 40px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: #c0d9c9; font-size: 23px; }
+.purchase-example button:hover { background: #1e3a2b; }
+.purchase-example button:focus-visible { outline-offset: 1px; }
 @media(max-width: 680px) {
   .showcase-hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'copy' 'support' 'creator'; gap: 18px; padding: 22px 0 28px; }
   .showcase-hero h1 { font-size: clamp(45px, 12vw, 65px); }

@@ -303,14 +303,3 @@ test('bordas transparentes ficam alinhadas aos blocos de cor do WebP',async()=>{
   assert.equal(first%2,0)
   assert.equal((last+1)%2,0)
 })
-
-
-test('rejeita WebP final acima do limite mesmo depois de incluir metadados',async()=>{
-  const {validateWhatsAppSticker}=await import('../src/media.ts')
-  const input=await fixture('size-check.png',['-frames:v','1'])
-  const [result]=await convertMedia(input,'image/png','silent','static','contain',undefined,0,1)
-  validateWhatsAppSticker(result.bytes)
-  const oversized=Buffer.concat([result.bytes,Buffer.alloc(100_002)])
-  oversized.writeUInt32LE(oversized.length-8,4)
-  assert.throws(()=>validateWhatsAppSticker(oversized),/tamanho permitido/)
-})

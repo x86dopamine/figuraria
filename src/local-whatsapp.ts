@@ -11,7 +11,7 @@ import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
-import {bindStickerAudio,convertMedia,prepareSoundStickerImage,validateWhatsAppSticker,type MediaOutput} from './media.ts'
+import {bindStickerAudio,convertMedia,prepareSoundStickerImage,type MediaOutput} from './media.ts'
 import {hasCommandUnlimitedAccess,listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
 import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
@@ -428,10 +428,10 @@ export class LocalWhatsApp {
           const sticker=outputs.find(output=>output.type==='sticker')
           if(!sticker)throw Error('A conversão não produziu uma figurinha.')
           const audio=outputs.find(output=>output.type==='audio')
-          await this.publishStickerToChannel(sticker.bytes,jid,messageId,audio?.bytes,sticker.duration??seconds)
+          await this.publishStickerToChannel(sticker.bytes,jid,messageId,audio?.bytes,seconds)
           return
         }
-        const content=await this.prepareCommand(outputs,seconds,true)
+        const content=await this.prepareCommand(outputs,seconds)
         try{
           await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId}))
           const now=Date.now()
@@ -1038,15 +1038,16 @@ export class LocalWhatsApp {
   async publishStickerToChannel(sticker:Buffer,jid:string,messageId:string,audio?:Buffer,audioDuration=0){
     if(audio)sticker=bindStickerAudio(sticker,audio)
     const isAnimated=sticker.includes(Buffer.from('ANMF'))
-    validateWhatsAppSticker(sticker)
+    const stickerLimit=audio?16*1024*1024:(isAnimated?500_000:100_000)
+    if(!sticker.length||sticker.length>stickerLimit)throw Error('Figurinha inválida para o Canal.')
     if(!audio){
       await this.publishChannelMessage(jid,{sticker,mimetype:'image/webp',isAnimated},messageId)
       return
     }
     if(audio.length>1_000_000)throw Error('O áudio da figurinha excede o limite de 1 MB do WhatsApp.')
     const durationSeconds=Math.ceil(audioDuration)
-    if(!Number.isFinite(audioDuration)||durationSeconds<1||durationSeconds>20)
-      throw Error('O áudio da figurinha precisa ter entre 1 e 20 segundos.')
+    if(!Number.isFinite(audioDuration)||durationSeconds<1||durationSeconds>10)
+      throw Error('O áudio da figurinha precisa ter entre 1 e 10 segundos para tocar no WhatsApp.')
     const sock=this.requireSocket()
     const userJid=sock.user?.id
     if(!userJid)throw Error('A conexão do WhatsApp ainda não está pronta para enviar a figurinha sonora.')
@@ -1109,13 +1110,12 @@ export class LocalWhatsApp {
       await acknowledgment
     }catch(error){removeAck();throw error}
   }
-  private async prepareCommand(outputs:MediaOutput[],seconds:number,fromBotCommand=false){
+  private async prepareCommand(outputs:MediaOutput[],seconds:number){
     const sock=this.requireSocket()
     const sticker=outputs.find(output=>output.type==='sticker')
     if(!sticker)throw Error('A conversão não produziu uma figurinha.')
     const audio=outputs.find(output=>output.type==='audio')
     const stickerBytes=audio?bindStickerAudio(sticker.bytes,audio.bytes):Buffer.from(sticker.bytes)
-    if(!fromBotCommand)validateWhatsAppSticker(stickerBytes)
     const content=await prepareWAMessageMedia({sticker:stickerBytes,mimetype:'image/webp',
       isAnimated:sticker.bytes.includes(Buffer.from('ANMF'))},
       {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
@@ -1132,7 +1132,6 @@ export class LocalWhatsApp {
     const sock=this.requireSocket()
     if(!order.sticker)throw Error('Figurinha expirada.')
     const sticker=order.audio?bindStickerAudio(Buffer.from(order.sticker),Buffer.from(order.audio)):Buffer.from(order.sticker)
-    validateWhatsAppSticker(sticker)
     const content=await prepareWAMessageMedia({sticker,mimetype:'image/webp',isAnimated:sticker.includes(Buffer.from('ANMF'))},
       {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
     Object.assign(content.stickerMessage!,{width:512,height:512,stickerSentTs:Date.now()})

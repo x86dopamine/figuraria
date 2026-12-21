@@ -992,7 +992,7 @@ createButton.addEventListener('click',async()=>{
       code.textContent=data.freeTrial.code;
       document.getElementById('redemption').hidden=false;
       document.getElementById('redemption-title').textContent='Seu código grátis';
-      document.getElementById('redemption-status').textContent='Copie o código, entre no grupo e envie-o como mensagem para receber a figurinha no grupo. Válido por 30 minutos.';
+      document.getElementById('redemption-status').textContent='Copie o código, entre no grupo e envie-o como mensagem para receber a figurinha no grupo. Válido por 30 minutos.'+(data.qualityAdjusted?' A mídia foi ajustada ao limite de tamanho do WhatsApp.':'');
       const link=document.getElementById('redeem-upsell');
       link.href='https://chat.whatsapp.com/JBPZEf5eTdr4DKIV0HEsX3';
       link.target='_blank';link.rel='noopener noreferrer';
@@ -1024,9 +1024,10 @@ createButton.addEventListener('click',async()=>{
     window.dispatchEvent(new Event('figuraria:created'));
     displayFiles(data.outputs,sourceMode==='sound'?{file:sourceFile,audio:sourceAudio,params:new URLSearchParams(params)}:null);
     clearCreationProgress();
-    message(data.creditMessage|| (data.channelPublication?.state==='queued'
+    const completion=data.creditMessage|| (data.channelPublication?.state==='queued'
       ?'Pronto. Confira a prévia; sua figurinha entrou na fila de publicação do Canal Figuraria.'
-      :'Pronto. Confira a prévia e toque em enviar para seu WhatsApp.'));
+      :'Pronto. Confira a prévia e toque em enviar para seu WhatsApp.');
+    message(completion+(data.qualityAdjusted?' A mídia foi ajustada ao limite de tamanho do WhatsApp.':''));
     if(window.figurariaWhatsApp?.transport==='service')await openShare(artifacts);
   } catch(error) {
     message(error instanceof Error?error.message:'Não foi possível criar a figurinha.','error');

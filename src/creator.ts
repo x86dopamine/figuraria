@@ -183,7 +183,7 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
       creationJobs.set(id,job)
       reply(res,202,{job:id,state:'processing',stage:job.stage})
     }
-    const conversionDeadline=Date.now()+40_000
+    const conversionDeadline=Date.now()+75_000
     const onProgress=(stage:string)=>{if(job)job.stage=stage}
     let outputs
     if(preview){
@@ -196,10 +196,11 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
       outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,quick:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
     }
     const outputDuration=(outputs.find(item=>item.type==='sticker')?.duration??Number(duration))||5
+    const qualityAdjusted=outputs.some(item=>item.qualityAdjusted)
     if(freeTrial){
       const result=await createGroupFreeTrial(outputs.map(item=>({...item,filename:item.type==='sticker'?'figuraria.webp':item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4'})),outputDuration)
       console.info('[criador] Grátis pronta',{mode,duration:outputDuration,ms:Date.now()-creationStarted})
-      respond(200,{freeTrial:result,duration:outputDuration});return true
+      respond(200,{freeTrial:result,duration:outputDuration,qualityAdjusted});return true
     }
     const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs):undefined
     let creditMessage:string|undefined
@@ -210,7 +211,7 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
       if(!updated.lifetime&&typeof updated.credits==='number')creditMessage=creditNotice(updated.credits).replace(/\*/g,'')
     }
     console.info('[criador] Concluído',{mode,duration,bytes:bytes.length,ms:Date.now()-creationStarted})
-    respond(200,{generationReceipt,creditMessage,duration:outputDuration,outputs:outputs.map(item=>({
+    respond(200,{generationReceipt,creditMessage,qualityAdjusted,duration:outputDuration,outputs:outputs.map(item=>({
       type:item.type,mime:item.mime,filename:preview?'previa.mp4':item.type==='sticker'?'figuraria.webp':
         item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4',
       bytes:item.bytes.toString('base64'),

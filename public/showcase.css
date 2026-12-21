@@ -124,3 +124,6 @@ body.has-account-dock .purchase-example { bottom: calc(90px + env(safe-area-inse
   .purchase-example-copy strong { line-height: 1.3; }
   .purchase-example button { width: 36px; height: 40px; display: grid; place-items: center; }
 }
+
+.free-hero-note { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin: 14px 0 0; color: #b7e9c5; font-size: 14px; line-height: 1.5; }
+.free-hero-note strong { color: #7af3a5; }

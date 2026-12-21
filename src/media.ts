@@ -14,7 +14,7 @@ const maxVideo = 8_000_000
 const maxAudio = 1_000_000
 
 export type AudioMode = 'silent' | 'separate' | 'video'
-export type MediaOutput = { type: 'sticker' | 'audio' | 'video', mime: string, bytes: Buffer, duration?: number }
+export type MediaOutput = { type: 'sticker' | 'audio' | 'video', mime: string, bytes: Buffer, duration?: number, qualityAdjusted?: boolean }
 export type CropRegion={x:number,y:number,size:number}
 type Stream = { codec_type: string, width?: number, height?: number, avg_frame_rate?:string, r_frame_rate?:string, disposition?: { attached_pic?: number } }
 type Format = { demuxer: string, animated: boolean, duration?: number }
@@ -55,22 +55,28 @@ function identify(bytes: Buffer, mime: string): Format {
     case 'video/3gpp':
     case 'video/3gpp2': {
       if (signature(4, 4) === 'ftyp') {
-        const brand = signature(8, 4)
-        const expected = brand === 'qt  ' ? 'video/quicktime'
-          : brand.startsWith('3g2') ? 'video/3gpp2' : brand.startsWith('3gp') ? 'video/3gpp' : 'video/mp4'
-        if (label === expected) return { demuxer: 'mov', animated: true }
+        // Browsers often label MOV and MP4 containers differently.
+        // Both are validated and decoded with the same bounded MOV demuxer.
+        return { demuxer: 'mov', animated: true }
       }
-      if (label === 'video/quicktime' && ['moov', 'mdat', 'wide'].includes(signature(4, 4))) {
+      if (['moov', 'mdat', 'wide'].includes(signature(4, 4))) {
         return { demuxer: 'mov', animated: true }
       }
       break
     }
     case 'video/webm':
-      if (bytes.subarray(0, 4).equals(Buffer.from('1a45dfa3', 'hex')) &&
-          bytes.subarray(0, 256).includes(Buffer.from([0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]))) {
-        return { demuxer: 'matroska', animated: true }
-      }
       break
+  }
+  if(label.startsWith('video/')&&bytes.subarray(0,4).equals(Buffer.from('1a45dfa3','hex'))){
+    // The EBML DocType length is a variable-length integer.
+    const header=bytes.subarray(0,256),offset=header.indexOf(Buffer.from([0x42,0x82]))
+    if(offset>=0&&offset+3<header.length){
+      const lengthByte=header[offset+2]
+      if((lengthByte&0x80)!==0){
+        const length=lengthByte&0x7f
+        if(length===4&&header.toString('ascii',offset+3,offset+7)==='webm')return {demuxer:'matroska',animated:true}
+      }
+    }
   }
   throw new MediaError('O formato do arquivo é incompatível com a mídia informada.')
 }
@@ -411,7 +417,12 @@ export async function convertMedia(...args:Parameters<typeof convertMediaImpl>):
   let release!:()=>void
   conversionTail=new Promise<void>(resolve=>{release=resolve})
   args[8]?.onProgress?.('Aguardando o conversor ficar disponível.')
+  const queuedAt=Date.now()
   await previous
+  // Queueing time must not consume the encoder's processing budget.
+  if(args[8]?.quick&&args[8].deadlineAt){
+    args[8]={...args[8],deadlineAt:args[8].deadlineAt+Date.now()-queuedAt}
+  }
   try{return await convertMediaImpl(...args)}finally{release()}
 }
 
@@ -443,7 +454,7 @@ async function convertMediaImpl(
       '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', '1', '-max_pixels', String(maxPixels),
       '-f', format.demuxer, '-i', source]
     const inputOptions = ['-v', 'error', '-max_alloc', '134217728', '-protocol_whitelist', 'file',
-      '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', '1', '-max_pixels', String(maxPixels),
+      '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', quickProfile?'2':'1', '-max_pixels', String(maxPixels),
       '-ss', String(clipStart), '-f', format.demuxer, '-i', source]
     const json = await run(process.env.FFPROBE_PATH || 'ffprobe', [
       ...probeOptions, '-show_entries', 'format=duration:stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
@@ -492,7 +503,7 @@ async function convertMediaImpl(
     const hasAudio = Boolean(externalAudio) || streams.some(s => s.codec_type === 'audio')
     const audioMap = externalAudio ? ['-map', '1:a:0'] : ['-map', '0:a:0']
     const encode = (args: string[], attemptDeadline=deadline,seekStart=clipStart,clipLength=renderedDuration) => run(process.env.FFMPEG_PATH || 'ffmpeg', [
-      '-nostdin', '-y', '-filter_threads', '1', '-xerror', ...inputOptions.map((value,index)=>inputOptions[index-1]==='-ss'?String(seekStart):value), ...audioInput,
+      '-nostdin', '-y', '-filter_threads', quickProfile?'2':'1', '-xerror', ...inputOptions.map((value,index)=>inputOptions[index-1]==='-ss'?String(seekStart):value), ...audioInput,
       '-t', String(clipLength), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', ...args,
     ], attemptDeadline)
     const frameFit = crop?cropFilter(crop,width,height):framing === 'cover' ? cover : contain
@@ -543,7 +554,7 @@ async function convertMediaImpl(
           [rate(8),16,224],[rate(6),12,192],[rate(5),10,160]]
       : [[1,80,512],[1,45,512],[1,20,384]]
     const stickerFilter = (fps: number, detail: number) => {
-      const scaleFlags=quickProfile?'bilinear':'lanczos'
+      const scaleFlags=quickProfile&&detail<512?'bilinear':'lanczos'
       const fastFrameFit=animatedSticker
         ? crop?cropFilter(crop,width,height,detail,scaleFlags)
           : framing==='cover'
@@ -599,8 +610,98 @@ async function convertMediaImpl(
       return [{ ...encoded, bytes, duration: renderedDuration }, audio]
     }
     let sticker: Buffer | undefined
+    let qualityAdjusted=false
     let conversionTimedOut=false
-    for (const [fps, quality, detail] of settings) {
+    if(quickProfile&&animatedSticker){
+      const sourceFps=rate(15)
+      const profiles=[
+        [sourceFps,512],[sourceFps,448],[sourceFps,384],
+        [Math.min(sourceFps,12),384],[Math.min(sourceFps,12),320],[Math.min(sourceFps,10),320],[Math.min(sourceFps,8),256],
+        [Math.min(sourceFps,6),192],[Math.min(sourceFps,5),160],
+      ]
+      let profile=0,quality=58,estimate=0,encoderThreads=2
+      const encodeWebp=async(filePath:string,seconds:number,seek:number,attemptDeadline:number,q:number,d:number,fps:number,compression=2)=>{
+        await encode(['-map','0:'+index,'-an','-vf',stickerFilter(fps,d),'-c:v','libwebp_anim',
+          '-threads',String(encoderThreads),'-quality',String(q),'-compression_level',String(compression),'-loop','0',filePath],
+          attemptDeadline,seek,seconds)
+      }
+      // Estimate a representative sample before encoding the complete clip.
+      if(renderedDuration>2){
+        try{
+          const sample=join(directory,'quick-sample.webp')
+          const sampleSeconds=Math.min(0.8,renderedDuration/3)
+          await encodeWebp(sample,sampleSeconds,clipStart+outputDuration*0.35,Math.min(deadline,Date.now()+8_000),quality,512,sourceFps,0)
+          const bytes=await readFile(sample),frames:number[]=[]
+          for(let pos=12;pos+8<=bytes.length;){
+            const size=bytes.readUInt32LE(pos+4)
+            if(pos+8+size>bytes.length)break
+            if(bytes.toString('ascii',pos,pos+4)==='ANMF')frames.push(8+size+size%2)
+            pos+=8+size+size%2
+          }
+          if(frames.length>1){
+            const frameBytes=frames.reduce((a,b)=>a+b,0)
+            const delta=(frameBytes-frames[0])/(frames.length-1)
+            estimate=bytes.length-frameBytes+frames[0]+delta*Math.max(1,Math.ceil(sourceFps*renderedDuration)-1)
+          }
+        }catch(error){
+          if(!isMediaTimeout(error))throw error
+          quality=42
+        }
+      }
+      const chooseProfile=(first:number,estimated:number)=>{
+        for(let i=first;i<profiles.length;i++){
+          const [fps,detail]=profiles[i]
+          const predicted=estimated*(detail/512)**2*(fps/sourceFps)
+          const q=Math.floor(58*Math.pow(limit*0.90/Math.max(1,predicted),0.65))
+          if(q>=24||i===profiles.length-1){
+            profile=i;quality=Math.max(18,Math.min(58,q));return
+          }
+        }
+      }
+      if(estimate>limit*4){profile=6;quality=16}
+      else if(estimate>limit*2.3){profile=3;quality=36}
+      else if(estimate>limit*2){profile=3;quality=36}
+      else if(estimate>limit*0.94)chooseProfile(0,estimate*1.5)
+      for(let attempt=0;attempt<4&&Date.now()<deadline;attempt++){
+        const [fps,detail]=profiles[profile]
+        options.onProgress?.(`Codificando a animação: tentativa ${attempt+1} de 4.`)
+        try{
+          await encodeWebp(file,renderedDuration,clipStart,Math.min(deadline,Date.now()+24_000),quality,detail,fps)
+          const candidate=prepareStickerAttribution(keepAnimation(await readFile(file),renderedDuration))
+          console.info('[mídia] Perfil do site',{attempt:attempt+1,fps,detail,quality,bytes:candidate.length,estimate})
+          if(candidate.length+(hasAudio&&audioMode==='separate'?64:0)<=limit){
+            sticker=candidate;qualityAdjusted=profile>0||quality<40;break
+          }
+          const next=Math.floor(quality*Math.pow(limit*0.88/candidate.length,0.7))
+          if(profile===3&&next>=24&&attempt===0)quality=next
+          else if(profile>=3){
+            if(profile===profiles.length-1)quality=Math.max(8,Math.floor(quality*0.75))
+            else{
+              profile=Math.min(profiles.length-1,profile+1)
+              quality=profile===4?30:profile===5?28:profile===6?16:12
+            }
+          }else if(next>=18&&next<quality-3&&attempt===0)quality=next
+          else{
+            const observed=candidate.length/((detail/512)**2*(fps/sourceFps)*(quality/58)**1.5)
+            chooseProfile(Math.min(profiles.length-1,profile+1),observed)
+          }
+          if(attempt===2&&profile<5){profile=5;quality=28}
+        }catch(error){
+          if(!isMediaTimeout(error)){
+            const failure=error as {stderr?:string|Buffer}
+            const stderr=String(failure?.stderr||'')
+            if(encoderThreads===2&&/resource temporarily unavailable|cannot allocate memory|error reinitializing filters|failed to configure|error while filtering/i.test(stderr)){
+              encoderThreads=1
+              continue
+            }
+            throw error
+          }
+          conversionTimedOut=true;encoderThreads=1
+          profile=Math.min(profiles.length-1,profile+1);quality=Math.min(quality,40)
+          if(attempt===2&&profile<5){profile=5;quality=28}
+        }
+      }
+    }else for (const [fps, quality, detail] of settings) {
       options.onProgress?.(`Codificando a animação: tentativa ${settings.findIndex(s=>s[0]===fps&&s[1]===quality)+1} de ${settings.length}.`)
       const attemptStarted=Date.now()
       const filter = stickerFilter(fps, detail)
@@ -683,7 +784,8 @@ async function convertMediaImpl(
       if(conversionTimedOut)throw new MediaError('A conversão demorou mais do que o servidor permite. Tente um trecho menor.')
       throw new MediaError('Não foi possível ajustar a mídia ao tamanho permitido.')
     }
-    const outputs: MediaOutput[] = [{ type: 'sticker', mime: 'image/webp', bytes: sticker, duration: renderedDuration }]
+    const outputs: MediaOutput[] = [{ type: 'sticker', mime: 'image/webp', bytes: sticker, duration: renderedDuration,
+      ...(qualityAdjusted?{qualityAdjusted:true}:{}) }]
     if (animatedSticker && hasAudio && audioMode === 'separate') {
       const audio=await encodeAudio(clipStart, renderedDuration)
       outputs[0].bytes=bindStickerAudio(outputs[0].bytes,audio.bytes)

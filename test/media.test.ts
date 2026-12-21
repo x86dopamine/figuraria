@@ -176,6 +176,9 @@ test('vídeo quadrado complexo conserva 10 segundos dentro do limite nos perfis 
   const [fastResult] = await convertMedia(input, 'video/mp4', 'silent','source','contain',undefined,0,10,
     {maxDurationSeconds:10,fast:true})
   assert.ok(checkAnimation(fastResult.bytes) >= 9000)
+  const [siteResult]=await convertMedia(input,'video/mp4','silent','source','contain',undefined,0,10,
+    {maxDurationSeconds:10,quick:true,deadlineAt:Date.now()+75_000})
+  assert.ok(checkAnimation(siteResult.bytes)>=9000)
 })
 
 test('som VIP preserva os 20 s e o perfil em uma única figurinha com áudio', async () => {
@@ -203,4 +206,21 @@ test('som VIP preserva os 20 s e o perfil em uma única figurinha com áudio', a
     assert.ok(Math.abs(videoMs - 20_000) <= 84, String(videoMs))
     assert.ok(Math.abs(audioSeconds - 20) < 0.1, String(audioSeconds))
   }
+})
+
+test('perfil do site preserva o trecho animado e aceita MOV rotulado como MP4',async()=>{
+  const input=await fixture('quick.mov',['-t','4','-c:v','libx264','-f','mov'])
+  const [result]=await convertMedia(input,'video/mp4','silent','source','contain',undefined,0,4,
+    {quick:true,maxDurationSeconds:10,deadlineAt:Date.now()+60_000})
+  assert.ok(checkAnimation(result.bytes,4100,20)>=3800)
+  assert.equal(result.duration,4)
+})
+
+test('efeito rápido do site respeita a duração selecionada',async()=>{
+  const input=await fixture('speed.mp4',['-t','4','-c:v','libx264'])
+  const [result]=await convertMedia(input,'video/mp4','silent','source','contain',undefined,0,4,
+    {quick:true,effect:'speed_1_4',maxDurationSeconds:10,deadlineAt:Date.now()+60_000})
+  const duration=checkAnimation(result.bytes,3100,15)
+  assert.ok(duration>=2700,String(duration))
+  assert.ok(Math.abs((result.duration||0)-4/1.4)<0.01)
 })

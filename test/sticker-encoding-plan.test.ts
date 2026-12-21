@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {ConversionQueue} from '../src/conversion-queue.ts'
-import {tuneStickerProfile,lowerStickerProfile,sameStickerProfile,stickerProfiles} from '../src/sticker-encoding-plan.ts'
+import {tuneStickerProfile,lowerStickerProfile,nextOversizedProfile,sameStickerProfile,stickerProfiles} from '../src/sticker-encoding-plan.ts'
 
 test('bot recebe prioridade sem deixar pedidos normais esperando indefinidamente',async()=>{
   const queue=new ConversionQueue()
@@ -26,4 +26,10 @@ test('ajusta qualidade para cima e para baixo sem alterar a duração',()=>{
     assert.ok(sameStickerProfile(original,{...original,quality:59}))
     assert.ok(stickerProfiles(20,long).length>1)
   }
+})
+
+test('arquivo de 534 KB ainda tem uma opção que preserva os quadros por segundo',()=>{
+  const current={fps:6,detail:96,quality:5}
+  const next=nextOversizedProfile(current,20,true,534_274,499_744)
+  assert.deepEqual(next,{fps:6,detail:80,quality:11})
 })

@@ -196,7 +196,7 @@ test('som VIP preserva os 20 s e o perfil em uma única figurinha com áudio', a
     const hash=createHash('sha256').update(audio.bytes).digest('base64')
     assert.ok(sticker.bytes.includes(Buffer.from(`\"sound-sha256\":\"${hash}\"`)))
     assert.ok(sticker.bytes.length<=500_000,String(sticker.bytes.length))
-    const videoMs = checkAnimation(sticker.bytes, 20_100, complex ? 100 : 2, 500_000)
+    const videoMs = checkAnimation(sticker.bytes, 20_100, complex ? 200 : 2, 500_000)
     const audioFile = join(dir, 'vip.ogg')
     await writeFile(audioFile, audio.bytes)
     const { streams, format } = JSON.parse(execFileSync(ffprobe, ['-v', 'error', '-show_format', '-show_streams',

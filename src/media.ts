@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import {isMediaEffect,mediaEffects,isMediaLook,mediaLooks,type MediaEffect,type MediaLook} from './effects.ts'
 import {ConversionQueue} from './conversion-queue.ts'
-import {tuneStickerProfile,lowerStickerProfile,nextOversizedProfile,sameStickerProfile,type StickerProfile} from './sticker-encoding-plan.ts'
+import {tuneStickerProfile,lowerStickerProfile,nextOversizedProfile,preferCompactSticker,sameStickerProfile,type StickerProfile} from './sticker-encoding-plan.ts'
 
 const execute = promisify(execFile)
 const maxInput = 16 * 1024 * 1024
@@ -581,8 +581,8 @@ async function convertMediaImpl(
         : [[rate(15),58,512],[rate(12),46,448],[rate(10),34,384],[rate(10),26,320],[rate(10),20,256],
           [rate(8),16,224],[rate(6),12,192],[rate(5),10,160]]
       : [[1,80,512],[1,45,512],[1,20,384]]
-    const stickerFilter = (fps: number, detail: number) => {
-      const scaleFlags=quickProfile&&detail<512?'bilinear':'lanczos'
+    const stickerFilter = (fps: number, detail: number, pictureSize = 512) => {
+      const scaleFlags=pictureSize<512?'area':quickProfile&&detail<512?'bilinear':'lanczos'
       const fastFrameFit=animatedSticker
         ? crop?cropFilter(crop,width,height,detail,scaleFlags,framing)
           : framing==='cover'
@@ -593,7 +593,8 @@ async function convertMediaImpl(
       // transparent black can introduce thin dark edges in the animation.
       // WebP's lossy color plane uses 2x2 chroma blocks. Keep the image
       // edges and transparent margins on block boundaries throughout scaling.
-      const upscale=detail<512&&animatedSticker?`,scale=2*ceil(iw*256/${detail}):2*ceil(ih*256/${detail}):flags=${fastProfile?'bilinear':scaleFlags}`
+      const upscale=detail<512&&animatedSticker
+        ?detail===pictureSize?'':`,scale=2*ceil(iw*${pictureSize}/(2*${detail})):2*ceil(ih*${pictureSize}/(2*${detail})):flags=${fastProfile?'bilinear':scaleFlags}`
         :detail<512?`,scale=2*ceil(iw*${detail}/1024):2*ceil(ih*${detail}/1024):flags=area,scale=2*ceil(iw*256/${detail}):2*ceil(ih*256/${detail}):flags=lanczos`:''
       return (animatedSticker ? timing+'fps=' + fps + ':round=near:eof_action=pass,' : '') + fastFrameFit + (lookFilter?','+lookFilter:'') +
         (animatedSticker?'':',format=bgra') + upscale +
@@ -617,8 +618,9 @@ async function convertMediaImpl(
       const searchDeadline=Math.min(deadline-5000,Date.now()+(longClip?80_000:48_000))
       let encoderThreads=2
       const encodeWebp=async(filePath:string,seconds:number,seek:number,until:number,profile:StickerProfile)=>{
-        await encode(['-map','0:'+index,'-an','-vf',stickerFilter(profile.fps,profile.detail),'-c:v','libwebp_anim',
-          '-threads',String(encoderThreads),'-quality',String(profile.quality),'-compression_level','0','-loop','0',filePath],
+        await encode(['-map','0:'+index,'-an','-vf',stickerFilter(profile.fps,profile.detail,profile.pictureSize),'-c:v','libwebp_anim',
+          '-threads',String(encoderThreads),'-quality',String(profile.quality),
+          '-compression_level',profile.pictureSize?'2':'0','-loop','0',filePath],
           until,seek,seconds)
       }
       const estimateSample=async(profile:StickerProfile,position=0.35):Promise<number>=>{
@@ -642,14 +644,14 @@ async function convertMediaImpl(
       if(renderedDuration>2){
         try{
           const estimate=await estimateSample(profile)
-          const tuned=tuneStickerProfile(profile,sourceFps,longClip,estimate,budget)
+          const tuned=preferCompactSticker(tuneStickerProfile(profile,sourceFps,longClip,estimate,budget),sourceFps)
           if(!sameStickerProfile(profile,tuned)&&Date.now()+8000<searchDeadline){
             profile=tuned
             // Calibrate once at the selected resolution and quality. The size
             // curve is nonlinear, especially for noisy or highly detailed video.
             try{
               const calibrated=await estimateSample(profile,0.68)
-              const refined=tuneStickerProfile(profile,sourceFps,longClip,calibrated,budget)
+              const refined=preferCompactSticker(tuneStickerProfile(profile,sourceFps,longClip,calibrated,budget),sourceFps)
               if(!sameStickerProfile(profile,refined))profile=refined
             }catch(error){if(!isMediaTimeout(error))throw error}
           }else profile=tuned
@@ -690,7 +692,7 @@ async function convertMediaImpl(
             const previous=previousOversized
             previousOversized={profile:{...profile},bytes:candidate.length}
             if(quality>16&&previous&&previous.profile.fps===fps&&previous.profile.detail===detail&&
-              previous.profile.quality>quality&&previous.bytes>candidate.length){
+              previous.profile.pictureSize===profile.pictureSize&&previous.profile.quality>quality&&previous.bytes>candidate.length){
               const slope=(previous.bytes-candidate.length)/(previous.profile.quality-quality)
               const predicted=Math.floor(quality-(candidate.length-budget*0.94)/slope)
               if(predicted>=8&&predicted<quality){
@@ -700,7 +702,7 @@ async function convertMediaImpl(
             }
             const smaller=nextOversizedProfile(profile,sourceFps,longClip,candidate.length,budget)
             if(!smaller)break
-            profile=smaller
+            profile=preferCompactSticker(smaller,sourceFps)
           }
         }catch(error){
           if(sticker)break // A fitting candidate is already available.
@@ -712,7 +714,7 @@ async function convertMediaImpl(
           }else conversionTimedOut=true
           const lower=lowerStickerProfile(profile,sourceFps,longClip,true)
           if(!lower)break
-          profile=lower
+          profile=preferCompactSticker(lower,sourceFps)
         }
       }
       if(bestProfile)qualityAdjusted=bestProfile.detail<512||bestProfile.fps<sourceFps||bestProfile.quality<40

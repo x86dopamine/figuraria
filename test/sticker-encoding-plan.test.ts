@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {ConversionQueue} from '../src/conversion-queue.ts'
-import {tuneStickerProfile,lowerStickerProfile,nextOversizedProfile,sameStickerProfile,stickerProfiles} from '../src/sticker-encoding-plan.ts'
+import {tuneStickerProfile,lowerStickerProfile,nextOversizedProfile,preferCompactSticker,sameStickerProfile,stickerProfiles} from '../src/sticker-encoding-plan.ts'
 
 test('bot recebe prioridade sem deixar pedidos normais esperando indefinidamente',async()=>{
   const queue=new ConversionQueue()
@@ -32,4 +32,12 @@ test('arquivo de 534 KB ainda tem uma opção que preserva os quadros por segund
   const current={fps:6,detail:96,quality:5}
   const next=nextOversizedProfile(current,20,true,534_274,499_744)
   assert.deepEqual(next,{fps:6,detail:80,quality:11})
+})
+
+test('vídeos difíceis passam ao enquadramento compacto para recuperar fluidez',()=>{
+  const full={fps:15,detail:320,quality:35}
+  assert.equal(preferCompactSticker(full,20),full)
+  const compact=preferCompactSticker({fps:4,detail:48,quality:37},20)
+  assert.deepEqual(compact,{fps:12,detail:144,pictureSize:192,quality:36})
+  assert.equal(preferCompactSticker(compact,20),compact)
 })

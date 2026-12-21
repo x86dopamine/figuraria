@@ -346,7 +346,7 @@ export class WhatsAppStickerCommands{
       const maxDurationSeconds=command==='estatica'?1:maxDuration
       const singleLongSound=command==='som'&&seconds>10
       const outputs=await (this.dependencies.convert||convertMedia)(media.bytes,media.mime,audioMode,staticMode,'contain',undefined,0,seconds,
-        {maxDurationSeconds,fast:command!=='estatica',singleLongSound})
+        {maxDurationSeconds,fast:command!=='estatica',singleLongSound,priority:true})
       if(!outputs.some(output=>output.type==='sticker'))throw Error('Não foi possível produzir a figurinha.')
       if(command==='som'&&!outputs.some(output=>output.type==='audio'))throw Error('O vídeo não tem faixa de áudio. Use .animada ou envie outro vídeo.')
       await this.dependencies.send(jid,outputs,seconds)

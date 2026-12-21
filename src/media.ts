@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import {isMediaEffect,mediaEffects,isMediaLook,mediaLooks,type MediaEffect,type MediaLook} from './effects.ts'
+import {ConversionQueue} from './conversion-queue.ts'
+import {tuneStickerProfile,lowerStickerProfile,sameStickerProfile,type StickerProfile} from './sticker-encoding-plan.ts'
 
 const execute = promisify(execFile)
 const maxInput = 16 * 1024 * 1024
@@ -434,19 +436,13 @@ export async function normalizeStickerAudio(input:Buffer):Promise<{bytes:Buffer,
   }
 }
 
-let conversionTail:Promise<void>=Promise.resolve()
+const conversionQueue=new ConversionQueue()
 
 export async function convertMedia(...args:Parameters<typeof convertMediaImpl>):Promise<MediaOutput[]>{
-  const previous=conversionTail
-  let release!:()=>void
-  conversionTail=new Promise<void>(resolve=>{release=resolve})
-  args[8]?.onProgress?.('Aguardando o conversor ficar disponível.')
   const queuedAt=Date.now()
-  await previous
-  // Queueing time must not consume the encoder's processing budget.
-  if(args[8]?.quick&&args[8].deadlineAt){
-    args[8]={...args[8],deadlineAt:args[8].deadlineAt+Date.now()-queuedAt}
-  }
+  args[8]?.onProgress?.('Aguardando o conversor ficar disponível.')
+  const release=await conversionQueue.acquire(args[8]?.priority===true)
+  if(args[8]?.deadlineAt)args[8]={...args[8],deadlineAt:args[8].deadlineAt+Date.now()-queuedAt}
   try{return await convertMediaImpl(...args)}finally{release()}
 }
 
@@ -454,7 +450,7 @@ async function convertMediaImpl(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',
   externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
-  options:{effect?:MediaEffect,look?:MediaLook,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,quick?:boolean,singleLongSound?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
+  options:{effect?:MediaEffect,look?:MediaLook,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,quick?:boolean,singleLongSound?:boolean,priority?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
 ): Promise<MediaOutput[]> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > maxInput) {
     throw new MediaError('Envie um arquivo de mídia de até 16 MiB.')
@@ -481,7 +477,7 @@ async function convertMediaImpl(
       '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', '1', '-max_pixels', String(maxPixels),
       '-f', format.demuxer, '-i', source]
     const inputOptions = ['-v', 'error', '-max_alloc', '134217728', '-protocol_whitelist', 'file',
-      '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', quickProfile?'2':'1', '-max_pixels', String(maxPixels),
+      '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', fastProfile?'2':'1', '-max_pixels', String(maxPixels),
       '-ss', String(clipStart), '-f', format.demuxer, '-i', source]
     const json = await run(process.env.FFPROBE_PATH || 'ffprobe', [
       ...probeOptions, '-show_entries', 'format=duration:stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
@@ -534,7 +530,7 @@ async function convertMediaImpl(
     const hasAudio = Boolean(externalAudio) || streams.some(s => s.codec_type === 'audio')
     const audioMap = externalAudio ? ['-map', '1:a:0'] : ['-map', '0:a:0']
     const encode = (args: string[], attemptDeadline=deadline,seekStart=clipStart,clipLength=renderedDuration) => run(process.env.FFMPEG_PATH || 'ffmpeg', [
-      '-nostdin', '-y', '-filter_threads', quickProfile?'2':'1', '-xerror', ...inputOptions.map((value,index)=>inputOptions[index-1]==='-ss'?String(seekStart):value), ...audioInput,
+      '-nostdin', '-y', '-filter_threads', fastProfile?'2':'1', '-xerror', ...inputOptions.map((value,index)=>inputOptions[index-1]==='-ss'?String(seekStart):value), ...audioInput,
       '-t', String(clipLength), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', ...args,
     ], attemptDeadline)
     const frameFit = crop?cropFilter(crop,width,height,512,'lanczos',framing):framing === 'cover' ? cover : contain
@@ -612,115 +608,120 @@ async function convertMediaImpl(
     let sticker: Buffer | undefined
     let qualityAdjusted=false
     let conversionTimedOut=false
-    if((quickProfile||singleLongSound)&&animatedSticker){
-      const longClip=singleLongSound&&renderedDuration>10
-      const sourceFps=rate(longClip?20:15)
-      // Long sound stickers retain the entire timeline. Prefer frame rate
-      // while adjusting compression and detail to the final upload budget.
-      const profiles=longClip?[
-        [sourceFps,512],[sourceFps,448],[sourceFps,384],[sourceFps,320],
-        [Math.min(sourceFps,15),384],[Math.min(sourceFps,15),320],
-        [Math.min(sourceFps,12),320],[Math.min(sourceFps,12),256],
-        [Math.min(sourceFps,10),192],[Math.min(sourceFps,8),160],
-        [Math.min(sourceFps,8),128],[Math.min(sourceFps,6),96],
-      ]:[
-        [sourceFps,512],[sourceFps,448],[sourceFps,384],
-        [Math.min(sourceFps,12),384],[Math.min(sourceFps,12),320],[Math.min(sourceFps,10),320],[Math.min(sourceFps,8),256],
-        [Math.min(sourceFps,6),192],[Math.min(sourceFps,5),160],
-      ]
-      let profile=0,quality=58,estimate=0,encoderThreads=2,compression=longClip?4:2
-      const encodeWebp=async(filePath:string,seconds:number,seek:number,attemptDeadline:number,q:number,d:number,fps:number,compression=2)=>{
-        await encode(['-map','0:'+index,'-an','-vf',stickerFilter(fps,d),'-c:v','libwebp_anim',
-          '-threads',String(encoderThreads),'-quality',String(q),'-compression_level',String(compression),'-loop','0',filePath],
-          attemptDeadline,seek,seconds)
+    if((quickProfile||fastProfile||singleLongSound)&&animatedSticker){
+      const longClip=renderedDuration>10
+      const sourceFps=rate(20)
+      const budget=limit-(hasAudio&&audioMode==='separate'?256:0)
+      // The search never shortens the selected timeline. Each candidate is
+      // encoded from the original video, avoiding generation loss.
+      const searchDeadline=Math.min(deadline-5000,Date.now()+(longClip?80_000:48_000))
+      let encoderThreads=2
+      const encodeWebp=async(filePath:string,seconds:number,seek:number,until:number,profile:StickerProfile)=>{
+        await encode(['-map','0:'+index,'-an','-vf',stickerFilter(profile.fps,profile.detail),'-c:v','libwebp_anim',
+          '-threads',String(encoderThreads),'-quality',String(profile.quality),'-compression_level','0','-loop','0',filePath],
+          until,seek,seconds)
       }
-      // Estimate a representative sample before encoding the complete clip.
+      const estimateSample=async(profile:StickerProfile):Promise<number>=>{
+        const sample=join(directory!,'quick-sample.webp')
+        const seconds=Math.min(0.8,renderedDuration/3)
+        await encodeWebp(sample,seconds,clipStart+outputDuration*0.35,
+          Math.min(searchDeadline,Date.now()+6000),profile)
+        const bytes=await readFile(sample),frames:number[]=[]
+        for(let pos=12;pos+8<=bytes.length;){
+          const size=bytes.readUInt32LE(pos+4)
+          if(pos+8+size>bytes.length)break
+          if(bytes.toString('ascii',pos,pos+4)==='ANMF')frames.push(8+size+size%2)
+          pos+=8+size+size%2
+        }
+        if(frames.length<2)return bytes.length
+        const frameBytes=frames.reduce((sum,size)=>sum+size,0)
+        return bytes.length-frameBytes+frames[0]+(frameBytes-frames[0])/(frames.length-1)*
+          Math.max(1,Math.ceil(profile.fps*renderedDuration)-1)
+      }
+      let profile:StickerProfile={fps:sourceFps,detail:512,quality:58}
       if(renderedDuration>2){
         try{
-          const sample=join(directory,'quick-sample.webp')
-          const sampleSeconds=Math.min(0.8,renderedDuration/3)
-          await encodeWebp(sample,sampleSeconds,clipStart+outputDuration*0.35,Math.min(deadline,Date.now()+8_000),quality,512,sourceFps,0)
-          const bytes=await readFile(sample),frames:number[]=[]
-          for(let pos=12;pos+8<=bytes.length;){
-            const size=bytes.readUInt32LE(pos+4)
-            if(pos+8+size>bytes.length)break
-            if(bytes.toString('ascii',pos,pos+4)==='ANMF')frames.push(8+size+size%2)
-            pos+=8+size+size%2
-          }
-          if(frames.length>1){
-            const frameBytes=frames.reduce((a,b)=>a+b,0)
-            const delta=(frameBytes-frames[0])/(frames.length-1)
-            estimate=bytes.length-frameBytes+frames[0]+delta*Math.max(1,Math.ceil(sourceFps*renderedDuration)-1)
-          }
+          const estimate=await estimateSample(profile)
+          const tuned=tuneStickerProfile(profile,sourceFps,longClip,estimate,budget)
+          if(!sameStickerProfile(profile,tuned)&&Date.now()+8000<searchDeadline){
+            profile=tuned
+            // Calibrate once at the selected resolution and quality. The size
+            // curve is nonlinear, especially for noisy or highly detailed video.
+            try{
+              const calibrated=await estimateSample(profile)
+              const refined=tuneStickerProfile(profile,sourceFps,longClip,calibrated,budget)
+              if(!sameStickerProfile(profile,refined))profile=refined
+            }catch(error){if(!isMediaTimeout(error))throw error}
+          }else profile=tuned
         }catch(error){
           if(!isMediaTimeout(error))throw error
-          quality=42
+          profile={fps:Math.min(sourceFps,12),detail:320,quality:32}
         }
       }
-      const chooseProfile=(first:number,estimated:number)=>{
-        for(let i=first;i<profiles.length;i++){
-          const [fps,detail]=profiles[i]
-          const predicted=estimated*(detail/512)**2*(fps/sourceFps)
-          const q=Math.floor(58*Math.pow(limit*0.90/Math.max(1,predicted),0.65))
-          if(q>=24||i===profiles.length-1){
-            profile=i;quality=Math.max(18,Math.min(58,q));return
-          }
-        }
-      }
-      if(longClip){
-        if(estimate>limit*0.94)chooseProfile(0,estimate*1.15)
-      }else if(estimate>limit*4){profile=6;quality=16}
-      else if(estimate>limit*2.3){profile=3;quality=36}
-      else if(estimate>limit*2){profile=3;quality=36}
-      else if(estimate>limit*0.94)chooseProfile(0,estimate*1.5)
-      const attempts=longClip?14:4
-      for(let attempt=0;attempt<attempts&&Date.now()<deadline;attempt++){
-        const [fps,detail]=profiles[profile]
+      const attempts=longClip?7:4
+      let bestProfile:StickerProfile|undefined
+      let bestScore=0
+      let previousOversized:{profile:StickerProfile,bytes:number}|undefined
+      const score=(p:StickerProfile)=>(p.fps/sourceFps)**0.6*(p.detail/512)**0.7*(p.quality/100)**0.5
+      for(let attempt=0;attempt<attempts&&Date.now()<searchDeadline;attempt++){
+        const {fps,detail,quality}=profile
         options.onProgress?.(`Codificando a animação: tentativa ${attempt+1} de ${attempts}.`)
+        const started=Date.now()
         try{
-          await encodeWebp(file,renderedDuration,clipStart,Math.min(deadline,Date.now()+(longClip?45_000:24_000)),quality,detail,fps,compression)
+          const attemptMs=longClip?30_000:18_000
+          await encodeWebp(file,renderedDuration,clipStart,Math.min(searchDeadline,Date.now()+attemptMs),profile)
           const candidate=prepareStickerAttribution(keepAnimation(await readFile(file),renderedDuration))
-          console.info('[mídia] Perfil de figurinha',{attempt:attempt+1,fps,detail,quality,bytes:candidate.length,estimate})
-          if(candidate.length+(hasAudio&&audioMode==='separate'?256:0)<=limit){
-            sticker=candidate;qualityAdjusted=profile>0||quality<40;break
-          }
-          const next=Math.floor(quality*Math.pow(limit*0.88/candidate.length,0.7))
-          if(longClip){
-            if(compression<6&&candidate.length<limit*1.2){compression=6;continue}
-            compression=4
-            if(next>=18&&next<quality)quality=next
-            else if(profile<profiles.length-1){profile++;quality=36}
-            else quality=Math.max(5,Math.min(quality-1,next))
-            continue
-          }
-          if(profile===3&&next>=24&&attempt===0)quality=next
-          else if(profile>=3){
-            if(profile===profiles.length-1)quality=Math.max(8,Math.floor(quality*0.75))
-            else{
-              profile=Math.min(profiles.length-1,profile+1)
-              quality=profile===4?30:profile===5?28:profile===6?16:12
+          console.info('[mídia] Perfil de figurinha',{attempt:attempt+1,...profile,bytes:candidate.length,ms:Date.now()-started})
+          if(candidate.length<=budget){
+            if(score(profile)>bestScore){
+              sticker=candidate;bestProfile=profile;bestScore=score(profile)
+              qualityAdjusted=profile.detail<512||profile.fps<sourceFps||profile.quality<40
             }
-          }else if(next>=18&&next<quality-3&&attempt===0)quality=next
-          else{
-            const observed=candidate.length/((detail/512)**2*(fps/sourceFps)*(quality/58)**1.5)
-            chooseProfile(Math.min(profiles.length-1,profile+1),observed)
+            // Improve a fitting result only with meaningful headroom and
+            // enough time for another encode. Keep the fitting result safe.
+            if(candidate.length>=budget*0.78||attempt+1>=attempts||
+              searchDeadline-Date.now()<(Date.now()-started)*1.4+3000)break
+            const improved=tuneStickerProfile(profile,sourceFps,longClip,candidate.length,budget)
+            if(sameStickerProfile(profile,improved)||score(improved)<=bestScore)break
+            profile=improved
+          }else{
+            // Once two measurements exist at the same frame rate and detail,
+            // interpolate the quality setting using their actual byte sizes.
+            const previous=previousOversized
+            previousOversized={profile:{...profile},bytes:candidate.length}
+            if(previous&&previous.profile.fps===fps&&previous.profile.detail===detail&&
+              previous.profile.quality>quality&&previous.bytes>candidate.length){
+              const slope=(previous.bytes-candidate.length)/(previous.profile.quality-quality)
+              const predicted=Math.floor(quality-(candidate.length-budget*0.94)/slope)
+              if(predicted>=5&&predicted<quality){
+                profile={...profile,quality:Math.max(5,Math.min(quality-2,predicted))}
+                continue
+              }
+            }
+            const smaller=tuneStickerProfile(profile,sourceFps,longClip,candidate.length,budget)
+            if(sameStickerProfile(profile,smaller)){
+              const lower=lowerStickerProfile(profile,sourceFps,longClip)
+              if(smaller.quality<profile.quality){
+                profile={...profile,quality:Math.max(5,Math.min(smaller.quality,profile.quality-3))}
+              }else if(lower)profile=lower
+              else if(profile.quality>5)profile={...profile,quality:Math.max(5,Math.floor(profile.quality*0.75))}
+              else break
+            }else profile=smaller
           }
-          if(attempt===2&&profile<5){profile=5;quality=28}
         }catch(error){
+          if(sticker)break // A fitting candidate is already available.
           if(!isMediaTimeout(error)){
             const failure=error as {stderr?:string|Buffer}
-            const stderr=String(failure?.stderr||'')
-            if(encoderThreads===2&&/resource temporarily unavailable|cannot allocate memory|error reinitializing filters|failed to configure|error while filtering/i.test(stderr)){
+            if(encoderThreads===2&&/resource temporarily unavailable|cannot allocate memory|error reinitializing filters|failed to configure|error while filtering/i.test(String(failure?.stderr||''))){
               encoderThreads=1
-              continue
-            }
-            throw error
-          }
-          conversionTimedOut=true;encoderThreads=1
-          profile=Math.min(profiles.length-1,profile+1);quality=Math.min(quality,40)
-          if(attempt===2&&profile<5){profile=5;quality=28}
+            }else throw error
+          }else conversionTimedOut=true
+          const lower=lowerStickerProfile(profile,sourceFps,longClip,true)
+          if(!lower)break
+          profile=lower
         }
       }
+      if(bestProfile)qualityAdjusted=bestProfile.detail<512||bestProfile.fps<sourceFps||bestProfile.quality<40
     }else for (const [fps, quality, detail] of settings) {
       options.onProgress?.(`Codificando a animação: tentativa ${settings.findIndex(s=>s[0]===fps&&s[1]===quality)+1} de ${settings.length}.`)
       const attemptStarted=Date.now()
@@ -773,28 +774,6 @@ async function convertMediaImpl(
       }
       let candidate = animatedSticker ? keepAnimation(encoded, renderedDuration,fullFrames) : encoded
       let attributed = candidate.length ? prepareStickerAttribution(candidate) : Buffer.alloc(0)
-      const isLastSetting=quality===settings[settings.length-1][1]
-      let trimAttempts=0
-      while(animatedSticker&&isLastSetting&&attributed.length>limit&&renderedDuration>0.25&&trimAttempts<(quickProfile?1:4)&&deadline-Date.now()>2_000){
-        const previousDuration=renderedDuration
-        const nextDuration=Math.max(0.2,Math.min(previousDuration-0.05,previousDuration*limit/attributed.length*0.995))
-        if(nextDuration>=previousDuration-0.01)break
-        renderedDuration=nextDuration
-        options.onProgress?.(`O WhatsApp pede um arquivo menor. Ajustei o trecho para ${renderedDuration.toFixed(1)} s.`)
-        try{
-          await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', 'libwebp_anim',
-            '-threads', '1', '-quality', String(quality), '-compression_level', quickProfile ? '0' : fastProfile ? '2' : '4',
-            '-loop', '0', file], Math.min(deadline,Date.now()+(fastProfile?18_000:35_000)))
-        }catch(error){
-          if(isMediaTimeout(error)){conversionTimedOut=true;break}
-          throw error
-        }
-        encoded=await readFile(file)
-        candidate=keepAnimation(encoded,renderedDuration)
-        attributed=candidate.length?prepareStickerAttribution(candidate):Buffer.alloc(0)
-        trimAttempts++
-        console.info('[mídia] Ajuste mínimo de duração',{fps,quality,detail,duration:renderedDuration,bytes:attributed.length})
-      }
       console.info('[mídia] Tentativa concluída', {fps,quality,detail,bytes:attributed.length,ms:Date.now()-attemptStarted})
       // Leave room for the audio digest in the EXIF when a sound is attached.
       const metadataReserve=animatedSticker&&hasAudio&&audioMode==='separate'?256:0

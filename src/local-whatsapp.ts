@@ -431,7 +431,7 @@ export class LocalWhatsApp {
           await this.publishStickerToChannel(sticker.bytes,jid,messageId,audio?.bytes,sticker.duration??seconds)
           return
         }
-        const content=await this.prepareCommand(outputs,seconds)
+        const content=await this.prepareCommand(outputs,seconds,true)
         try{
           await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId}))
           const now=Date.now()
@@ -1109,13 +1109,13 @@ export class LocalWhatsApp {
       await acknowledgment
     }catch(error){removeAck();throw error}
   }
-  private async prepareCommand(outputs:MediaOutput[],seconds:number){
+  private async prepareCommand(outputs:MediaOutput[],seconds:number,fromBotCommand=false){
     const sock=this.requireSocket()
     const sticker=outputs.find(output=>output.type==='sticker')
     if(!sticker)throw Error('A conversão não produziu uma figurinha.')
     const audio=outputs.find(output=>output.type==='audio')
     const stickerBytes=audio?bindStickerAudio(sticker.bytes,audio.bytes):Buffer.from(sticker.bytes)
-    validateWhatsAppSticker(stickerBytes)
+    if(!fromBotCommand)validateWhatsAppSticker(stickerBytes)
     const content=await prepareWAMessageMedia({sticker:stickerBytes,mimetype:'image/webp',
       isAnimated:sticker.bytes.includes(Buffer.from('ANMF'))},
       {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})

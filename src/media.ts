@@ -464,6 +464,7 @@ async function convertMediaImpl(
   const lookFilter=mediaLooks[look].filter
   const quickProfile=options.quick===true
   const fastProfile=options.fast===true||quickProfile
+  const commandProfile=options.fast===true&&!quickProfile
   const singleLongSound = options.singleLongSound === true && audioMode === 'separate' && !externalAudio
   const deadline = options.deadlineAt ?? Date.now() + (singleLongSound ? 180_000 : 90_000)
   let directory: string | undefined
@@ -477,7 +478,7 @@ async function convertMediaImpl(
       '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', '1', '-max_pixels', String(maxPixels),
       '-f', format.demuxer, '-i', source]
     const inputOptions = ['-v', 'error', '-max_alloc', '134217728', '-protocol_whitelist', 'file',
-      '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', fastProfile?'2':'1', '-max_pixels', String(maxPixels),
+      '-probesize', '4194304', '-analyzeduration', '3000000', '-threads', quickProfile?'2':'1', '-max_pixels', String(maxPixels),
       '-ss', String(clipStart), '-f', format.demuxer, '-i', source]
     const json = await run(process.env.FFPROBE_PATH || 'ffprobe', [
       ...probeOptions, '-show_entries', 'format=duration:stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
@@ -530,7 +531,7 @@ async function convertMediaImpl(
     const hasAudio = Boolean(externalAudio) || streams.some(s => s.codec_type === 'audio')
     const audioMap = externalAudio ? ['-map', '1:a:0'] : ['-map', '0:a:0']
     const encode = (args: string[], attemptDeadline=deadline,seekStart=clipStart,clipLength=renderedDuration) => run(process.env.FFMPEG_PATH || 'ffmpeg', [
-      '-nostdin', '-y', '-filter_threads', fastProfile?'2':'1', '-xerror', ...inputOptions.map((value,index)=>inputOptions[index-1]==='-ss'?String(seekStart):value), ...audioInput,
+      '-nostdin', '-y', '-filter_threads', quickProfile?'2':'1', '-xerror', ...inputOptions.map((value,index)=>inputOptions[index-1]==='-ss'?String(seekStart):value), ...audioInput,
       '-t', String(clipLength), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', ...args,
     ], attemptDeadline)
     const frameFit = crop?cropFilter(crop,width,height,512,'lanczos',framing):framing === 'cover' ? cover : contain
@@ -570,7 +571,8 @@ async function convertMediaImpl(
 
     const file = join(directory, 'sticker.webp')
     const animatedSticker = format.animated && stickerMode === 'source'
-    const limit = animatedSticker ? whatsappAnimatedStickerMaxBytes : whatsappStaticStickerMaxBytes
+    const limit = commandProfile ? (animatedSticker ? 500 * 1024 : 100 * 1024)
+      : (animatedSticker ? whatsappAnimatedStickerMaxBytes : whatsappStaticStickerMaxBytes)
     const rate=(cap:number)=>Math.max(1,Math.min(targetFrameRate,cap))
     const settings = animatedSticker
       ? quickProfile
@@ -583,7 +585,7 @@ async function convertMediaImpl(
       : [[1,80,512],[1,45,512],[1,20,384]]
     const stickerFilter = (fps: number, detail: number, pictureSize = 512) => {
       const scaleFlags=pictureSize<512?'area':quickProfile&&detail<512?'bilinear':'lanczos'
-      const upscaleFlags=pictureSize>=240&&pictureSize<512?'gauss:param0=2':fastProfile?'bilinear':scaleFlags
+      const upscaleFlags=pictureSize>=240&&pictureSize<512?'gauss:param0=2':quickProfile?'bilinear':scaleFlags
       const fastFrameFit=animatedSticker
         ? crop?cropFilter(crop,width,height,detail,scaleFlags,framing)
           : framing==='cover'
@@ -607,10 +609,44 @@ async function convertMediaImpl(
         '-af', audioFilter, '-b:a', '40k', '-fs', String(maxAudio), audioFile], deadline, seekStart, duration)
       return { ...(await artifact(audioFile, 'audio', 'audio/ogg', maxAudio)), duration }
     }
+    if (commandProfile && singleLongSound && animatedSticker && renderedDuration > 10) {
+      if (!hasAudio) throw new MediaError('O vídeo não tem faixa de áudio.')
+      const [fps, quality, detail] = settings[0]
+      try {
+        await encode(['-map', '0:' + index, '-an', '-vf', stickerFilter(fps, detail), '-c:v', 'libwebp',
+          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : '4',
+          '-loop', '0', file], deadline - 15_000)
+      } catch (error) {
+        if (isMediaTimeout(error))
+          throw new MediaError('A conversão demorou mais do que o servidor permite. Tente um trecho menor.')
+        throw error
+      }
+      // Direct sound messages carry a WebP and an Opus attachment. Keep the
+      // pack size limit on the other paths and bound this upload independently.
+      const maxDirectStickerBytes = 4 * 1024 * 1024
+      let fullFrames=true
+      if ((await stat(file)).size > maxDirectStickerBytes){
+        // Preserve the same frame rate and quality with WebP's delta encoding
+        // when independent frames exceed the upload limit.
+        await encode(['-map','0:'+index,'-an','-vf',stickerFilter(fps,detail),'-c:v','libwebp_anim',
+          '-threads','1','-quality',String(quality),'-loop','0',file],deadline-15_000)
+        fullFrames=false
+      }
+      if ((await stat(file)).size > maxDirectStickerBytes)
+        throw new MediaError('O trecho ficou grande demais para uma única figurinha com essa qualidade. Escolha um trecho menor.')
+      const encoded = await artifact(file, 'sticker', 'image/webp', maxDirectStickerBytes)
+      const unbound = prepareStickerAttribution(keepAnimation(encoded.bytes, renderedDuration,fullFrames))
+      const audio = await encodeAudio(clipStart, renderedDuration)
+      const bytes = bindStickerAudio(unbound,audio.bytes)
+      if (bytes.length > maxDirectStickerBytes)
+        throw new MediaError('O trecho ficou grande demais para uma única figurinha com essa qualidade. Escolha um trecho menor.')
+      console.info('[mídia] Figurinha única com som pronta', { bytes: bytes.length, fps, quality, detail, duration: renderedDuration })
+      return [{ ...encoded, bytes, duration: renderedDuration }, audio]
+    }
     let sticker: Buffer | undefined
     let qualityAdjusted=false
     let conversionTimedOut=false
-    if((quickProfile||fastProfile||singleLongSound)&&animatedSticker){
+    if(quickProfile&&animatedSticker){
       const longClip=renderedDuration>10
       const sourceFps=rate(20)
       const budget=limit-(hasAudio&&audioMode==='separate'?256:0)
@@ -772,9 +808,31 @@ async function convertMediaImpl(
       }
       let candidate = animatedSticker ? keepAnimation(encoded, renderedDuration,fullFrames) : encoded
       let attributed = candidate.length ? prepareStickerAttribution(candidate) : Buffer.alloc(0)
+      const isLastSetting=quality===settings[settings.length-1][1]
+      let trimAttempts=0
+      while(commandProfile&&animatedSticker&&isLastSetting&&attributed.length>limit&&renderedDuration>0.25&&trimAttempts<(quickProfile?1:4)&&deadline-Date.now()>2_000){
+        const previousDuration=renderedDuration
+        const nextDuration=Math.max(0.2,Math.min(previousDuration-0.05,previousDuration*limit/attributed.length*0.995))
+        if(nextDuration>=previousDuration-0.01)break
+        renderedDuration=nextDuration
+        options.onProgress?.(`O WhatsApp pede um arquivo menor. Ajustei o trecho para ${renderedDuration.toFixed(1)} s.`)
+        try{
+          await encode(['-map', '0:' + index, '-an', '-vf', filter, '-c:v', 'libwebp_anim',
+            '-threads', '1', '-quality', String(quality), '-compression_level', quickProfile ? '0' : fastProfile ? '2' : '4',
+            '-loop', '0', file], Math.min(deadline,Date.now()+(fastProfile?18_000:35_000)))
+        }catch(error){
+          if(isMediaTimeout(error)){conversionTimedOut=true;break}
+          throw error
+        }
+        encoded=await readFile(file)
+        candidate=keepAnimation(encoded,renderedDuration)
+        attributed=candidate.length?prepareStickerAttribution(candidate):Buffer.alloc(0)
+        trimAttempts++
+        console.info('[mídia] Ajuste mínimo de duração',{fps,quality,detail,duration:renderedDuration,bytes:attributed.length})
+      }
       console.info('[mídia] Tentativa concluída', {fps,quality,detail,bytes:attributed.length,ms:Date.now()-attemptStarted})
       // Leave room for the audio digest in the EXIF when a sound is attached.
-      const metadataReserve=animatedSticker&&hasAudio&&audioMode==='separate'?256:0
+      const metadataReserve=animatedSticker&&hasAudio&&audioMode==='separate'?(commandProfile?64:256):0
       if(attributed.length+metadataReserve<=limit&&candidate.length){sticker=attributed;break}
     }
     if (!sticker) {
@@ -788,7 +846,7 @@ async function convertMediaImpl(
       outputs[0].bytes=bindStickerAudio(outputs[0].bytes,audio.bytes)
       outputs.push(audio)
     }
-    validateWhatsAppSticker(outputs[0].bytes)
+    if(!commandProfile)validateWhatsAppSticker(outputs[0].bytes)
     return outputs
   } catch (error) {
     if (error instanceof MediaError) throw error

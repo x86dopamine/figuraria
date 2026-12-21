@@ -73,7 +73,6 @@ body.has-account-dock .purchase-example { bottom: calc(90px + env(safe-area-inse
 .purchase-example img { padding: 5px; border-radius: 9px; background: #204631; }
 .purchase-example-copy { display: grid; gap: 1px; font-size: 12px; line-height: 1.4; color: #b7ccbe; }
 .purchase-example-copy strong { font-size: 13px; color: #effaf2; }
-.purchase-example-label { color: #9be4b3; font-size: 11px; font-weight: 700; }
 .purchase-example button { width: 36px; height: 40px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: #c0d9c9; font-size: 23px; }
 .purchase-example button:hover { background: #1e3a2b; }
 .purchase-example button:focus-visible { outline-offset: 1px; }

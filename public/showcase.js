@@ -13,10 +13,11 @@ if(purchaseExample){
   const title=document.getElementById('purchase-example-title');
   const payment=document.getElementById('purchase-example-payment');
   const dismiss=document.getElementById('purchase-example-dismiss');
-  const names=['Lucas M.','Marina R.','Rafael S.','Beatriz A.','Gabriel L.','Camila P.','André C.','Sofia N.','Vitor F.','Isabela T.','Daniel V.','Júlia B.'];
-  const methods=['Pix','Cartão de crédito'];
-  let lastName=-1;
-  let lastMethod=Math.floor(Math.random()*methods.length);
+  const notices=[
+    { title:'VIP vitalício no Pix', payment:'Um pagamento para criar sem limite.' },
+    { title:'VIP vitalício no cartão', payment:'Figurinhas ilimitadas. Veja o total no checkout.' },
+  ];
+  let noticeIndex=0;
   let next;
   let close;
   let dismissed=false;
@@ -27,13 +28,10 @@ if(purchaseExample){
       next=setTimeout(showExample,3500);
       return;
     }
-    const pool=names.length-(lastName<0?0:1);
-    let index=Math.floor(Math.random()*pool);
-    if(lastName>=0&&index>=lastName)index++;
-    lastName=index;
-    lastMethod=(lastMethod+1)%methods.length;
-    title.textContent=`${names[index]} · VIP vitalício`;
-    payment.textContent=`${methods[lastMethod]} · acesso pelo WhatsApp`;
+    const notice=notices[noticeIndex];
+    noticeIndex=(noticeIndex+1)%notices.length;
+    title.textContent=notice.title;
+    payment.textContent=notice.payment;
     purchaseExample.hidden=false;
     close=setTimeout(hideExample,6500);
     next=setTimeout(showExample,26000+Math.floor(Math.random()*18001));

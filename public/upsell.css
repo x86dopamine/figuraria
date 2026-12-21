@@ -127,3 +127,18 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.38rem); line-height: 1.08; letter-spacing:
   .offer-card { padding: 17px; }
   .offer-discount { padding-inline: 7px; }
 }
+
+/* Keep inline icons compact on the offer page. */
+.offer-cta .ui-icon, .alternative-cta .ui-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+}
+.alternative-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 18px;
+}

@@ -212,7 +212,7 @@ function clearPreview() {
   timelineVersion++;
   selectedEffect='normal';
   document.getElementById('clip-start').value='0';
-  document.getElementById('clip-duration').max='20';
+  document.getElementById('clip-duration').max=window.figurariaHasAccess?'20':'10';
   document.getElementById('clip-duration').value='5';
   if(previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl='';
@@ -282,11 +282,14 @@ function updateClipControls() {
   const length=document.getElementById('clip-duration');
   const start=document.getElementById('clip-start');
   const startMax=Number.isFinite(duration)?Math.min(3600,Math.max(0,duration-(selectedMode==='static'?0.05:1))):0;
-  document.getElementById('clip-limit-note').textContent='Selecione um trecho de até 20 segundos.';
+  const clipLimit=window.figurariaHasAccess?20:10;
+  document.getElementById('clip-limit-note').textContent=window.figurariaHasAccess?'Selecione um trecho de até 20 segundos.':'A primeira figurinha grátis aceita até 10 segundos.';
+  length.max=String(clipLimit);
+  if(Number(length.value)>clipLimit)length.value=String(clipLimit);
   start.max=String(startMax);
   if(Number(start.value)>startMax)start.value=String(startMax);
   if(Number.isFinite(duration)&&duration>0){
-    length.max=String(Math.max(1,Math.min(20,Math.floor((duration-Number(start.value))*10)/10)));
+    length.max=String(Math.max(1,Math.min(clipLimit,Math.floor((duration-Number(start.value))*10)/10)));
     if(Number(length.value)>Number(length.max))length.value=length.max;
   }
   document.getElementById('clip-start-value').textContent=formatTime(start.value);
@@ -758,6 +761,8 @@ function clearArtifacts() {
 
 function resetShareLink() {
   redemptionVersion++;
+  const redeemLink=document.getElementById('redeem-upsell');
+  redeemLink.href='/upsell';redeemLink.removeAttribute('target');redeemLink.removeAttribute('rel');redeemLink.textContent='Resgate agora';
   clearTimeout(redemptionTimer);
   document.getElementById('redemption').hidden=true;
   document.getElementById('pending-redemption').hidden=true;
@@ -785,7 +790,7 @@ async function copyDeliveryCode(){
   try{
     await navigator.clipboard.writeText(code.textContent);
     document.getElementById('copy-code').textContent='Copiado ✓';
-    status.textContent='Código copiado. Ele também já está preenchido no botão Abrir WhatsApp.';
+    status.textContent='Código copiado. Cole-o na conversa indicada para resgatar.';
   }catch{
     code.focus();
     const selection=window.getSelection(),range=document.createRange();
@@ -976,6 +981,27 @@ createButton.addEventListener('click',async()=>{
         if(!response.ok)throw Error(data.error||'Não foi possível criar a figurinha.');
         if(data.stage)setCreationProgress(data.stage,'processing');
       }
+    }
+    if(data.freeTrial?.code){
+      await finishCreationProgress('Figurinha pronta para resgatar.');
+      resetShareLink();clearArtifacts();results.hidden=false;
+      document.querySelector('.share-actions:not(#pending-redemption)').hidden=true;
+      document.getElementById('share-hint').hidden=true;
+      document.getElementById('artifact-list').replaceChildren();
+      const code=document.getElementById('redemption-code');
+      code.textContent=data.freeTrial.code;
+      document.getElementById('redemption').hidden=false;
+      document.getElementById('redemption-title').textContent='Seu código grátis';
+      document.getElementById('redemption-status').textContent='Copie o código, entre no grupo e envie-o como mensagem para receber a figurinha no privado. Válido por 30 minutos.';
+      const link=document.getElementById('redeem-upsell');
+      link.href='https://chat.whatsapp.com/JBPZEf5eTdr4DKIV0HEsX3';
+      link.target='_blank';link.rel='noopener noreferrer';
+      link.textContent='Abrir grupo no WhatsApp';
+      document.getElementById('pending-redemption').hidden=false;
+      document.querySelector('.result-heading p').textContent='Resgate sua primeira figurinha grátis no grupo.';
+      clearCreationProgress();message('');
+      results.scrollIntoView({behavior:'smooth',block:'start'});
+      return;
     }
     if(data.pendingRedemption){
       await finishCreationProgress('Figurinha pronta.');

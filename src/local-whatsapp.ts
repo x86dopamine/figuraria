@@ -1,3 +1,5 @@
+import {freeTrialGroupInvite,normalizeGroupTrialCode,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial} from './group-free-trial.ts'
+import {freeVipNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
@@ -351,6 +353,7 @@ export class LocalWhatsApp {
   private manualStickerRefresh?:ReturnType<typeof setInterval>
   private tiktokRequestIds=new Map<string,number>()
   private firstContactWelcomeTasks=new Map<string,Promise<void>>()
+  private freeTrialGroupJid=''
   private groupStickerTasks=new Map<string,Promise<void>>()
   private channelUpdates=new Map<string,{until:number}>()
   private channelUpdateTasks=new Map<string,Promise<void>>()
@@ -475,6 +478,42 @@ export class LocalWhatsApp {
       }
     }
     return ''
+  }
+  private async initializeFreeTrialGroup(sock:Socket) {
+    if(this.state.paused)return
+    const info=await this.sendWhileConnected(sock,()=>sock.groupGetInviteInfo(freeTrialGroupInvite))
+    const groups=await this.sendWhileConnected(sock,()=>sock.groupFetchAllParticipating())
+    const jid=groups[info.id]?info.id:await this.sendWhileConnected(sock,()=>sock.groupAcceptInvite(freeTrialGroupInvite))
+    if(!jid?.endsWith('@g.us'))throw Error('A participação no grupo ainda não foi confirmada.')
+    if(sock===this.socket)this.freeTrialGroupJid=jid
+  }
+  private async redeemGroupFreeTrial(sock:Socket,message:any,jid:string,code:string) {
+    if(sock!==this.socket||this.state.paused||message.key?.fromMe)return
+    const groupJid=this.freeTrialGroupJid||(await this.sendWhileConnected(sock,()=>sock.groupGetInviteInfo(freeTrialGroupInvite))).id
+    if(groupJid!==jid)return
+    const phone=await this.senderPhone(String(message.key?.participant||''),String(message.key?.participantAlt||''))
+    if(!phone)return
+    const claim=await claimGroupFreeTrial(code,phone)
+    const recipient=phone+'@s.whatsapp.net'
+    if(claim.state==='used'){
+      await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:freeVipNotice(false)}))
+      return
+    }
+    if(claim.state!=='claimed')return
+    let content
+    try{
+      const outputs=claim.outputs.filter(item=>item.type==='sticker'||item.type==='audio') as MediaOutput[]
+      const duration=Number(outputs.find(item=>item.type==='sticker')?.duration)||10
+      content=await this.prepareCommand(outputs,duration)
+    }catch(error){
+      await releaseGroupFreeTrial(claim.codeHash,claim.phoneHash)
+      throw error
+    }
+    const id=generateMessageIDV2(sock.user?.id)
+    this.stickerCommands.trackOutgoing(id)
+    await this.sendWhileConnected(sock,()=>sock.relayMessage(recipient,content as any,{messageId:id}))
+    await completeGroupFreeTrial(claim.codeHash,claim.phoneHash)
+    await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:freeVipNotice(true)}))
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
     const participant=String(message?.key?.participant||(message?.key?.fromMe?sock.user?.id||'':''))
@@ -1114,10 +1153,11 @@ export class LocalWhatsApp {
         this.state={...this.state,state:'connected',phone,code:'',message:'Número do serviço conectado. Pedidos válidos serão atendidos.'}
         void this.startChannelMirror(sock).catch(error=>console.warn(`[espelhamento] Não foi possível iniciar a sincronização dos canais: ${describeChannelError(error)}`))
         void this.initializeManualStickerChannel(sock)
+        void this.initializeFreeTrialGroup(sock).catch(()=>console.warn('[resgate grátis] Não foi possível acessar o grupo de resgate. Confira o convite e a participação do bot.'))
       }
       if(update.connection==='close'){
         recordWhatsAppHealth('disconnected')
-        clearTimeout(this.deadline);this.socket=null;this.resetChannelMirrorSession()
+        clearTimeout(this.deadline);this.socket=null;this.freeTrialGroupJid='';this.resetChannelMirrorSession()
         const reason=(update.lastDisconnect?.error as any)?.output?.statusCode
         if([DisconnectReason.loggedOut,DisconnectReason.forbidden,DisconnectReason.connectionReplaced,DisconnectReason.badSession,429].includes(reason)){
           this.stopped=true
@@ -1186,6 +1226,14 @@ export class LocalWhatsApp {
           continue
         }
         if(jid.endsWith('@g.us')){
+          const groupText=content?.conversation||content?.extendedTextMessage?.text||''
+          const freeCode=normalizeGroupTrialCode(groupText)
+          const sentAt=Number(message.messageTimestamp)*1000
+          if(freeCode&&!message.key.fromMe&&event.type==='notify'&&sentAt>=ownCommandsSince-5000&&sentAt<=Date.now()+300000){
+            void this.redeemGroupFreeTrial(sock,message,jid,freeCode)
+              .catch(()=>console.warn('[resgate grátis] Falha ao processar código.'))
+            continue
+          }
           if(!this.stickerCommands.isOutgoing(message.key.id)){
             this.queueGroupStickerCommand(sock,message,jid,event.type,self,ownCommandsSince)
           }

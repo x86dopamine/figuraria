@@ -20,7 +20,10 @@ if(purchaseNotice){
     const saved=JSON.parse(sessionStorage.getItem(key)||'[]');
     if(Array.isArray(saved))shown=new Set(saved.filter(name=>vipMembers.includes(name)));
   } catch {}
-  let next,close,dismissed=false;
+  let next,close,dismissed=false,hasDisplayed=false;
+  let firstAt=3000;
+  function randomDelay(){return 4000+Math.floor(Math.random()*10001);}
+  function resume(){schedule(hasDisplayed?randomDelay():Math.max(0,firstAt-performance.now()));}
   function schedule(delay){
     clearTimeout(next);
     if(!dismissed&&!document.hidden&&shown.size<vipMembers.length)next=setTimeout(showNotice,delay);
@@ -32,18 +35,21 @@ if(purchaseNotice){
     if(!remaining.length)return;
     const name=remaining[Math.floor(Math.random()*remaining.length)];
     shown.add(name);
+    hasDisplayed=true;
     try{sessionStorage.setItem(key,JSON.stringify([...shown]));}catch{}
     title.textContent=name+' ativou o Acesso Ilimitado';
     payment.textContent='Pix aprovado • liberado no WhatsApp';
     clearTimeout(close);
     purchaseNotice.hidden=false;
     close=setTimeout(()=>{purchaseNotice.hidden=true;},4000);
-    schedule((4000+Math.floor(Math.random()*10001)));
+    schedule(randomDelay());
   }
   function clear(){clearTimeout(next);clearTimeout(close);purchaseNotice.hidden=true;}
   dismiss.addEventListener('click',()=>{dismissed=true;clear();});
-  document.addEventListener('visibilitychange',()=>{clear();if(!document.hidden)schedule(shown.size?(4000+Math.floor(Math.random()*10001)):3000);});
+  document.addEventListener('visibilitychange',()=>{clear();if(!document.hidden)resume();});
   window.addEventListener('pagehide',clear);
-  window.addEventListener('pageshow',event=>{if(event.persisted)schedule(shown.size?(4000+Math.floor(Math.random()*10001)):3000);});
-  schedule(shown.size?(4000+Math.floor(Math.random()*10001)):3000);
+  window.addEventListener('pageshow',event=>{
+    if(event.persisted){hasDisplayed=false;firstAt=performance.now()+3000;resume();}
+  });
+  resume();
 }

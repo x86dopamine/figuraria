@@ -19,7 +19,7 @@ import {completeFirstContactWelcome,reserveFirstContactWelcome,releaseFirstConta
 import { WhatsAppSendGuard } from './whatsapp-send-guard.ts'
 import {recordWhatsAppHealth,whatsappHealthSummary} from './whatsapp-health.ts'
 import {delayAutomaticReply,claimPromotionNotice,AutomaticTextDedup,getAutomaticReplyDelayMs,
-  setAutomaticReplyDelaySeconds,loadRemoteReplyDelay,saveRemoteReplyDelay} from './whatsapp-notice-policy.ts'
+  setAutomaticReplyDelaySeconds,loadRemoteReplyDelay,saveRemoteReplyDelay,getSomOnly,setSomOnly,saveRemoteSomOnly} from './whatsapp-notice-policy.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 // Automatic channel processing was disabled by the owner; keep it off across redeploys.
@@ -369,6 +369,8 @@ export class LocalWhatsApp {
     if(!remoteAdminEnabled()){
       const row=this.orders.db.prepare("SELECT value FROM settings WHERE key='reply-delay'").get()
       if(row)setAutomaticReplyDelaySeconds(Number(row.value))
+      const mode=this.orders.db.prepare("SELECT value FROM settings WHERE key='som-only'").get()
+      if(mode)setSomOnly(mode.value==='true')
     }
     this.state.paused=settings?.paused??false
     const daily=Number(process.env.LOCAL_WHATSAPP_DAILY_LIMIT||200)
@@ -380,6 +382,7 @@ export class LocalWhatsApp {
     this.flow=new LocalOrderFlow(this.orders,{
       prepare:order=>this.prepare(order),
       relay:async(jid,content,id)=>{
+        if(getSomOnly()&&(content as any)?.extendedTextMessage)throw Error('Respostas automáticas silenciadas.')
         if((content as any)?.extendedTextMessage?.text)await delayAutomaticReply()
         const sock=this.requireSocket()
         try{await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId:id}))}
@@ -394,6 +397,7 @@ export class LocalWhatsApp {
     },policy)
     soundProtocol()
     this.stickerCommands=new WhatsAppStickerCommands({
+      somOnly:getSomOnly,
       allowed:async phone=>hasCommandUnlimitedAccess(phone,await this.getCommandPhones())||await caktoStore().hasLifetimeForPhone(phone),
       hasPackage:phone=>Promise.resolve(caktoStore().hasPackageForPhone(phone)),
       reservePaid:phone=>Promise.resolve(caktoStore().reserveByPhone(phone)),
@@ -433,10 +437,11 @@ export class LocalWhatsApp {
           this.healthCommandSends.set(messageId,now)
         }catch(error){recordWhatsAppHealth('send_failed',messageId);throw error}
       },
-      sendText:async(jid,text)=>{
+      sendText:async(jid,text,commandReply)=>{
         if(!this.automaticTexts.claim(jid,text))return
         await delayAutomaticReply()
         try{
+        if(getSomOnly()&&!commandReply)return
         const sock=this.requireSocket(),messageId=generateMessageIDV2(sock.user?.id)
         this.stickerCommands.trackOutgoing(messageId)
         if(jid.endsWith('@newsletter')){
@@ -506,6 +511,7 @@ export class LocalWhatsApp {
     return true
   }
   private async handleTikTokLink(sock:Socket,jid:string,phone:string,url:string){
+    if(getSomOnly())return
     if(!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid'))return
     if(sock!==this.socket||this.state.state!=='connected'||this.state.paused)return
     if(!phone)return
@@ -539,6 +545,7 @@ export class LocalWhatsApp {
     }
   }
   private async sendFirstContactWelcome(sock:Socket,jid:string,phone:string){
+    if(getSomOnly())return
     if(!phone||!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid')||
       sock!==this.socket||this.state.state!=='connected'||this.state.paused)return
     let reservationId=''
@@ -552,6 +559,7 @@ export class LocalWhatsApp {
       this.stickerCommands.trackOutgoing(messageId)
       const text=planWelcomeNotice()
       await delayAutomaticReply()
+      if(getSomOnly()){await releaseFirstContactWelcome(phone,reservationId);return}
       await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
       const completed=await completeFirstContactWelcome(phone,reservationId)
       if(!completed)console.warn('[boas-vindas] A mensagem foi enviada, mas não consegui registrar o primeiro contato.')
@@ -601,6 +609,14 @@ export class LocalWhatsApp {
       this.orders.db.prepare("INSERT INTO settings(key,value) VALUES('reply-delay',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(value))
     }
   }
+  async setSomOnly(value:unknown){
+    if(typeof value!=='boolean')throw Error('Confira a opção de responder somente ao .som.')
+    if(remoteAdminEnabled())await saveRemoteSomOnly(value)
+    else{
+      this.orders.db.prepare("INSERT INTO settings(key,value) VALUES('som-only',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(value))
+      setSomOnly(value)
+    }
+  }
   configure(paused:boolean,archive:boolean){
     this.orders.setSettings(paused,archive);this.state.paused=paused;this.flow.policy.archive=archive
     if(paused){this.resetChannelMirrorSession()}
@@ -615,6 +631,7 @@ export class LocalWhatsApp {
   recoverFreeDeliveryCode(reservationId:string,code:string){return this.orders.recoverFreeDeliveryCode(reservationId,code)}
   hasFreeDeliveryOrder(reservationId:string){return this.orders.hasFreeDeliveryOrder(reservationId)}
   async sendText(phone:string,text:string):Promise<string[]>{
+    if(getSomOnly())throw Error('Mensagens automáticas silenciadas.')
     const normalized=phone.replace(/\D/g,'')
     if(!/^[1-9]\d{7,14}$/.test(normalized))throw Error('Número de WhatsApp inválido.')
     const sock=this.requireSocket()
@@ -1129,6 +1146,7 @@ export class LocalWhatsApp {
         if(!jid||!message.key.id)continue
         const content=normalizeMessageContent(message.message)
         if(jid.endsWith('@newsletter')){
+          if(getSomOnly())continue
           if(this.stickerCommands.isOutgoing(message.key.id))continue
           const sticker=stickerContentOf(message)
           const sentAt=Number(message.messageTimestamp)*1000
@@ -1170,7 +1188,7 @@ export class LocalWhatsApp {
           if(this.stickerCommands.isOutgoing(message.key.id))continue
           if(self.includes(jid)&&event.type==='notify'&&liveStickerCommandEvent(message,event.type,ownCommandsSince)){
             const selfUrl=findTikTokUrl(String(content?.conversation||content?.extendedTextMessage?.text||''))
-            if(selfUrl&&this.claimTikTokRequest(jid,message.key.id)){
+            if(!getSomOnly()&&selfUrl&&this.claimTikTokRequest(jid,message.key.id)){
               void this.senderPhone(...stickerCommandAuthorJids(message,self)).then(phone=>this.handleTikTokLink(sock,jid,phone,selfUrl))
                 .catch(error=>console.warn('[TikTok] Não foi possível identificar o remetente do link:',error instanceof Error?error.message:'erro desconhecido'))
               continue
@@ -1198,13 +1216,13 @@ export class LocalWhatsApp {
           sentAt>=ownCommandsSince-5_000&&sentAt<=Date.now()+300_000
         const firstContact=privateIncoming
           ?this.senderPhone(jid,message.key.remoteJidAlt||'').then(async phone=>{
-            if(phone)void this.queueFirstContactWelcome(sock,jid,phone)
+            if(phone&&!getSomOnly())void this.queueFirstContactWelcome(sock,jid,phone)
             return phone
           })
           :undefined
         const incomingText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||content?.videoMessage?.caption||''
         const tiktokUrl=findTikTokUrl(String(incomingText))
-        if(tiktokUrl&&privateIncoming){
+        if(!getSomOnly()&&tiktokUrl&&privateIncoming){
           if(this.claimTikTokRequest(jid,message.key.id)){
             void (firstContact||this.senderPhone(jid,message.key.remoteJidAlt||'')).then(phone=>this.handleTikTokLink(sock,jid,phone,tiktokUrl))
               .catch(error=>console.warn('[TikTok] Não foi possível identificar o remetente do link:',error instanceof Error?error.message:'erro desconhecido'))
@@ -1222,6 +1240,7 @@ export class LocalWhatsApp {
           ).catch(error=>console.warn('[comandos] Falha ao processar uma mensagem:',error instanceof Error?error.message:'erro desconhecido'))
           continue
         }
+        if(getSomOnly())continue
         const text=content?.conversation||content?.extendedTextMessage?.text||''
         // Retired six-character trial codes must not trigger a reply or delivery.
         if(/^[A-HJ-NP-Z0-9]{3}-[A-HJ-NP-Z0-9]{3}$/i.test(String(text).trim()))continue
@@ -1318,7 +1337,7 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
   const cookie=/(?:^|;\s*)figuraria_admin=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1]||''
   if(cookie.length!==session.length||!timingSafeEqual(Buffer.from(cookie),Buffer.from(session))){json(res,401,{error:'Abra o painel local para iniciar uma sessão.'});return}
   if(req.method==='GET'&&path==='/api/status'){
-    json(res,200,{...bot.state,replyDelaySeconds:getAutomaticReplyDelayMs()/1000,archive:bot.flow.policy.archive,today:bot.orders.today(),daily:bot.flow.policy.daily,
+    json(res,200,{...bot.state,somOnly:getSomOnly(),replyDelaySeconds:getAutomaticReplyDelayMs()/1000,archive:bot.flow.policy.archive,today:bot.orders.today(),daily:bot.flow.policy.daily,
       perFiveMinutes:bot.flow.policy.perFiveMinutes,orders:bot.orders.list(),commandPhones:await bot.getCommandPhones()});return
   }
   if(req.method!=='POST'||req.headers.origin!==`http://${host}`||req.headers['content-type']!=='application/json'){
@@ -1333,6 +1352,7 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
     else if(path==='/api/disconnect')await bot.disconnect()
     else if(path==='/api/command-phones')await bot.setCommandPhones(body.phones)
     else if(path==='/api/reply-delay')await bot.setReplyDelay(body?.seconds)
+    else if(path==='/api/som-only')await bot.setSomOnly(body?.enabled)
     else if(path==='/api/settings'){
       if(typeof body.paused!=='boolean'||typeof body.archive!=='boolean')throw Error('Confira as opções do painel.')
       bot.configure(body.paused,body.archive)
@@ -1341,7 +1361,7 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
   }catch(error){json(res,400,{error:error instanceof Error?error.message:'Solicitação recusada.'})}
 }
 
-type OperatorBot=Pick<LocalWhatsApp,'state'|'orders'|'flow'|'connect'|'disconnect'|'configure'|'setReplyDelay'|'sendText'|'channelStatus'>
+type OperatorBot=Pick<LocalWhatsApp,'state'|'orders'|'flow'|'connect'|'disconnect'|'configure'|'setReplyDelay'|'setSomOnly'|'sendText'|'channelStatus'>
 type OperatorCaktoStore={
   createLifetimeCode():string|Promise<string>
   simulatePurchase(plan:'pack_10'|'pack_15'|'vip_lifetime',contacts:{phone?:string,email?:string}):{code:string,expiresAt:number|null}|Promise<{code:string,expiresAt:number|null}>
@@ -1425,7 +1445,7 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
       try{channelPosts=await getStore().channelPostSummary()}catch{}
       try{if(bot)channelPublishing=await bot.channelStatus()}catch{channelPublishing={canPublish:false,canAttempt:false,role:'UNKNOWN',state:'unavailable'}}
       json(res,200,{...(bot?.state||{state:'disconnected',message:'WhatsApp ainda não iniciou neste servidor.',code:'',phone:'',paused:false}),
-        replyDelaySeconds:getAutomaticReplyDelayMs()/1000,
+        somOnly:getSomOnly(),replyDelaySeconds:getAutomaticReplyDelayMs()/1000,
         archive:bot?.flow.policy.archive??true,today:bot?.orders.today()??0,daily:bot?.flow.policy.daily??0,
         perFiveMinutes:bot?.flow.policy.perFiveMinutes??0,orders:bot?.orders.list()??[],commandPhones:await getCommandPhones(),
         caktoConfigured:caktoReady(),upgradeConfigured:caktoUpgradeReady(),
@@ -1469,6 +1489,7 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
         }
         const bot=getBot();if(!bot){json(res,503,{error:'WhatsApp ainda não iniciou neste servidor.'});return true}
         if(path==='/operator/api/reply-delay')await bot.setReplyDelay(data?.seconds)
+        else if(path==='/operator/api/som-only')await bot.setSomOnly(data?.enabled)
         else if(path==='/operator/api/connect')await bot.connect(String(data?.phone||'').replace(/\D/g,''))
         else if(path==='/operator/api/disconnect')await bot.disconnect()
         else if(path==='/operator/api/settings'){

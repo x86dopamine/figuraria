@@ -9,9 +9,10 @@ type Pending={command:Exclude<StickerCommand,'estatica'>,media:CommandMedia,expi
 type RecentMedia={envelope:any,media:CommandMedia,expires:number}
 type Dependencies={
   allowed(phone:string):Promise<boolean>
+  somOnly?():boolean
   download(message:any,media:CommandMedia):Promise<CommandMedia>
   send(jid:string,outputs:MediaOutput[],seconds:number):Promise<void>
-  sendText(jid:string,text:string):Promise<void>
+  sendText(jid:string,text:string,commandReply?:boolean):Promise<void>
   report(error:unknown):void
   allowRepeatedOffer?(phone:string):boolean
   claimPromotion?(phone:string):Promise<boolean>
@@ -171,6 +172,12 @@ export class WhatsAppStickerCommands{
     const text=messageText(message),match=stickerCommand(text)
     const key=jid+'\0'+(trustedNewsletterAdmin?'channel-admin':phone),pending=this.pending.get(key)
     if(!match&&!pending)return false
+    if(this.dependencies.somOnly?.()){
+      // Only an authorized phone may start or finish a sound request in this mode.
+      if(trustedNewsletterAdmin||(!match&&pending?.command!=='som')||(match&&match!=='som'&&match!=='cancelar'))return true
+      if(match==='cancelar'&&pending?.command!=='som')return true
+      if(!phone||!await this.dependencies.allowed(phone))return true
+    }
     const ownAccount=!groupSomChat&&!trustedNewsletterAdmin&&isOwnAccountMessage(message,phone,ownJids)
     const unlimited=trustedNewsletterAdmin||await this.dependencies.allowed(phone)
     const paidPackage=!unlimited&&Boolean(await this.dependencies.hasPackage?.(phone))
@@ -191,7 +198,7 @@ export class WhatsAppStickerCommands{
     if(active&&match==='cancelar'){
       clearTimeout(active.timer);this.pending.delete(key)
       await this.releaseGroupSomUse(active.groupUse)
-      await this.safeText(jid,'Pedido cancelado. Nenhum crédito foi consumido.');return true
+      await this.safeText(jid,'Pedido cancelado. Nenhum crédito foi consumido.',active.command==='som');return true
     }
     if(active&&!match){
       const duration=stickerDuration(text)??0
@@ -206,7 +213,7 @@ export class WhatsAppStickerCommands{
         }
       }
       if(!validDuration||duration>maxDuration){
-        await this.safeText(jid,`Digite um número inteiro de 1 a ${maxDuration} segundos. Para cancelar, envie .cancelar.`);return true
+        await this.safeText(jid,`Digite um número inteiro de 1 a ${maxDuration} segundos. Para cancelar, envie .cancelar.`,true);return true
       }
       if(this.pending.get(key)!==active)return true
       clearTimeout(active.timer);this.pending.delete(key)
@@ -228,7 +235,7 @@ export class WhatsAppStickerCommands{
     if(!reference){
       const location=groupSomChat?'neste grupo':'nesta conversa'
       const media=command==='estatica'?'a foto ou o vídeo':'o vídeo'
-      await this.safeText(jid,`Envie ${media} com .${command} na legenda, responda à mídia ou envie .${command} logo depois ${location}.`);return true
+      await this.safeText(jid,`Envie ${media} com .${command} na legenda, responda à mídia ou envie .${command} logo depois ${location}.`,command==='som');return true
     }
     let groupUse:GroupSomUse|undefined
     try{
@@ -262,12 +269,12 @@ export class WhatsAppStickerCommands{
       if(previous){clearTimeout(previous.timer);await this.releaseGroupSomUse(previous.groupUse)}
       this.pending.set(key,pending)
       const limit=allowedNumber&&!trustedNewsletterAdmin&&(paidPackage||!ownAccount||await this.dependencies.allowed(phone))?20:10
-      await this.safeText(jid,`Digite um tempo de 1 a ${limit} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.`)
+      await this.safeText(jid,`Digite um tempo de 1 a ${limit} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.`,true)
       return true
     }catch(error){
       await this.releaseGroupSomUse(groupUse)
       this.dependencies.report(error)
-      await this.safeText(jid,safeError(error));return true
+      await this.safeText(jid,safeError(error),command==='som');return true
     }
   }
   private async releaseGroupSomUse(use?:GroupSomUse){
@@ -316,7 +323,7 @@ export class WhatsAppStickerCommands{
     
       }})
     })
-    if(this.running)await this.safeText(jid,`⏳ Sua criação entrou na fila. Posição aproximada ${position}.${priority?' ⭐ Prioridade ativa.':''}`)
+    if(this.running)await this.safeText(jid,`⏳ Sua criação entrou na fila. Posição aproximada ${position}.${priority?' ⭐ Prioridade ativa.':''}`,command==='som')
     void this.processQueue()
     await completion
   }
@@ -352,10 +359,13 @@ export class WhatsAppStickerCommands{
       return true
     }catch(error){
       this.dependencies.report(error)
-      await this.safeText(jid,safeError(error))
+      await this.safeText(jid,safeError(error),command==='som')
       return false
     }
   }
-  private async safeText(jid:string,text:string){try{await this.dependencies.sendText(jid,text)}catch(error){this.dependencies.report(error)}}
+  private async safeText(jid:string,text:string,commandReply=false){
+    if(this.dependencies.somOnly?.()&&!commandReply)return
+    try{await this.dependencies.sendText(jid,text,commandReply)}catch(error){this.dependencies.report(error)}
+  }
 }
 

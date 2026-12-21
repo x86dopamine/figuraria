@@ -4,6 +4,8 @@ let dirty=false;
 let commandPhones=[];
 let commandPhonesDirty=false;
 let replyDelayDirty=false;
+let somOnlySaving=false;
+let somOnlyDirty=false;
 const prefix=location.pathname.startsWith('/operator')?'/operator':'';
 const labels={pending:'Aguardando código',preparing:'Preparando',attempted:'Enviando',waiting:'Aguardando entrega',
   archived:'Entregue e arquivado',delivered:'Entregue',archive_failed:'Entregue; falha ao arquivar',kept:'Entregue; conversa preservada',
@@ -17,6 +19,7 @@ if(prefix){el('logout').hidden=false;el('logout').addEventListener('click',async
 async function refresh(){
   try{
     current=await request('/api/status');
+    if(!somOnlySaving&&!somOnlyDirty)el('som-only').checked=Boolean(current.somOnly);
     if(!replyDelayDirty&&Number.isInteger(current.replyDelaySeconds))el('reply-delay').value=current.replyDelaySeconds;
     el('status').textContent=current.message;
     const health=current.health;
@@ -91,6 +94,13 @@ el('connect').addEventListener('submit',async event=>{
 el('disconnect').addEventListener('click',async()=>{try{await request('/api/disconnect',{});await refresh();}catch(error){el('feedback').textContent=error.message;}});
 for(const id of ['archive','paused'])el(id).addEventListener('change',()=>{dirty=true;});
 el('reply-delay').addEventListener('input',()=>{replyDelayDirty=true;});
+el('som-only').addEventListener('change',()=>{somOnlyDirty=true;});
+el('som-only-save').addEventListener('click',async()=>{
+  const button=el('som-only-save');button.disabled=true;somOnlySaving=true;
+  try{await request('/api/som-only',{enabled:el('som-only').checked});somOnlyDirty=false;el('som-only-feedback').textContent='Modo atualizado.';}
+  catch(error){el('som-only-feedback').textContent=error.message;}
+  finally{somOnlySaving=false;button.disabled=false;await refresh();}
+});
 el('reply-delay-form').addEventListener('submit',async event=>{
   event.preventDefault();
   const seconds=Number(el('reply-delay').value);

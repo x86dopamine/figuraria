@@ -5,6 +5,18 @@ import {commandPhoneVariants} from './whatsapp-command-access.ts'
 
 export const automaticReplyDelayMs=5000
 let configuredReplyDelayMs=automaticReplyDelayMs
+let somOnly=false
+export const getSomOnly=()=>somOnly
+export function setSomOnly(value:unknown){
+  if(typeof value!=='boolean')throw Error('Confira a opção de responder somente ao .som.')
+  somOnly=value
+}
+export async function saveRemoteSomOnly(value:unknown){
+  if(typeof value!=='boolean')throw Error('Confira a opção de responder somente ao .som.')
+  await pool.query(`INSERT INTO whatsapp_reply_settings(id,delay_seconds,som_only) VALUES(1,$1,$2)
+    ON CONFLICT(id) DO UPDATE SET som_only=EXCLUDED.som_only`,[configuredReplyDelayMs/1000,value])
+  setSomOnly(value)
+}
 export const getAutomaticReplyDelayMs=()=>configuredReplyDelayMs
 export function setAutomaticReplyDelaySeconds(value:unknown){
   if(typeof value!=='number'||!Number.isInteger(value)||value<0||value>60)
@@ -12,8 +24,11 @@ export function setAutomaticReplyDelaySeconds(value:unknown){
   configuredReplyDelayMs=value*1000
 }
 export async function loadRemoteReplyDelay(){
-  const result=await pool.query<{delay_seconds:number}>("SELECT delay_seconds FROM whatsapp_reply_settings WHERE id=1")
-  if(result.rows[0])setAutomaticReplyDelaySeconds(Number(result.rows[0].delay_seconds))
+  const result=await pool.query<{delay_seconds:number,som_only:boolean}>("SELECT delay_seconds,som_only FROM whatsapp_reply_settings WHERE id=1")
+  if(result.rows[0]){
+    setAutomaticReplyDelaySeconds(Number(result.rows[0].delay_seconds))
+    setSomOnly(result.rows[0].som_only)
+  }
 }
 export async function saveRemoteReplyDelay(value:unknown){
   if(typeof value!=='number'||!Number.isInteger(value)||value<0||value>60)

@@ -223,10 +223,10 @@ export class CaktoStore{
         .run(token(),orderId,channel,encrypted,now,now)
     }
   }
-  claimDelivery(){
+  claimDelivery(skipWhatsApp=false){
     const now=this.now();this.db.exec('BEGIN IMMEDIATE')
     try{
-      const row=this.db.prepare("SELECT id,order_id,channel,encrypted_payload FROM delivery_outbox WHERE attempts<10 AND ((status='pending' AND available_at<=?) OR (status='processing' AND locked_until<?)) ORDER BY created LIMIT 1").get(now,now) as any
+      const row=this.db.prepare("SELECT id,order_id,channel,encrypted_payload FROM delivery_outbox WHERE attempts<10 AND (?=0 OR channel<>'whatsapp') AND ((status='pending' AND available_at<=?) OR (status='processing' AND locked_until<?)) ORDER BY created LIMIT 1").get(Number(skipWhatsApp),now,now) as any
       if(!row){this.db.exec('COMMIT');return undefined}
       this.db.prepare("UPDATE delivery_outbox SET status='processing',attempts=attempts+1,locked_until=? WHERE id=?").run(now+60_000,row.id)
       const payload=decryptDelivery<DeliveryPayload>(row.encrypted_payload,`${row.order_id}:${row.channel}`)
@@ -607,13 +607,13 @@ export class PostgresCaktoStore{
       return Boolean(result.rows[0]?.pack&&!result.rows[0]?.vip)
     })
   }
-  async claimDelivery(){
+  async claimDelivery(skipWhatsApp=false){
     return this.persist(async()=>{
       await this.ready
       return transaction(async client=>{
         const result=await client.query<{id:string,order_id:string,channel:DeliveryChannel,encrypted_payload:string}>(`SELECT id,order_id,channel,encrypted_payload FROM cakto_delivery_outbox
-          WHERE attempts<10 AND ((status='pending' AND available_at<=$1) OR (status='processing' AND locked_until<$1))
-          ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1`,[Date.now()])
+          WHERE attempts<10 AND ($2::boolean=false OR channel<>'whatsapp') AND ((status='pending' AND available_at<=$1) OR (status='processing' AND locked_until<$1))
+          ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1`,[Date.now(),skipWhatsApp])
         const row=result.rows[0]
         if(!row)return undefined
         await client.query("UPDATE cakto_delivery_outbox SET status='processing',attempts=attempts+1,locked_until=$1 WHERE id=$2",[Date.now()+60_000,row.id])

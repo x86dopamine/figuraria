@@ -1,4 +1,5 @@
 import type {PostgresCaktoStore,CaktoStore} from './cakto.ts'
+import {getSomOnly} from './whatsapp-notice-policy.ts'
 
 export type AccessEmail={email:string,code:string,plan:string,test:boolean}
 type Fetcher=(input:string|URL|Request,init?:RequestInit)=>Promise<Response>
@@ -32,7 +33,7 @@ export function startCaktoDeliveryWorker(options:{getStore:()=>Store,getWhatsApp
     running=true
     try{
       for(let count=0;count<10&&!stopped;count++){
-        const store=options.getStore(),job=await store.claimDelivery()
+        const store=options.getStore(),job=await store.claimDelivery(getSomOnly())
         if(!job)break
         try{
           if(job.channel==='whatsapp'){

@@ -5,12 +5,13 @@ import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCom
 const phone='5511999999999',own=phone+'@s.whatsapp.net',peer='5511888888888@s.whatsapp.net'
 const stamp=()=>Math.floor(Date.now()/1000)
 const msg=(id:string,text:string,fromMe=true,jid=own)=>({key:{id,fromMe,remoteJid:jid},message:{conversation:text},messageTimestamp:stamp()})
-function fixture(allowed=true,paid=false){
+function fixture(allowed=true,paid=false,somOnly=false){
   const texts:string[]=[],sends:any[]=[],downloads:any[]=[],conversions:any[]=[]
   let commands:WhatsAppStickerCommands
   let freeSomUsed=false
   let paidUsed=0,paidReserved=false
   commands=new WhatsAppStickerCommands({
+    somOnly:()=>somOnly,
     allowed:async number=>allowed&&number===phone,
     hasPackage:async()=>paid,
     reservePaid:async()=>{if(paidUsed>=10||paidReserved)throw Error('Seus créditos acabaram.');paidReserved=true;return 'paid-reservation'},
@@ -30,6 +31,21 @@ function fixture(allowed=true,paid=false){
   return {commands,texts,sends,downloads,conversions,get freeSomUsed(){return freeSomUsed},get paidUsed(){return paidUsed}}
 }
 const video=(id='caption',jid=own)=>({key:{id,fromMe:true,remoteJid:jid},message:{videoMessage:{caption:'.som',mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()})
+
+test('modo somente som silencia outros comandos e exige acesso VIP ou autorizado',async()=>{
+  const f=fixture(true,false,true)
+  await f.commands.handle(msg('static','.estatica'),own,phone,true,[own])
+  assert.equal(f.texts.length,0)
+  await f.commands.handle(video(),own,phone,true,[own])
+  assert.match(f.texts[0],/1 a 20 segundos/)
+  await f.commands.handle(msg('time','5'),own,phone,true,[own])
+  assert.equal(f.sends.length,1)
+  const unpaid=fixture(false,false,true),pack=fixture(false,true,true)
+  for(const other of [unpaid,pack]){
+    await other.commands.handle({...video(),key:{id:'other',fromMe:false,remoteJid:peer}},peer,'5511888888888',true,[own])
+    assert.equal(other.texts.length,0);assert.equal(other.sends.length,0)
+  }
+})
 
 test('aceita variações de comandos e durações sem interpretar frases comuns',()=>{
   for(const text of ['som','Som','SOM','.Som','som.','!som','/som','\\som','barra som',' !SOM! '])assert.equal(stickerCommand(text),'som',text)

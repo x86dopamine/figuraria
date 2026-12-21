@@ -38,12 +38,12 @@ if(purchaseNotice){
     clearTimeout(close);
     purchaseNotice.hidden=false;
     close=setTimeout(()=>{purchaseNotice.hidden=true;},4000);
-    schedule(Math.floor(Math.random()*10001));
+    schedule((4000+Math.floor(Math.random()*10001)));
   }
   function clear(){clearTimeout(next);clearTimeout(close);purchaseNotice.hidden=true;}
   dismiss.addEventListener('click',()=>{dismissed=true;clear();});
-  document.addEventListener('visibilitychange',()=>{clear();if(!document.hidden)schedule(shown.size?Math.floor(Math.random()*10001):3000);});
+  document.addEventListener('visibilitychange',()=>{clear();if(!document.hidden)schedule(shown.size?(4000+Math.floor(Math.random()*10001)):3000);});
   window.addEventListener('pagehide',clear);
-  window.addEventListener('pageshow',event=>{if(event.persisted)schedule(shown.size?Math.floor(Math.random()*10001):3000);});
-  schedule(shown.size?Math.floor(Math.random()*10001):3000);
+  window.addEventListener('pageshow',event=>{if(event.persisted)schedule(shown.size?(4000+Math.floor(Math.random()*10001)):3000);});
+  schedule(shown.size?(4000+Math.floor(Math.random()*10001)):3000);
 }

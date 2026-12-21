@@ -584,11 +584,13 @@ async function convertMediaImpl(
         : frameFit
       // Resize the picture before adding transparent margins. Scaling across
       // transparent black can introduce thin dark edges in the animation.
-      const upscale=detail<512&&animatedSticker?`,scale=round(iw*512/${detail}):round(ih*512/${detail}):flags=${scaleFlags}`
-        :detail<512?`,scale=round(iw*${detail}/512):round(ih*${detail}/512):flags=area,scale=round(iw*512/${detail}):round(ih*512/${detail}):flags=lanczos`:''
+      // WebP's lossy color plane uses 2x2 chroma blocks. Keep the image
+      // edges and transparent margins on block boundaries throughout scaling.
+      const upscale=detail<512&&animatedSticker?`,scale=2*ceil(iw*256/${detail}):2*ceil(ih*256/${detail}):flags=${scaleFlags}`
+        :detail<512?`,scale=2*ceil(iw*${detail}/1024):2*ceil(ih*${detail}/1024):flags=area,scale=2*ceil(iw*256/${detail}):2*ceil(ih*256/${detail}):flags=lanczos`:''
       return (animatedSticker ? timing+'fps=' + fps + ':round=near:eof_action=pass,' : '') + fastFrameFit + (lookFilter?','+lookFilter:'') +
         (animatedSticker?'':',format=bgra') + upscale +
-        `,format=bgra,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0`
+        `,format=bgra,pad=512:512:2*floor((ow-iw)/4):2*floor((oh-ih)/4):color=black@0`
     }
     const audioFile = join(directory, 'audio.ogg')
     const encodeAudio = async (seekStart: number, duration: number): Promise<MediaOutput> => {

@@ -286,3 +286,20 @@ test('prévia e animação usam o recorte retangular e os filtros visuais',async
     checkAnimation(sticker.bytes,1000,2)
   }
 })
+
+
+test('bordas transparentes ficam alinhadas aos blocos de cor do WebP',async()=>{
+  const input=execFileSync(ffmpeg,['-v','error','-f','lavfi','-i','color=c=red:size=80x46',
+    '-frames:v','1','-threads','1','-f','image2pipe','-c:v','png','pipe:1'],{windowsHide:true})
+  const [result]=await convertMedia(input,'image/png','silent','static','contain',undefined,0,1,{quick:true})
+  const file=join(dir,'aligned.webp')
+  await writeFile(file,result.bytes)
+  const rgba=execFileSync(ffmpeg,['-v','error','-i',file,'-pix_fmt','rgba','-f','rawvideo','pipe:1'],
+    {maxBuffer:2_000_000,windowsHide:true})
+  const rows=Array.from({length:512},(_,y)=>rgba[(y*512+256)*4+3])
+  const first=rows.findIndex(alpha=>alpha>128)
+  const last=rows.findLastIndex(alpha=>alpha>128)
+  assert.ok(first>0&&last<511)
+  assert.equal(first%2,0)
+  assert.equal((last+1)%2,0)
+})

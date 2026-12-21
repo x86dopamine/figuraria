@@ -4,7 +4,18 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { downloadTikTokVideo, findTikTokUrl } from '../src/tiktok.ts'
+import { downloadTikTokVideo, findTikTokUrl,ownTikTokRequest } from '../src/tiktok.ts'
+
+test('links enviados pela conta conectada funcionam no próprio chat e em outras conversas',()=>{
+  const now=Date.now(),url='https://www.tiktok.com/@autor/video/12345'
+  const message={key:{id:'own',fromMe:true,remoteJid:'5511999999999@s.whatsapp.net'},
+    message:{extendedTextMessage:{text:url}},messageTimestamp:Math.floor(now/1000)}
+  for(const jid of ['5511999999999@s.whatsapp.net','5511888888888@s.whatsapp.net','123@lid','123@g.us']){
+    for(const event of ['notify','append'])assert.equal(ownTikTokRequest({...message,key:{...message.key,remoteJid:jid}},event,now-1000,now),url)
+  }
+  assert.equal(ownTikTokRequest({...message,key:{...message.key,fromMe:false}},'notify',now-1000,now),undefined)
+  assert.equal(ownTikTokRequest(message,'append',now+60_000,now+60_000),undefined)
+})
 
 test('aceita links diretos e curtos do TikTok sem aceitar outros hosts', () => {
   assert.equal(findTikTokUrl('Veja https://vm.tiktok.com/ABC123/'), 'https://vm.tiktok.com/ABC123/')

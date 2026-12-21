@@ -380,6 +380,17 @@ export function findTikTokUrl(value:string):string|undefined{
   }
 }
 
+export function ownTikTokRequest(message:any,eventType:string,connectedAt:number,now=Date.now()):string|undefined{
+  const jid=String(message?.key?.remoteJid||'')
+  if(!message?.key?.fromMe||!message?.key?.id||
+    !(jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid')||jid.endsWith('@g.us')))return
+  const raw=message.messageTimestamp
+  const seconds=typeof raw==='number'||typeof raw==='string'?Number(raw):typeof raw?.toNumber==='function'?Number(raw.toNumber()):NaN
+  if((eventType!=='notify'&&eventType!=='append')||!Number.isFinite(seconds)||seconds*1000<connectedAt-5000||seconds*1000>now+300_000)return
+  const content=message.message
+  return findTikTokUrl(String(content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||content?.videoMessage?.caption||''))
+}
+
 export async function downloadTikTokVideo(value:string,requester:string):Promise<TikTokDownload>{
   const url=normalizeTikTokUrl(value)
   if(!url)throw new Error('invalid-url')

@@ -13,7 +13,7 @@ import {bindStickerAudio,convertMedia,prepareSoundStickerImage,type MediaOutput}
 import {hasCommandUnlimitedAccess,listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
 import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
-import {downloadTikTokVideo,findTikTokUrl} from './tiktok.ts'
+import {downloadTikTokVideo,findTikTokUrl,ownTikTokRequest} from './tiktok.ts'
 import {completeGroupSomUse,reserveGroupSomUse,releaseGroupSomUse} from './group-som-store.ts'
 import {completeFirstContactWelcome,reserveFirstContactWelcome,releaseFirstContactWelcome} from './whatsapp-welcome-store.ts'
 import { WhatsAppSendGuard } from './whatsapp-send-guard.ts'
@@ -510,14 +510,16 @@ export class LocalWhatsApp {
     this.tiktokRequestIds.set(requestKey,now+10*60_000)
     return true
   }
-  private async handleTikTokLink(sock:Socket,jid:string,phone:string,url:string){
-    if(getSomOnly())return
-    if(!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid'))return
+  private async handleTikTokLink(sock:Socket,jid:string,phone:string,url:string,ownRequest=false){
+    if(getSomOnly()&&!ownRequest)return
+    if(!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid')&&!(ownRequest&&jid.endsWith('@g.us')))return
     if(sock!==this.socket||this.state.state!=='connected'||this.state.paused)return
+    if(!phone&&ownRequest)phone=this.state.phone.replace(/\D/g,'')
     if(!phone)return
-    if(!hasCommandUnlimitedAccess(phone,await this.getCommandPhones())&&
+    if(!ownRequest&&!hasCommandUnlimitedAccess(phone,await this.getCommandPhones())&&
       !await caktoStore().hasLifetimeForPhone(phone)&&!await caktoStore().hasPackageForPhone(phone))return
     const sendText=async(text:string)=>{
+      if(getSomOnly())return
       if(sock!==this.socket||this.state.state!=='connected')throw new Error('WhatsApp desconectado antes do envio.')
       const messageId=generateMessageIDV2(sock.user?.id)
       this.stickerCommands.trackOutgoing(messageId)
@@ -1145,6 +1147,16 @@ export class LocalWhatsApp {
         const jid=message.key.remoteJid
         if(!jid||!message.key.id)continue
         const content=normalizeMessageContent(message.message)
+        // A link sent by the connected account targets the conversation where it was sent.
+        // Accept fresh linked-device append events as well as notify events.
+        if(message.key.fromMe&&!this.stickerCommands.isOutgoing(message.key.id)){
+          const ownUrl=ownTikTokRequest({...message,message:content},event.type,ownCommandsSince)
+          if(ownUrl&&this.claimTikTokRequest(jid,message.key.id)){
+            void this.senderPhone(...stickerCommandAuthorJids(message,self)).then(phone=>this.handleTikTokLink(sock,jid,phone,ownUrl,true))
+              .catch(error=>console.warn('[TikTok] Falha ao processar link da conta conectada:',error instanceof Error?error.message:'erro desconhecido'))
+            continue
+          }
+        }
         if(jid.endsWith('@newsletter')){
           if(getSomOnly())continue
           if(this.stickerCommands.isOutgoing(message.key.id))continue
@@ -1186,14 +1198,6 @@ export class LocalWhatsApp {
         }
         if(message.key.fromMe){
           if(this.stickerCommands.isOutgoing(message.key.id))continue
-          if(self.includes(jid)&&event.type==='notify'&&liveStickerCommandEvent(message,event.type,ownCommandsSince)){
-            const selfUrl=findTikTokUrl(String(content?.conversation||content?.extendedTextMessage?.text||''))
-            if(!getSomOnly()&&selfUrl&&this.claimTikTokRequest(jid,message.key.id)){
-              void this.senderPhone(...stickerCommandAuthorJids(message,self)).then(phone=>this.handleTikTokLink(sock,jid,phone,selfUrl))
-                .catch(error=>console.warn('[TikTok] Não foi possível identificar o remetente do link:',error instanceof Error?error.message:'erro desconhecido'))
-              continue
-            }
-          }
           const live=liveStickerCommandEvent(message,event.type,ownCommandsSince)
           if(this.stickerCommands.hasMedia(message,jid,live)){
             const author=stickerCommandAuthorJids(message,self)

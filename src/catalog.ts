@@ -79,7 +79,7 @@ export function renderPlanCatalog(){
   const comparisonRows=[
     ['Áudio','Figurinha tradicional sem som','Som na própria figurinha'],
     ['Edição','Recorta todo errado','Recorte e efeitos de voz no navegador'],
-    ['Duração','Só 5 segundos em alguns editores','Até 20 segundos com áudio'],
+    ['Duração','Só 5 segundos','Até 20 segundos com áudio'],
     ['Acesso','Planos caros ou que cobram mensalmente','Criações ilimitadas com pagamento único'],
   ]
   const offerFeatures={

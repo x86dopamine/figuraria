@@ -13,7 +13,9 @@ const labels={pending:'Aguardando código',preparing:'Preparando',attempted:'Env
 async function request(path,data){
   if(prefix&&path.startsWith('/api/'))path=prefix+path;
   const response=await fetch(path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-  const body=await response.json();if(!response.ok)throw Error(body.error||'Não foi possível concluir.');return body;
+  let body;
+  try{body=await response.json();}catch{throw Error('O servidor não respondeu como esperado. Atualize o painel e tente novamente.');}
+  if(!response.ok)throw Error(body.error||'Não foi possível concluir.');return body;
 }
 if(prefix){el('logout').hidden=false;el('logout').addEventListener('click',async()=>{try{await request('/api/logout',{});location.replace('/operator');}catch(error){el('feedback').textContent=error.message;}});}
 async function refresh(){

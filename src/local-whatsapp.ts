@@ -1380,7 +1380,7 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
   return async function remoteOperatorRoute(req:IncomingMessage,res:ServerResponse,url:URL){
     const path=url.pathname
     const known=['/operator','/operator/','/operator/api/login','/operator/api/logout','/operator/api/status',
-      '/operator/api/command-phones','/operator/api/reply-delay',
+      '/operator/api/command-phones','/operator/api/reply-delay','/operator/api/som-only',
       '/operator/api/connect','/operator/api/disconnect','/operator/api/settings','/operator/api/cakto/simulate','/operator/api/cakto/vip-code','/operator/api/cakto/retry-delivery',
       '/operator-login.js','/operator.js','/operator.css']
     if(!known.includes(path))return false

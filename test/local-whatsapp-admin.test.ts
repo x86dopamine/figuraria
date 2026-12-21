@@ -69,6 +69,18 @@ test('remote operator panel requires login and protects state-changing requests'
     assert.equal(invalidDelay.statusCode,400)
     await bot.setReplyDelay(5)
 
+    const mode=response()
+    await route(request('POST','/operator/api/som-only',{enabled:true},
+      {origin,cookie,'content-type':'application/json'}),mode,new URL(origin+'/operator/api/som-only'))
+    assert.equal(mode.statusCode,200)
+    assert.equal(JSON.parse(mode.body).ok,true)
+    assert.equal(bot.orders.db.prepare("SELECT value FROM settings WHERE key='som-only'").get()?.value,'true')
+    const invalidMode=response()
+    await route(request('POST','/operator/api/som-only',{enabled:'true'},
+      {origin,cookie,'content-type':'application/json'}),invalidMode,new URL(origin+'/operator/api/som-only'))
+    assert.equal(invalidMode.statusCode,400)
+    await bot.setSomOnly(false)
+
     const logout=response()
     await route(request('POST','/operator/api/logout',{},
       {origin,cookie,'content-type':'application/json'}),logout,new URL(origin+'/operator/api/logout'))

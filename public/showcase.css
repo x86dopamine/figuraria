@@ -92,3 +92,11 @@ body.has-account-dock .purchase-example { bottom: calc(90px + env(safe-area-inse
   .showcase-header { font-size: 10px; }
   .showcase-faq { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 25px 0 35px; }
 }
+
+.hero-mobile-plans { display: none; }
+@media (max-width: 680px) {
+  .showcase-hero { grid-template-areas: 'copy' 'support' 'creator' 'plans'; }
+  .showcase-hero .intro-support .hero-actions { display: none; }
+  .hero-mobile-plans { display: block; grid-area: plans; }
+  .hero-mobile-plans .hero-secondary { width: 100%; }
+}

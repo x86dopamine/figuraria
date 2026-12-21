@@ -142,3 +142,6 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.38rem); line-height: 1.08; letter-spacing:
   gap: 8px;
   padding: 12px 18px;
 }
+
+.offer-brand.brand-lockup { align-items: center; gap: 8px; color: var(--ink); font-size: 22px; font-weight: 800; letter-spacing: -.045em; text-decoration: none; }
+.offer-brand img.brand-mascot { width: 36px; height: 36px; flex: none; }

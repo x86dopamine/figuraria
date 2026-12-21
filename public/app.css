@@ -188,3 +188,12 @@ body.has-free-trial-recovery{padding-bottom:calc(175px + env(safe-area-inset-bot
 .vip-group-card a:hover{background:#80efa5}
 .vip-group-card a:focus-visible{outline:2px solid #a2f6bd;outline-offset:4px}
 @media(max-width:600px){.vip-group-card{flex-wrap:wrap;padding:18px;gap:12px}.vip-group-card>div{flex:1;min-width:0}.vip-group-card a{width:100%;margin-left:0;white-space:normal}}
+
+.brand-lockup { display: inline-flex; align-items: center; gap: 8px; font-size: 24px; font-weight: 800; letter-spacing: -.045em; }
+.brand-lockup img.brand-mascot { display: block; width: 38px; height: 38px; flex: none; }
+.brand-footer.brand-lockup { width: auto; font-size: 20px; }
+.brand-footer img.brand-mascot { width: 32px; height: 32px; }
+@media (max-width: 680px) {
+  .brand-lockup { gap: 6px; font-size: 19px; }
+  .brand-lockup img.brand-mascot { width: 31px; height: 31px; }
+}

@@ -25,8 +25,9 @@ export function stickerProfiles(sourceFps:number,longClip:boolean):StickerGeomet
 
 function compactProfiles(sourceFps:number):StickerGeometry[]{
   const settings=[
-    [15,192,256],[15,160,224],[15,144,192],
-    [12,160,224],[12,144,192],[12,128,192],[12,112,176],
+    [15,192,320],[15,160,288],[15,144,256],
+    [12,160,288],[12,144,256],[12,144,240],[12,144,224],[12,144,192],
+    [12,128,192],[12,112,176],
     [10,96,160],[8,80,144],[6,64,128],[4,48,112],
   ]
   return settings.map(([fps,detail,pictureSize])=>({fps:Math.min(sourceFps,fps),detail,pictureSize}))
@@ -34,7 +35,7 @@ function compactProfiles(sourceFps:number):StickerGeometry[]{
 
 export function preferCompactSticker(profile:StickerProfile,sourceFps:number):StickerProfile{
   if(profile.pictureSize||profile.fps>=Math.min(sourceFps,12)&&profile.detail>=144)return profile
-  return {fps:Math.min(sourceFps,12),detail:144,pictureSize:192,quality:36}
+  return {fps:Math.min(sourceFps,12),detail:144,pictureSize:256,quality:28}
 }
 
 function sameGeometry(a:StickerGeometry,b:StickerGeometry):boolean{
@@ -89,7 +90,7 @@ export function nextOversizedProfile(
   const profiles=current.pictureSize?compactProfiles(sourceFps):stickerProfiles(sourceFps,longClip)
   const smaller=profiles.find(profile=>
     profile.fps<=current.fps&&profile.detail<=detail&&(profile.pictureSize??512)<=(current.pictureSize??512)&&
-    (profile.detail<current.detail||profile.fps<current.fps))
+    (profile.detail<current.detail||profile.fps<current.fps||(profile.pictureSize??512)<(current.pictureSize??512)))
   if(smaller)return {...smaller,quality:Math.min(24,current.quality+6)}
   if(current.quality>1)return {...current,quality:Math.max(1,current.quality-4)}
 }

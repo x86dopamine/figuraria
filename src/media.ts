@@ -583,6 +583,7 @@ async function convertMediaImpl(
       : [[1,80,512],[1,45,512],[1,20,384]]
     const stickerFilter = (fps: number, detail: number, pictureSize = 512) => {
       const scaleFlags=pictureSize<512?'area':quickProfile&&detail<512?'bilinear':'lanczos'
+      const upscaleFlags=pictureSize>=240&&pictureSize<512?'gauss:param0=2':fastProfile?'bilinear':scaleFlags
       const fastFrameFit=animatedSticker
         ? crop?cropFilter(crop,width,height,detail,scaleFlags,framing)
           : framing==='cover'
@@ -594,7 +595,7 @@ async function convertMediaImpl(
       // WebP's lossy color plane uses 2x2 chroma blocks. Keep the image
       // edges and transparent margins on block boundaries throughout scaling.
       const upscale=detail<512&&animatedSticker
-        ?detail===pictureSize?'':`,scale=2*ceil(iw*${pictureSize}/(2*${detail})):2*ceil(ih*${pictureSize}/(2*${detail})):flags=${fastProfile?'bilinear':scaleFlags}`
+        ?detail===pictureSize?'':`,scale=2*ceil(iw*${pictureSize}/(2*${detail})):2*ceil(ih*${pictureSize}/(2*${detail})):flags=${upscaleFlags}`
         :detail<512?`,scale=2*ceil(iw*${detail}/1024):2*ceil(ih*${detail}/1024):flags=area,scale=2*ceil(iw*256/${detail}):2*ceil(ih*256/${detail}):flags=lanczos`:''
       return (animatedSticker ? timing+'fps=' + fps + ':round=near:eof_action=pass,' : '') + fastFrameFit + (lookFilter?','+lookFilter:'') +
         (animatedSticker?'':',format=bgra') + upscale +
@@ -664,7 +665,8 @@ async function convertMediaImpl(
       let bestProfile:StickerProfile|undefined
       let bestScore=0
       let previousOversized:{profile:StickerProfile,bytes:number}|undefined
-      const score=(p:StickerProfile)=>(p.fps/sourceFps)**0.6*(p.detail/512)**0.7*(p.quality/100)**0.5
+      const score=(p:StickerProfile)=>(p.fps/sourceFps)**0.6*(p.detail/512)**0.7*
+        (p.quality/100)**0.5*((p.pictureSize??512)/512)**0.45
       for(let attempt=0;attempt<attempts&&Date.now()<searchDeadline;attempt++){
         const {fps,detail,quality}=profile
         options.onProgress?.(`Codificando a animação: tentativa ${attempt+1} de ${attempts}.`)

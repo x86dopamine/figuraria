@@ -34,10 +34,10 @@ test('arquivo de 534 KB ainda tem uma opção que preserva os quadros por segund
   assert.deepEqual(next,{fps:6,detail:80,quality:11})
 })
 
-test('vídeos difíceis passam ao enquadramento compacto para recuperar fluidez',()=>{
+test('vídeos difíceis começam com a área visível ampliada e preservam a fluidez',()=>{
   const full={fps:15,detail:320,quality:35}
   assert.equal(preferCompactSticker(full,20),full)
   const compact=preferCompactSticker({fps:4,detail:48,quality:37},20)
-  assert.deepEqual(compact,{fps:12,detail:144,pictureSize:192,quality:36})
+  assert.deepEqual(compact,{fps:12,detail:144,pictureSize:256,quality:28})
   assert.equal(preferCompactSticker(compact,20),compact)
 })

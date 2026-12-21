@@ -7,3 +7,12 @@ export const mediaEffects={
 } as const
 export type MediaEffect=keyof typeof mediaEffects
 export function isMediaEffect(value:unknown):value is MediaEffect{return typeof value==='string'&&Object.hasOwn(mediaEffects,value)}
+
+export const mediaLooks={
+  normal:{filter:'',css:'none'},
+  mono:{filter:'hue=s=0',css:'grayscale(1)'},
+  vivid:{filter:'eq=saturation=1.35',css:'saturate(1.35)'},
+  warm:{filter:'colorbalance=rs=0.06:bs=-0.04',css:'sepia(0.12) saturate(1.12)'},
+} as const
+export type MediaLook=keyof typeof mediaLooks
+export function isMediaLook(value:unknown):value is MediaLook{return typeof value==='string'&&Object.hasOwn(mediaLooks,value)}

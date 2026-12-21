@@ -5,7 +5,7 @@ import type {CropRegion} from './media.ts'
 import type { AudioMode } from './media.ts'
 import { transferRoute } from './transfers.ts'
 import { clientAddress } from './client-address.ts'
-import {isMediaEffect} from './effects.ts'
+import {isMediaEffect,isMediaLook} from './effects.ts'
 import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,walletFromRequest,creditNotice,setWalletCookie} from './cakto.ts'
 import {createGroupFreeTrial} from './group-free-trial.ts'
 
@@ -95,6 +95,8 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
   if(!['static','animated','sound'].includes(mode||'')) {reply(res,400,{error:'Escolha um formato de saída.'}); return true}
   const effect=url.searchParams.get('effect')||'normal'
   if(!isMediaEffect(effect)){reply(res,400,{error:'Escolha um efeito válido.'});return true}
+  const look=url.searchParams.get('look')||'normal'
+  if(!isMediaLook(look)){reply(res,400,{error:'Escolha uma aparência válida.'});return true}
   if(preview&&mode==='static'){reply(res,400,{error:'Escolha uma animação para reproduzir o trecho.'});return true}
   const framingValue=url.searchParams.get('fit')||'contain'
   if(!['contain','cover'].includes(framingValue)) {reply(res,400,{error:'Escolha como enquadrar a mídia.'}); return true}
@@ -102,12 +104,15 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
   let crop:CropRegion|undefined
   const cropValue=url.searchParams.get('crop')
   if(cropValue){
-    const parts=cropValue.split(',').map(Number)
-    if(parts.length!==3||parts.some(value=>!Number.isFinite(value))||parts[0]<0||parts[0]>1||
-      parts[1]<0||parts[1]>1||parts[2]<0.05||parts[2]>1){
+    const raw=cropValue.split(',')
+    const parts=raw.map(Number)
+    if(![3,4].includes(parts.length)||raw.some(value=>!value.trim())||parts.some(value=>!Number.isFinite(value))||
+      parts[0]<0||parts[0]>1||parts[1]<0||parts[1]>1||parts.slice(2).some(value=>value<(parts.length===3?0.05:0.001)||value>1)||
+      (parts.length===4&&(parts[0]+parts[2]>1.000001||parts[1]+parts[3]>1.000001))){
       reply(res,400,{error:'Ajuste o recorte antes de criar a figurinha.'});return true
     }
-    crop={x:parts[0],y:parts[1],size:parts[2]}
+    crop=parts.length===3?{x:parts[0],y:parts[1],size:parts[2]}:
+      {x:parts[0],y:parts[1],width:parts[2],height:parts[3]}
   }
   const start=Number(url.searchParams.get('start')||0)
   let wallet=walletFromRequest(req)
@@ -187,13 +192,13 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     const onProgress=(stage:string)=>{if(job)job.stage=stage}
     let outputs
     if(preview){
-      outputs=await convertMedia(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,quick:true,preview:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+      outputs=await convertMedia(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,look,quick:true,preview:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
     }else if(mode==='sound') {
-      const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,quick:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+      const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,look,quick:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
       outputs=sticker
       if(!outputs.some(item=>item.type==='audio')) throw Error('Não encontramos som no vídeo. Escolha uma faixa de áudio para continuar.')
     } else {
-      outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,quick:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+      outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,look,quick:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
     }
     const outputDuration=(outputs.find(item=>item.type==='sticker')?.duration??Number(duration))||5
     const qualityAdjusted=outputs.some(item=>item.qualityAdjusted)

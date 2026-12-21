@@ -42,6 +42,8 @@ let rotation=0;
 let cropRegion=null;
 let cropActive=false;
 let cropDrag=null;
+let cropRatio='free';
+let selectedLook='normal';
 let redemptionTimer;
 let redemptionVersion=0;
 let selectedEffect='normal';
@@ -152,17 +154,30 @@ function sourceDimensions(){
   return {width:photoPreview.naturalWidth,height:photoPreview.naturalHeight};
 }
 
+const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 function currentCrop(){
   const {width,height}=sourceDimensions();
   if(!width||!height)return null;
   if(!cropRegion){
     const side=Math.min(width,height);
-    cropRegion={x:(width-side)/(2*width),y:(height-side)/(2*height),size:1};
+    cropRegion={x:(width-side)/(2*width),y:(height-side)/(2*height),width:side/width,height:side/height};
   }
-  const side=cropRegion.size*Math.min(width,height);
-  cropRegion.x=Math.max(0,Math.min(1-side/width,cropRegion.x));
-  cropRegion.y=Math.max(0,Math.min(1-side/height,cropRegion.y));
   return cropRegion;
+}
+
+function syncCropFields(crop,width,height){
+  const values={x:Math.round(crop.x*width),y:Math.round(crop.y*height),
+    width:Math.round(crop.width*width),height:Math.round(crop.height*height)};
+  for(const [key,value] of Object.entries(values)){
+    const field=document.getElementById('crop-'+key);
+    if(document.activeElement!==field)field.value=String(value);
+  }
+  document.getElementById('crop-status').textContent=cropActive
+    ?`Recorte · ${values.width} × ${values.height} px${fitMode==='cover'?' · bordas cortadas':''}`:'Recorte central · arraste para ajustar';
+  document.querySelectorAll('[data-crop-ratio]').forEach(button=>{
+    const active=button.dataset.cropRatio===cropRatio;
+    button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));
+  });
 }
 
 function updateCropSelection(){
@@ -173,22 +188,19 @@ function updateCropSelection(){
   cropSelection.hidden=hidden;
   if(hidden)return;
   const crop=currentCrop();
-  if(!crop)return;
   const bounds=mediaLayer.getBoundingClientRect();
   const scale=Math.min(bounds.width/width,bounds.height/height);
   const imageWidth=width*scale,imageHeight=height*scale;
-  const side=crop.size*Math.min(width,height)*scale;
   cropSelection.style.left=`${(bounds.width-imageWidth)/2+crop.x*width*scale}px`;
   cropSelection.style.top=`${(bounds.height-imageHeight)/2+crop.y*height*scale}px`;
-  cropSelection.style.width=`${side}px`;
-  cropSelection.style.height=`${side}px`;
-  document.getElementById('crop-status').textContent=cropActive
-    ?`Recorte selecionado · ${Math.round(crop.size*100)}% da largura menor`:'Recorte central · arraste para ajustar';
+  cropSelection.style.width=`${crop.width*imageWidth}px`;
+  cropSelection.style.height=`${crop.height*imageHeight}px`;
+  syncCropFields(crop,width,height);
 }
 
 function cropQueryValue(){
   const crop=currentCrop();
-  return crop?`${crop.x.toFixed(6)},${crop.y.toFixed(6)},${crop.size.toFixed(6)}`:'';
+  return crop?[crop.x,crop.y,crop.width,crop.height].map(value=>value.toFixed(6)).join(','):'';
 }
 
 function sourcePointerDelta(dx,dy){
@@ -210,7 +222,7 @@ function markCropChanged(){
 function clearPreview() {
   invalidateClipPreview();
   timelineVersion++;
-  selectedEffect='normal';
+  selectedEffect='normal';selectedLook='normal';updateLooks();
   document.getElementById('clip-start').value='0';
   document.getElementById('clip-duration').max=window.figurariaHasAccess?'20':'10';
   document.getElementById('clip-duration').value='5';
@@ -362,7 +374,7 @@ async function playClipPreview(){
   button.disabled=true;button.textContent='Preparando prévia…';previewStatus('Aplicando o recorte e o efeito escolhido…');
   try{
     const params=new URLSearchParams({mode:selectedMode,fit:fitMode,start:document.getElementById('clip-start').value,
-      duration:document.getElementById('clip-duration').value,effect:selectedEffect});
+      duration:document.getElementById('clip-duration').value,effect:selectedEffect,look:selectedLook});
     if(cropActive)params.set('crop',cropQueryValue());
     const form=new FormData();form.append('media',selectedFile);
     if(selectedAudio&&selectedMode==='sound')form.append('audio',selectedAudio);
@@ -390,6 +402,18 @@ processedPreview.addEventListener('pause',()=>{setPlaybackButton(document.getEle
 document.querySelectorAll('[data-effect]').forEach(button=>button.addEventListener('click',()=>{
   if(button.disabled)return;
   selectedEffect=button.dataset.effect;updateEffects();updateClipControls();invalidateClipPreview();seekSelection();results.hidden=true;
+}));
+
+const lookFilters={normal:'none',mono:'grayscale(1)',vivid:'saturate(1.35)',warm:'sepia(0.12) saturate(1.12)'};
+function updateLooks(){
+  document.querySelectorAll('[data-look]').forEach(button=>{
+    const active=button.dataset.look===selectedLook;
+    button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));
+  });
+  for(const media of [photoPreview,videoPreview])media.style.filter=lookFilters[selectedLook];
+}
+document.querySelectorAll('[data-look]').forEach(button=>button.addEventListener('click',()=>{
+  selectedLook=button.dataset.look;updateLooks();invalidateClipPreview();seekSelection();results.hidden=true;
 }));
 
 function updatePreview() {
@@ -458,7 +482,7 @@ function setFile(file) {
   fitMode='contain';
   shape='square';
   rotation=0;
-  cropRegion=null;cropActive=false;
+  cropRegion=null;cropActive=false;cropRatio='free';
   photoTools.hidden=!isPhoto(file);
   editor.hidden=false;
   results.hidden=true;
@@ -559,55 +583,113 @@ document.getElementById('rotate').addEventListener('click',()=>{
   results.hidden=true;
 });
 
-cropSelection.addEventListener('pointerdown',event=>{
-  const {width,height}=sourceDimensions(),crop=currentCrop();
-  if(!crop||!width||!height)return;
-  const bounds=mediaLayer.getBoundingClientRect();
+// Crop coordinates are always expressed in the unrotated source image.
+function cropSourcePoint(clientX,clientY){
+  const {width,height}=sourceDimensions(),bounds=mediaLayer.getBoundingClientRect();
   const scale=Math.min(bounds.width/width,bounds.height/height);
+  const delta=sourcePointerDelta(clientX-(bounds.left+bounds.width/2),clientY-(bounds.top+bounds.height/2));
+  return {x:clamp(width/2+delta.x/scale,0,width),y:clamp(height/2+delta.y/scale,0,height)};
+}
+function setPixelCrop(x,y,w,h,width,height){
+  const minW=Math.min(width,Math.max(2,Math.ceil(width*0.001)));
+  const minH=Math.min(height,Math.max(2,Math.ceil(height*0.001)));
+  w=clamp(w,minW,width);h=clamp(h,minH,height);
+  x=clamp(x,0,width-w);y=clamp(y,0,height-h);
+  cropRegion={x:x/width,y:y/height,width:w/width,height:h/height};
+  markCropChanged();
+}
+mediaLayer.addEventListener('pointerdown',event=>{
+  const {width,height}=sourceDimensions(),crop=currentCrop();
+  if(cropSelection.hidden||!crop||!width||!height||event.button!==0)return;
   const handle=event.target.closest('[data-crop-handle]');
-  cropDrag={x:event.clientX,y:event.clientY,pointerId:event.pointerId,region:{...crop},width,height,scale,
-    mode:handle?'resize':'move',handle:handle?.dataset.cropHandle||'se'};
-  cropSelection.setPointerCapture(event.pointerId);
+  const inside=Boolean(event.target.closest('#crop-selection'));
+  cropDrag={id:event.pointerId,point:cropSourcePoint(event.clientX,event.clientY),width,height,
+    region:{x:crop.x*width,y:crop.y*height,w:crop.width*width,h:crop.height*height},
+    mode:handle?'resize':inside?'move':'draw',handle:handle?.dataset.cropHandle};
+  mediaLayer.setPointerCapture(event.pointerId);
   event.preventDefault();
 });
-cropSelection.addEventListener('pointermove',event=>{
-  if(!cropDrag||event.pointerId!==cropDrag.pointerId)return;
-  const sourceDelta=sourcePointerDelta(event.clientX-cropDrag.x,event.clientY-cropDrag.y);
-  const dx=sourceDelta.x/cropDrag.scale,dy=sourceDelta.y/cropDrag.scale;
-  const {width,height,region,mode,handle}=cropDrag,shortSide=Math.min(width,height);
-  let side=region.size*shortSide,x=region.x*width,y=region.y*height;
+mediaLayer.addEventListener('pointermove',event=>{
+  if(!cropDrag||event.pointerId!==cropDrag.id)return;
+  const {width,height,region,point,mode,handle}=cropDrag;
+  const next=cropSourcePoint(event.clientX,event.clientY);
+  const dx=next.x-point.x,dy=next.y-point.y;
+  let {x,y,w,h}=region;
+  const minW=Math.min(width,Math.max(2,Math.ceil(width*0.001)));
+  const minH=Math.min(height,Math.max(2,Math.ceil(height*0.001)));
   if(mode==='move'){
-    x=Math.max(0,Math.min(width-side,x+dx));
-    y=Math.max(0,Math.min(height-side,y+dy));
+    x=clamp(x+dx,0,width-w);y=clamp(y+dy,0,height-h);
+  }else if(mode==='draw'){
+    if(Math.abs(dx)+Math.abs(dy)<3)return;
+    x=Math.min(point.x,next.x);y=Math.min(point.y,next.y);
+    w=Math.max(minW,Math.abs(dx));h=Math.max(minH,Math.abs(dy));
+    if(cropRatio!=='free'){
+      const ratio=Number(cropRatio);
+      h=Math.max(minH,w/ratio);
+      if(h>height){h=height;w=h*ratio;}
+      if(w>width){w=width;h=w/ratio;}
+    }
   }else{
-    const signX=handle.endsWith('e')?1:-1,signY=handle.startsWith('s')?1:-1;
-    const delta=(dx*signX+dy*signY)/2;
-    const nextSide=Math.max(shortSide*0.05,Math.min(shortSide,side+delta));
-    if(signX<0)x+=side-nextSide;
-    if(signY<0)y+=side-nextSide;
-    side=nextSide;
-    x=Math.max(0,Math.min(width-side,x));y=Math.max(0,Math.min(height-side,y));
+    let left=x,top=y,right=x+w,bottom=y+h;
+    if(handle.endsWith('w'))left=clamp(left+dx,0,right-minW);
+    else right=clamp(right+dx,left+minW,width);
+    if(handle.startsWith('n'))top=clamp(top+dy,0,bottom-minH);
+    else bottom=clamp(bottom+dy,top+minH,height);
+    w=right-left;h=bottom-top;
+    if(cropRatio!=='free'){
+      const ratio=Number(cropRatio),anchorX=handle.endsWith('w')?right:left;
+      const anchorY=handle.startsWith('n')?bottom:top;
+      const maxW=handle.endsWith('w')?anchorX:width-anchorX;
+      const maxH=handle.startsWith('n')?anchorY:height-anchorY;
+      w=clamp(w,Math.min(maxW,minW),Math.min(maxW,maxH*ratio));
+      h=w/ratio;
+      x=handle.endsWith('w')?anchorX-w:anchorX;
+      y=handle.startsWith('n')?anchorY-h:anchorY;
+    }else{x=left;y=top;}
   }
-  cropRegion={x:x/width,y:y/height,size:side/shortSide};
-  markCropChanged();
+  setPixelCrop(x,y,w,h,width,height);
 });
-cropSelection.addEventListener('pointerup',()=>{cropDrag=null;});
-cropSelection.addEventListener('pointercancel',()=>{cropDrag=null;});
+for(const type of ['pointerup','pointercancel','lostpointercapture']){
+  mediaLayer.addEventListener(type,()=>{cropDrag=null;});
+}
 cropSelection.addEventListener('keydown',event=>{
   if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
   const {width,height}=sourceDimensions(),crop=currentCrop();
-  if(!crop||!width||!height)return;
+  if(!crop)return;
   event.preventDefault();
-  const amount=Math.min(width,height)*(event.shiftKey?0.05:0.01);
+  const amount=event.shiftKey?10:1;
   const dx=event.key==='ArrowLeft'?-amount:event.key==='ArrowRight'?amount:0;
   const dy=event.key==='ArrowUp'?-amount:event.key==='ArrowDown'?amount:0;
-  const side=crop.size*Math.min(width,height);
-  cropRegion={...crop,x:Math.max(0,Math.min(1-side/width,crop.x+dx/width)),
-    y:Math.max(0,Math.min(1-side/height,crop.y+dy/height))};
-  markCropChanged();
+  setPixelCrop(crop.x*width+dx,crop.y*height+dy,crop.width*width,crop.height*height,width,height);
 });
+document.querySelectorAll('[data-crop-ratio]').forEach(button=>button.addEventListener('click',()=>{
+  cropRatio=button.dataset.cropRatio;
+  const {width,height}=sourceDimensions(),crop=currentCrop();
+  if(!crop)return;
+  if(cropRatio==='free'){updateCropSelection();return;}
+  const ratio=Number(cropRatio);
+  let w=Math.min(crop.width*width,crop.height*height*ratio),h=w/ratio;
+  const cx=(crop.x+crop.width/2)*width,cy=(crop.y+crop.height/2)*height;
+  setPixelCrop(cx-w/2,cy-h/2,w,h,width,height);
+}));
+document.getElementById('crop-full').addEventListener('click',()=>{
+  const {width,height}=sourceDimensions();if(!width||!height)return;
+  cropRatio='free';setPixelCrop(0,0,width,height,width,height);
+});
+for(const key of ['x','y','width','height']){
+  document.getElementById('crop-'+key).addEventListener('change',event=>{
+    const {width,height}=sourceDimensions(),crop=currentCrop();
+    if(!crop)return;
+    const values={x:crop.x*width,y:crop.y*height,width:crop.width*width,height:crop.height*height};
+    const value=Number(event.target.value);
+    if(!Number.isFinite(value)){syncCropFields(crop,width,height);return;}
+    values[key]=value;cropRatio='free';
+    setPixelCrop(values.x,values.y,values.width,values.height,width,height);
+    event.target.value=String(Math.round(cropRegion[key]*({x:width,y:height,width,height}[key])));
+  });
+}
 document.getElementById('reset-crop').addEventListener('click',()=>{
-  cropRegion=null;cropActive=false;updatePreview();invalidateClipPreview();results.hidden=true;
+  cropRegion=null;cropActive=false;cropRatio='free';updatePreview();invalidateClipPreview();results.hidden=true;
 });
 
 function roundedPath(ctx,x,y,size,radius) {
@@ -651,10 +733,12 @@ async function editedPhoto(file) {
   const angle=rotation*Math.PI/180;
   const crop=cropActive?currentCrop():null;
   if(crop){
-    const side=crop.size*Math.min(image.naturalWidth,image.naturalHeight);
+    const sw=crop.width*image.naturalWidth,sh=crop.height*image.naturalHeight;
+    const scale=fitMode==='cover'?Math.max(512/sw,512/sh):Math.min(512/sw,512/sh);
     ctx.translate(256,256);
     ctx.rotate(angle);
-    ctx.drawImage(image,crop.x*image.naturalWidth,crop.y*image.naturalHeight,side,side,-256,-256,512,512);
+    ctx.drawImage(image,crop.x*image.naturalWidth,crop.y*image.naturalHeight,sw,sh,
+      -sw*scale/2,-sh*scale/2,sw*scale,sh*scale);
     ctx.restore();
     const croppedBlob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error('Não foi possível preparar a foto.')),'image/png'));
     return new File([croppedBlob],'figuraria-editada.png',{type:'image/png'});
@@ -948,7 +1032,7 @@ createButton.addEventListener('click',async()=>{
     const upload=isPhoto(sourceFile)?await editedPhoto(sourceFile):sourceFile;
     const params=new URLSearchParams({mode:sourceMode,fit:fitMode,
       start:sourceFile.type.startsWith('video/')?document.getElementById('clip-start').value:'0',
-      duration:document.getElementById('clip-duration').value,effect:selectedEffect});
+      duration:document.getElementById('clip-duration').value,effect:selectedEffect,look:selectedLook});
     if(cropActive&&!isPhoto(sourceFile))params.set('crop',cropQueryValue());
     let body=upload;
     const headers={'Content-Type':upload.type||sourceFile.type};

@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import {isMediaEffect,mediaEffects,type MediaEffect} from './effects.ts'
+import {isMediaEffect,mediaEffects,isMediaLook,mediaLooks,type MediaEffect,type MediaLook} from './effects.ts'
 
 const execute = promisify(execFile)
 const maxInput = 16 * 1024 * 1024
@@ -15,7 +15,7 @@ const maxAudio = 1_000_000
 
 export type AudioMode = 'silent' | 'separate' | 'video'
 export type MediaOutput = { type: 'sticker' | 'audio' | 'video', mime: string, bytes: Buffer, duration?: number, qualityAdjusted?: boolean }
-export type CropRegion={x:number,y:number,size:number}
+export type CropRegion={x:number,y:number,size:number}|{x:number,y:number,width:number,height:number}
 type Stream = { codec_type: string, width?: number, height?: number, avg_frame_rate?:string, r_frame_rate?:string, disposition?: { attached_pic?: number } }
 type Format = { demuxer: string, animated: boolean, duration?: number }
 class MediaError extends Error {}
@@ -100,11 +100,24 @@ async function artifact(file: string, type: MediaOutput['type'], mime: string, l
 const contain = 'scale=512:512:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1'
 const cover = 'scale=512:512:force_original_aspect_ratio=increase:force_divisible_by=2,crop=512:512,setsar=1'
 
-function cropFilter(crop:CropRegion,width:number,height:number,target=512,scaleFlags='lanczos'){
-  const side=Math.max(2,Math.min(Math.min(width,height),Math.round(crop.size*Math.min(width,height))))
-  const x=Math.max(0,Math.min(width-side,Math.round(crop.x*width)))
-  const y=Math.max(0,Math.min(height-side,Math.round(crop.y*height)))
-  return `crop=${side}:${side}:${x}:${y},scale=${target}:${target}:flags=${scaleFlags},setsar=1`
+function cropFilter(crop:CropRegion,width:number,height:number,target=512,scaleFlags='lanczos',framing:'contain'|'cover'='contain'){
+  if('size' in crop){
+    const side=Math.max(2,Math.min(Math.min(width,height),Math.round(crop.size*Math.min(width,height))))
+    const x=Math.max(0,Math.min(width-side,Math.round(crop.x*width)))
+    const y=Math.max(0,Math.min(height-side,Math.round(crop.y*height)))
+    return `crop=${side}:${side}:${x}:${y},scale=${target}:${target}:flags=${scaleFlags},setsar=1`
+  }
+  const w=Math.min(width,Math.max(2,Math.round(crop.width*width)))
+  const h=Math.min(height,Math.max(2,Math.round(crop.height*height)))
+  const x=Math.max(0,Math.min(width-w,Math.round(crop.x*width)))
+  const y=Math.max(0,Math.min(height-h,Math.round(crop.y*height)))
+  if(framing==='cover'){
+    const side=Math.min(w,h)
+    return `crop=${side}:${side}:${x+Math.floor((w-side)/2)}:${y+Math.floor((h-side)/2)}:exact=1,scale=${target}:${target}:flags=${scaleFlags},setsar=1`
+  }
+  const scale=target/Math.max(w,h)
+  const sw=Math.max(2,Math.round(w*scale/2)*2),sh=Math.max(2,Math.round(h*scale/2)*2)
+  return `crop=${w}:${h}:${x}:${y}:exact=1,scale=${sw}:${sh}:flags=${scaleFlags},setsar=1`
 }
 
 // libwebp folds identical frames into a still. Keep the animation container for
@@ -430,7 +443,7 @@ async function convertMediaImpl(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',
   externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
-  options:{effect?:MediaEffect,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,quick?:boolean,singleLongSound?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
+  options:{effect?:MediaEffect,look?:MediaLook,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,quick?:boolean,singleLongSound?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
 ): Promise<MediaOutput[]> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > maxInput) {
     throw new MediaError('Envie um arquivo de mídia de até 16 MiB.')
@@ -439,6 +452,9 @@ async function convertMediaImpl(
   const effect=options.effect??'normal'
   if(!isMediaEffect(effect))throw new MediaError('Escolha um efeito de vídeo válido.')
   const modifier=mediaEffects[effect]
+  const look=options.look??'normal'
+  if(!isMediaLook(look))throw new MediaError('Escolha uma aparência válida.')
+  const lookFilter=mediaLooks[look].filter
   const quickProfile=options.quick===true
   const fastProfile=options.fast===true||quickProfile
   const singleLongSound = options.singleLongSound === true && audioMode === 'separate' && !externalAudio
@@ -483,9 +499,13 @@ async function convertMediaImpl(
       throw new MediaError('O arquivo precisa ter uma imagem ou vídeo com dimensões válidas.')
     }
     const crop=options.crop
-    if(crop&&(!Number.isFinite(crop.x)||!Number.isFinite(crop.y)||!Number.isFinite(crop.size)||
-      crop.x<0||crop.x>1||crop.y<0||crop.y>1||crop.size<0.05||crop.size>1)){
-      throw new MediaError('Ajuste o recorte antes de criar a figurinha.')
+    if(crop){
+      const dimensions='size' in crop?[crop.size]:[crop.width,crop.height]
+      if(!Number.isFinite(crop.x)||!Number.isFinite(crop.y)||crop.x<0||crop.x>1||crop.y<0||crop.y>1||
+        dimensions.some(value=>!Number.isFinite(value)||value<('size' in crop?0.05:0.001)||value>1)||
+        (!('size' in crop)&&(crop.x+crop.width>1.000001||crop.y+crop.height>1.000001))){
+        throw new MediaError('Ajuste o recorte antes de criar a figurinha.')
+      }
     }
     let audioInput: string[] = []
     if (externalAudio) {
@@ -506,7 +526,8 @@ async function convertMediaImpl(
       '-nostdin', '-y', '-filter_threads', quickProfile?'2':'1', '-xerror', ...inputOptions.map((value,index)=>inputOptions[index-1]==='-ss'?String(seekStart):value), ...audioInput,
       '-t', String(clipLength), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', ...args,
     ], attemptDeadline)
-    const frameFit = crop?cropFilter(crop,width,height):framing === 'cover' ? cover : contain
+    const frameFit = crop?cropFilter(crop,width,height,512,'lanczos',framing):framing === 'cover' ? cover : contain
+    const previewFrameFit=frameFit+(lookFilter?','+lookFilter:'')+(crop&&!('size' in crop)?',format=bgra,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black':'')
     const timing=modifier.speed===1?'':`setpts=(PTS-STARTPTS)/${modifier.speed},`
     const audioFilter=modifier.audio+',apad'
 
@@ -522,7 +543,7 @@ async function convertMediaImpl(
       let videoTimedOut=false
       for(const [fps,crf,preset] of videoSettings){
         try{
-          await encode(['-map', '0:' + index, ...(includeAudio?audioMap:['-an']), '-vf', timing+'fps='+fps+',' + frameFit, '-c:v', 'libx264',
+          await encode(['-map', '0:' + index, ...(includeAudio?audioMap:['-an']), '-vf', timing+'fps='+fps+',' + previewFrameFit, '-c:v', 'libx264',
             '-threads', '2', '-preset', preset, '-profile:v', 'baseline', '-bf', '0',
             '-pix_fmt', 'yuv420p', '-crf', String(crf), '-maxrate', '1800k',
             '-bufsize', '3600k', ...(includeAudio?['-c:a','aac','-ac','1','-ar','48000','-b:a','64k','-af',audioFilter]:[]),
@@ -556,7 +577,7 @@ async function convertMediaImpl(
     const stickerFilter = (fps: number, detail: number) => {
       const scaleFlags=quickProfile&&detail<512?'bilinear':'lanczos'
       const fastFrameFit=animatedSticker
-        ? crop?cropFilter(crop,width,height,detail,scaleFlags)
+        ? crop?cropFilter(crop,width,height,detail,scaleFlags,framing)
           : framing==='cover'
             ? `scale=${detail}:${detail}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=${scaleFlags},crop=${detail}:${detail},setsar=1`
             : `scale=${detail}:${detail}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=${scaleFlags},setsar=1`
@@ -565,7 +586,7 @@ async function convertMediaImpl(
       // transparent black can introduce thin dark edges in the animation.
       const upscale=detail<512&&animatedSticker?`,scale=round(iw*512/${detail}):round(ih*512/${detail}):flags=${scaleFlags}`
         :detail<512?`,scale=round(iw*${detail}/512):round(ih*${detail}/512):flags=area,scale=round(iw*512/${detail}):round(ih*512/${detail}):flags=lanczos`:''
-      return (animatedSticker ? timing+'fps=' + fps + ':round=near:eof_action=pass,' : '') + fastFrameFit +
+      return (animatedSticker ? timing+'fps=' + fps + ':round=near:eof_action=pass,' : '') + fastFrameFit + (lookFilter?','+lookFilter:'') +
         (animatedSticker?'':',format=bgra') + upscale +
         `,format=bgra,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0`
     }

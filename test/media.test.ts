@@ -224,3 +224,65 @@ test('efeito rápido do site respeita a duração selecionada',async()=>{
   assert.ok(duration>=2700,String(duration))
   assert.ok(Math.abs((result.duration||0)-4/1.4)<0.01)
 })
+
+
+test('recorte livre preserva a área escolhida e as proporções',async()=>{
+  const pixels=Buffer.alloc(80*40*3)
+  for(let y=0;y<40;y++)for(let x=0;x<80;x++){
+    const i=(y*80+x)*3
+    pixels[i]=x<40?255:0
+    pixels[i+2]=x>=40?255:0
+  }
+  const input=execFileSync(ffmpeg,['-v','error','-f','rawvideo','-pix_fmt','rgb24','-s','80x40','-i','pipe:0',
+    '-frames:v','1','-threads','1','-f','image2pipe','-c:v','png','pipe:1'],{input:pixels,windowsHide:true})
+  const [result]=await convertMedia(input,'image/png','silent','static','contain',undefined,0,1,
+    {quick:true,crop:{x:0.5,y:0.25,width:0.5,height:0.5}})
+  const file=join(dir,'rect.webp')
+  await writeFile(file,result.bytes)
+  const rgba=execFileSync(ffmpeg,['-v','error','-i',file,'-pix_fmt','rgba','-f','rawvideo','pipe:1'],
+    {maxBuffer:2_000_000,windowsHide:true})
+  const pixel=(x:number,y:number)=>Array.from(rgba.subarray((y*512+x)*4,(y*512+x)*4+4))
+  assert.equal(pixel(256,80)[3],0)
+  assert.equal(pixel(256,160)[3],255)
+  assert.ok(pixel(256,256)[2]>200&&pixel(256,256)[0]<40)
+  assert.equal(pixel(256,430)[3],0)
+  const [filled]=await convertMedia(input,'image/png','silent','static','cover',undefined,0,1,
+    {quick:true,crop:{x:0.5,y:0.25,width:0.5,height:0.5}})
+  await writeFile(file,filled.bytes)
+  const cover=execFileSync(ffmpeg,['-v','error','-i',file,'-pix_fmt','rgba','-f','rawvideo','pipe:1'],
+    {maxBuffer:2_000_000,windowsHide:true})
+  assert.equal(cover[4*(80*512+256)+3],255)
+})
+
+test('filtro visual opcional funciona com recorte e rejeita regiões inválidas',async()=>{
+  const input=await fixture('look.png',['-frames:v','1'])
+  const [result]=await convertMedia(input,'image/png','silent','static','contain',undefined,0,1,
+    {quick:true,look:'mono',crop:{x:0.1,y:0.1,width:0.6,height:0.7}})
+  const file=join(dir,'mono.webp')
+  await writeFile(file,result.bytes)
+  const rgba=execFileSync(ffmpeg,['-v','error','-i',file,'-pix_fmt','rgba','-f','rawvideo','pipe:1'],
+    {maxBuffer:2_000_000,windowsHide:true})
+  for(let i=0;i<rgba.length;i+=4){
+    if(rgba[i+3]>250)assert.ok(Math.max(rgba[i],rgba[i+1],rgba[i+2])-Math.min(rgba[i],rgba[i+1],rgba[i+2])<12)
+  }
+  await assert.rejects(()=>convertMedia(input,'image/png','silent','static','contain',undefined,0,1,
+    {crop:{x:0.8,y:0,width:0.5,height:1}}),/recorte/)
+})
+
+
+test('prévia e animação usam o recorte retangular e os filtros visuais',async()=>{
+  const input=await fixture('looks.mp4',['-t','0.8','-c:v','libx264'])
+  for(const look of ['mono','vivid','warm'] as const){
+    const options={quick:true,look,crop:{x:0.25,y:0,width:0.75,height:0.5},deadlineAt:Date.now()+60_000}
+    const [preview]=await convertMedia(input,'video/mp4','silent','source','contain',undefined,0,0.8,
+      {...options,preview:true})
+    assert.equal(preview.type,'video')
+    const file=join(dir,'preview-'+look+'.mp4')
+    await writeFile(file,preview.bytes)
+    const dimensions=execFileSync(ffprobe,['-v','error','-select_streams','v:0','-show_entries',
+      'stream=width,height','-of','csv=p=0',file],{windowsHide:true}).toString().trim()
+    assert.equal(dimensions,'512,512')
+    const [sticker]=await convertMedia(input,'video/mp4','silent','source','contain',undefined,0,0.8,options)
+    checkAnimation(sticker.bytes,1000,2)
+  }
+})

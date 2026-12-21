@@ -197,3 +197,16 @@ body.has-free-trial-recovery{padding-bottom:calc(175px + env(safe-area-inset-bot
   .brand-lockup { gap: 6px; font-size: 19px; }
   .brand-lockup img.brand-mascot { width: 31px; height: 31px; }
 }
+
+
+/* Free crop controls and visual filters */
+.media-layer{touch-action:none}
+.crop-selection{background-image:linear-gradient(to right,transparent 33.2%,#ffffff70 33.2%,#ffffff70 33.6%,transparent 33.6%,transparent 66.3%,#ffffff70 66.3%,#ffffff70 66.7%,transparent 66.7%),linear-gradient(to bottom,transparent 33.2%,#ffffff70 33.2%,#ffffff70 33.6%,transparent 33.6%,transparent 66.3%,#ffffff70 66.3%,#ffffff70 66.7%,transparent 66.7%)}
+.crop-selection:focus-visible,.crop-handle:focus-visible,.crop-tools button:focus-visible,.crop-fields input:focus-visible{outline:2px solid #b8ffcf;outline-offset:3px}
+.crop-tools .crop-presets{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:6px}
+.crop-presets button{min-height:34px;padding:5px 9px;border:1px solid #46634d;border-radius:7px;background:#203327;color:#d9efdf;font:inherit;font-size:11px;cursor:pointer}
+.crop-presets button.active{background:#a8efbc;color:#102317;border-color:#a8efbc}
+.crop-tools .crop-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.crop-fields label{display:grid;gap:4px;font-size:10px;color:#c5d8cc}
+.crop-fields input{width:100%;min-width:0;min-height:34px;border:1px solid #46634d;border-radius:6px;background:#101b14;color:#e7f8ec;padding:4px 6px;font:inherit;font-size:12px}
+@media(max-width:420px){.crop-tools .crop-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.crop-handle{width:24px;height:24px}.crop-nw{left:-12px;top:-12px}.crop-ne{right:-12px;top:-12px}.crop-sw{left:-12px;bottom:-12px}.crop-se{right:-12px;bottom:-12px}}

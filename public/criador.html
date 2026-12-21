@@ -86,7 +86,20 @@
           </div>
           <p class="preview-caption" id="preview-caption">Escolha uma mídia para começar.</p>
           <div class="crop-tools" id="crop-tools" hidden>
-            <p>Arraste o quadro para escolher a área. Use os cantos para aproximar ou afastar.</p>
+            <p>Arraste sobre a mídia para criar uma seleção. Mova o quadro ou ajuste cada canto. Em Mostrar tudo, toda a seleção é preservada.</p>
+            <div class="crop-presets" role="group" aria-label="Proporção do recorte">
+              <button type="button" data-crop-ratio="free" aria-pressed="true">Livre</button>
+              <button type="button" data-crop-ratio="1" aria-pressed="false">1:1</button>
+              <button type="button" data-crop-ratio="0.5625" aria-pressed="false">9:16</button>
+              <button type="button" data-crop-ratio="1.7777778" aria-pressed="false">16:9</button>
+              <button type="button" id="crop-full">Imagem inteira</button>
+            </div>
+            <div class="crop-fields" role="group" aria-label="Recorte em pixels">
+              <label>Esquerda <input id="crop-x" type="number" min="0" step="1" inputmode="numeric"></label>
+              <label>Topo <input id="crop-y" type="number" min="0" step="1" inputmode="numeric"></label>
+              <label>Largura <input id="crop-width" type="number" min="1" step="1" inputmode="numeric"></label>
+              <label>Altura <input id="crop-height" type="number" min="1" step="1" inputmode="numeric"></label>
+            </div>
             <div><output id="crop-status" aria-live="polite">Recorte central</output><button class="reset-button" id="reset-crop" type="button">Redefinir</button></div>
           </div>
           <p id="preview-selection" class="preview-selection" hidden></p>
@@ -137,8 +150,17 @@
             </div>
           </section>
 
+          <section class="control-section look-section" id="look-controls">
+            <div class="control-title"><span class="step-mark small">03</span><div><h3>Aparência</h3><p>Escolha um filtro visual para a figurinha.</p></div></div>
+            <div class="effect-buttons" role="group" aria-label="Filtro visual">
+              <button type="button" class="effect-button active" data-look="normal" aria-pressed="true">Original</button>
+              <button type="button" class="effect-button" data-look="mono" aria-pressed="false">Preto e branco</button>
+              <button type="button" class="effect-button" data-look="vivid" aria-pressed="false">Cores vivas</button>
+              <button type="button" class="effect-button" data-look="warm" aria-pressed="false">Quente</button>
+            </div>
+          </section>
           <section class="control-section framing-section" id="framing-controls">
-            <div class="control-title"><span class="step-mark small">03</span><div><h3>Enquadramento</h3><p>Você decide o que fica dentro.</p></div></div>
+            <div class="control-title"><span class="step-mark small">04</span><div><h3>Enquadramento</h3><p>Você decide o que fica dentro.</p></div></div>
             <div class="segmented" role="group" aria-label="Enquadramento">
               <button type="button" class="segment active" data-fit="contain" aria-pressed="true"><span class="fit-icon fit-all" aria-hidden="true"></span><span><b>Mostrar tudo</b><small>Sem cortar</small></span></button>
               <button type="button" class="segment" data-fit="cover" aria-pressed="false"><span class="fit-icon fit-fill" aria-hidden="true"></span><span><b>Preencher</b><small>Cortar bordas</small></span></button>
@@ -146,7 +168,7 @@
           </section>
 
           <section class="control-section photo-tools" id="photo-tools" hidden>
-            <div class="control-title"><span class="step-mark small">04</span><div><h3>Acabamento</h3><p>Toque numa forma para aplicar.</p></div></div>
+            <div class="control-title"><span class="step-mark small">05</span><div><h3>Acabamento</h3><p>Toque numa forma para aplicar.</p></div></div>
             <div class="shape-row" role="group" aria-label="Formato da borda">
               <button class="shape-option active" type="button" data-shape="square" aria-pressed="true"><span class="shape-swatch shape-square" aria-hidden="true"></span><span>Quadrada</span></button>
               <button class="shape-option" type="button" data-shape="rounded" aria-pressed="false"><span class="shape-swatch shape-rounded" aria-hidden="true"></span><span>Arredondada</span></button>

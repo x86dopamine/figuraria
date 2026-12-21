@@ -32,19 +32,22 @@ function fixture(allowed=true,paid=false,somOnly=false){
 }
 const video=(id='caption',jid=own)=>({key:{id,fromMe:true,remoteJid:jid},message:{videoMessage:{caption:'.som',mimetype:'video/mp4',fileLength:5}},messageTimestamp:stamp()})
 
-test('modo somente som silencia outros comandos e exige acesso VIP ou autorizado',async()=>{
+test('modo silencioso preserva respostas solicitadas por usuários autorizados',async()=>{
   const f=fixture(true,false,true)
   await f.commands.handle(msg('static','.estatica'),own,phone,true,[own])
-  assert.equal(f.texts.length,0)
+  assert.match(f.texts[0],/Envie/)
   await f.commands.handle(video(),own,phone,true,[own])
-  assert.match(f.texts[0],/1 a 20 segundos/)
+  assert.match(f.texts.at(-1)!,/1 a 20 segundos/)
   await f.commands.handle(msg('time','5'),own,phone,true,[own])
   assert.equal(f.sends.length,1)
-  const unpaid=fixture(false,false,true),pack=fixture(false,true,true)
-  for(const other of [unpaid,pack]){
+  const unpaid=fixture(false,false,true)
+  for(const other of [unpaid]){
     await other.commands.handle({...video(),key:{id:'other',fromMe:false,remoteJid:peer}},peer,'5511888888888',true,[own])
     assert.equal(other.texts.length,0);assert.equal(other.sends.length,0)
   }
+  const pack=fixture(false,true,true)
+  await pack.commands.handle({...video(),key:{id:'paid',fromMe:false,remoteJid:peer}},peer,'5511888888888',true,[own])
+  assert.match(pack.texts[0],/1 a 20 segundos/)
 })
 
 test('aceita variações de comandos e durações sem interpretar frases comuns',()=>{

@@ -172,12 +172,6 @@ export class WhatsAppStickerCommands{
     const text=messageText(message),match=stickerCommand(text)
     const key=jid+'\0'+(trustedNewsletterAdmin?'channel-admin':phone),pending=this.pending.get(key)
     if(!match&&!pending)return false
-    if(this.dependencies.somOnly?.()){
-      // Only an authorized phone may start or finish a sound request in this mode.
-      if(trustedNewsletterAdmin||(!match&&pending?.command!=='som')||(match&&match!=='som'&&match!=='cancelar'))return true
-      if(match==='cancelar'&&pending?.command!=='som')return true
-      if(!phone||!await this.dependencies.allowed(phone))return true
-    }
     const ownAccount=!groupSomChat&&!trustedNewsletterAdmin&&isOwnAccountMessage(message,phone,ownJids)
     const unlimited=trustedNewsletterAdmin||await this.dependencies.allowed(phone)
     const paidPackage=!unlimited&&Boolean(await this.dependencies.hasPackage?.(phone))
@@ -364,7 +358,6 @@ export class WhatsAppStickerCommands{
     }
   }
   private async safeText(jid:string,text:string,commandReply=false){
-    if(this.dependencies.somOnly?.()&&!commandReply)return
     try{await this.dependencies.sendText(jid,text,commandReply)}catch(error){this.dependencies.report(error)}
   }
 }

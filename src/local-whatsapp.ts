@@ -19,7 +19,7 @@ import {completeFirstContactWelcome,reserveFirstContactWelcome,releaseFirstConta
 import { WhatsAppSendGuard } from './whatsapp-send-guard.ts'
 import {recordWhatsAppHealth,whatsappHealthSummary} from './whatsapp-health.ts'
 import {delayAutomaticReply,claimPromotionNotice,AutomaticTextDedup,getAutomaticReplyDelayMs,
-  setAutomaticReplyDelaySeconds,loadRemoteReplyDelay,saveRemoteReplyDelay,getSomOnly,setSomOnly,saveRemoteSomOnly} from './whatsapp-notice-policy.ts'
+  setAutomaticReplyDelaySeconds,loadRemoteReplyDelay,saveRemoteReplyDelay,getSomOnly,setSomOnly,saveRemoteSomOnly,isPromotionNotice} from './whatsapp-notice-policy.ts'
 
 const logger={level:'silent',child(){return this},trace(){},debug(){},info(){},warn(){},error(){},fatal(){}}
 // Automatic channel processing was disabled by the owner; keep it off across redeploys.
@@ -382,7 +382,7 @@ export class LocalWhatsApp {
     this.flow=new LocalOrderFlow(this.orders,{
       prepare:order=>this.prepare(order),
       relay:async(jid,content,id)=>{
-        if(getSomOnly()&&(content as any)?.extendedTextMessage)throw Error('Respostas automáticas silenciadas.')
+        if(getSomOnly()&&isPromotionNotice(String((content as any)?.extendedTextMessage?.text||'')))throw Error('Promoções silenciadas.')
         if((content as any)?.extendedTextMessage?.text)await delayAutomaticReply()
         const sock=this.requireSocket()
         try{await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId:id}))}
@@ -441,7 +441,6 @@ export class LocalWhatsApp {
         if(!this.automaticTexts.claim(jid,text))return
         await delayAutomaticReply()
         try{
-        if(getSomOnly()&&!commandReply)return
         const sock=this.requireSocket(),messageId=generateMessageIDV2(sock.user?.id)
         this.stickerCommands.trackOutgoing(messageId)
         if(jid.endsWith('@newsletter')){
@@ -511,7 +510,6 @@ export class LocalWhatsApp {
     return true
   }
   private async handleTikTokLink(sock:Socket,jid:string,phone:string,url:string,ownRequest=false){
-    if(getSomOnly()&&!ownRequest)return
     if(!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid')&&!(ownRequest&&jid.endsWith('@g.us')))return
     if(sock!==this.socket||this.state.state!=='connected'||this.state.paused)return
     if(!phone&&ownRequest)phone=this.state.phone.replace(/\D/g,'')
@@ -519,7 +517,6 @@ export class LocalWhatsApp {
     if(!ownRequest&&!hasCommandUnlimitedAccess(phone,await this.getCommandPhones())&&
       !await caktoStore().hasLifetimeForPhone(phone)&&!await caktoStore().hasPackageForPhone(phone))return
     const sendText=async(text:string)=>{
-      if(getSomOnly())return
       if(sock!==this.socket||this.state.state!=='connected')throw new Error('WhatsApp desconectado antes do envio.')
       const messageId=generateMessageIDV2(sock.user?.id)
       this.stickerCommands.trackOutgoing(messageId)
@@ -633,7 +630,6 @@ export class LocalWhatsApp {
   recoverFreeDeliveryCode(reservationId:string,code:string){return this.orders.recoverFreeDeliveryCode(reservationId,code)}
   hasFreeDeliveryOrder(reservationId:string){return this.orders.hasFreeDeliveryOrder(reservationId)}
   async sendText(phone:string,text:string):Promise<string[]>{
-    if(getSomOnly())throw Error('Mensagens automáticas silenciadas.')
     const normalized=phone.replace(/\D/g,'')
     if(!/^[1-9]\d{7,14}$/.test(normalized))throw Error('Número de WhatsApp inválido.')
     const sock=this.requireSocket()
@@ -1158,7 +1154,6 @@ export class LocalWhatsApp {
           }
         }
         if(jid.endsWith('@newsletter')){
-          if(getSomOnly())continue
           if(this.stickerCommands.isOutgoing(message.key.id))continue
           const sticker=stickerContentOf(message)
           const sentAt=Number(message.messageTimestamp)*1000
@@ -1226,7 +1221,7 @@ export class LocalWhatsApp {
           :undefined
         const incomingText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||content?.videoMessage?.caption||''
         const tiktokUrl=findTikTokUrl(String(incomingText))
-        if(!getSomOnly()&&tiktokUrl&&privateIncoming){
+        if(tiktokUrl&&privateIncoming){
           if(this.claimTikTokRequest(jid,message.key.id)){
             void (firstContact||this.senderPhone(jid,message.key.remoteJidAlt||'')).then(phone=>this.handleTikTokLink(sock,jid,phone,tiktokUrl))
               .catch(error=>console.warn('[TikTok] Não foi possível identificar o remetente do link:',error instanceof Error?error.message:'erro desconhecido'))
@@ -1244,7 +1239,6 @@ export class LocalWhatsApp {
           ).catch(error=>console.warn('[comandos] Falha ao processar uma mensagem:',error instanceof Error?error.message:'erro desconhecido'))
           continue
         }
-        if(getSomOnly())continue
         const text=content?.conversation||content?.extendedTextMessage?.text||''
         // Retired six-character trial codes must not trigger a reply or delivery.
         if(/^[A-HJ-NP-Z0-9]{3}-[A-HJ-NP-Z0-9]{3}$/i.test(String(text).trim()))continue

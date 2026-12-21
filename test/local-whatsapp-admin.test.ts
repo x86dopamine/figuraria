@@ -47,6 +47,19 @@ test('remote operator panel requires login and protects state-changing requests'
     assert.equal(status.statusCode,200)
     assert.equal(JSON.parse(status.body).state,'disconnected')
 
+    const unauthRenew=response()
+    await route(request('POST','/operator/api/free-credit/renew',{phone:'5584999999999'},
+      {origin,'content-type':'application/json'}),unauthRenew,new URL(origin+'/operator/api/free-credit/renew'))
+    assert.equal(unauthRenew.statusCode,401)
+    const invalidRenew=response()
+    await route(request('POST','/operator/api/free-credit/renew',{phone:'abc'},
+      {origin,cookie,'content-type':'application/json'}),invalidRenew,new URL(origin+'/operator/api/free-credit/renew'))
+    assert.equal(invalidRenew.statusCode,400)
+    const renewCsrf=response()
+    await route(request('POST','/operator/api/free-credit/renew',{phone:'5584999999999'},
+      {origin:'https://attacker.example',cookie,'content-type':'application/json'}),renewCsrf,new URL(origin+'/operator/api/free-credit/renew'))
+    assert.equal(renewCsrf.statusCode,403)
+
     const csrf=response()
     await route(request('POST','/operator/api/settings',{paused:true,archive:false},
       {origin:'https://attacker.example',cookie,'content-type':'application/json'}),csrf,new URL(origin+'/operator/api/settings'))

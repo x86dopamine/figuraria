@@ -1,4 +1,4 @@
-import {freeTrialGroupInvite,normalizeGroupTrialCode,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial} from './group-free-trial.ts'
+import {freeTrialGroupInvite,normalizeGroupTrialCode,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial} from './group-free-trial.ts'
 import {freeVipNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
@@ -1440,6 +1440,9 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
   let body:any
   try{body=JSON.parse(Buffer.concat(chunks).toString())}catch{json(res,400,{error:'Solicitação inválida.'});return}
   try{
+    if(path==='/api/free-credit/renew'){
+      json(res,200,{ok:true,state:await renewGroupFreeTrial(body?.phone)});return
+    }
     if(path==='/api/connect')await bot.connect(String(body.phone||'').replace(/\D/g,''))
     else if(path==='/api/disconnect')await bot.disconnect()
     else if(path==='/api/command-phones')await bot.setCommandPhones(body.phones)
@@ -1472,7 +1475,7 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
   return async function remoteOperatorRoute(req:IncomingMessage,res:ServerResponse,url:URL){
     const path=url.pathname
     const known=['/operator','/operator/','/operator/api/login','/operator/api/logout','/operator/api/status',
-      '/operator/api/command-phones','/operator/api/reply-delay','/operator/api/som-only',
+      '/operator/api/command-phones','/operator/api/free-credit/renew','/operator/api/reply-delay','/operator/api/som-only',
       '/operator/api/connect','/operator/api/disconnect','/operator/api/settings','/operator/api/cakto/simulate','/operator/api/cakto/vip-code','/operator/api/cakto/retry-delivery',
       '/operator-login.js','/operator.js','/operator.css']
     if(!known.includes(path))return false
@@ -1555,6 +1558,9 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
         json(res,200,{ok:true});return true
       }
       try{
+        if(path==='/operator/api/free-credit/renew'){
+          json(res,200,{ok:true,state:await renewGroupFreeTrial(data?.phone)});return true
+        }
         if(path==='/operator/api/command-phones'){
           json(res,200,{ok:true,phones:await replaceCommandPhones(data?.phones)});return true
         }

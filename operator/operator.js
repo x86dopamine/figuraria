@@ -79,6 +79,23 @@ el('command-phones-save').addEventListener('click',async event=>{
   catch(error){el('command-phones-feedback').textContent=error.message;}
   finally{button.disabled=false;}
 });
+el('free-credit-renew').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=el('free-credit-button'),feedback=el('free-credit-feedback'),phone=el('free-credit-phone').value.trim();
+  button.disabled=true;feedback.textContent='Renovando…';
+  try{
+    const result=await request('/api/free-credit/renew',{phone});
+    const messages={
+      renewed:'Crédito renovado. O número pode fazer mais um resgate grátis.',
+      available:'Este número já tem uma renovação disponível.',
+      busy:'Há uma entrega em andamento. Aguarde e tente novamente.',
+      'not-found':'Nenhum resgate grátis anterior foi encontrado para esse número.'
+    };
+    feedback.textContent=messages[result.state]||'Não foi possível renovar o crédito.';
+    if(result.state==='renewed')el('free-credit-phone').value='';
+  }catch(error){feedback.textContent=error.message;}
+  finally{button.disabled=false;}
+});
 function showPrivateCode(container,message,code,expiresAt){
   container.replaceChildren();container.hidden=false;
   const heading=document.createElement('span');heading.textContent=message;container.append(heading);

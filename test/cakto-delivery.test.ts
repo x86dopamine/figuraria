@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {CaktoStore} from '../src/cakto.ts'
-import {sendAccessEmail} from '../src/cakto-delivery.ts'
+import {sendAccessEmail,startCaktoDeliveryWorker} from '../src/cakto-delivery.ts'
 
 test('checkout direto entrega o acesso de cada plano uma única vez',()=>{
   process.env.CAKTO_PACK_OFFER_ID='direct-pack'
@@ -140,3 +140,67 @@ test('entrega: envios esgotados podem ser reenfileirados sem perder payload cifr
   }finally{store.db.close();delete process.env.LOCAL_WHATSAPP_ADMIN_SECRET}
 })
 
+
+test('compra envia confirmação e tutorial em ordem, com nova tentativa independente',async context=>{
+  context.mock.timers.enable({apis:['setTimeout']})
+  let now=1_800_000_000_000
+  const store=new CaktoStore(':memory:',()=>now)
+  const phone='5585999999999'
+  process.env.CAKTO_VIP_OFFER_ID='tutorial-vip'
+  process.env.CAKTO_PACK_OFFER_ID='tutorial-pack'
+  const approve=(offer:string,price:number,email?:string)=>store.apply('purchase_approved',{
+    id:offer,status:'paid',currency:'BRL',amount:price+0.99,baseAmount:price,
+    offer_type:'main',product:{type:'unique'},offer:{id:offer,price},callback:null,
+    customer:{phone,email},
+  })
+  assert.equal(approve('tutorial-vip',12.49,'buyer@example.test'),'approved')
+  assert.equal(approve('tutorial-vip',12.49,'buyer@example.test'),'duplicate')
+  const sent:string[]=[],emails:string[]=[]
+  let failedTutorial=false
+  const stop=startCaktoDeliveryWorker({
+    getStore:()=>store,
+    getWhatsApp:()=>({sendText:async(to,message)=>{
+      assert.equal(to,phone)
+      if(message.includes('Como usar o bot')&&!failedTutorial){
+        failedTutorial=true
+        throw Error('Falha temporária no WhatsApp')
+      }
+      sent.push(message)
+    }}),
+    sendEmail:async message=>{emails.push(message.email)},
+  })
+  try{
+    context.mock.timers.tick(2500)
+    await new Promise<void>(resolve=>setImmediate(resolve))
+    assert.equal(failedTutorial,true)
+    assert.equal(sent.length,1)
+    assert.match(sent[0],/VIP vitalício/)
+    const code=sent[0].match(/[a-f0-9]{64}/)?.[0]
+    assert.ok(code)
+    assert.deepEqual(emails,['buyer@example.test'])
+
+    now+=31_000
+    context.mock.timers.tick(2500)
+    await new Promise<void>(resolve=>setImmediate(resolve))
+    assert.equal(sent.length,2)
+    assert.match(sent[1],/Como usar o bot/)
+    assert.match(sent[1],/\.som[\s\S]*\.animada[\s\S]*\.estatica[\s\S]*\.cancelar/)
+    assert.match(sent[1],/grupo VIP/)
+    assert.ok(!sent[1].includes(code))
+    assert.deepEqual(emails,['buyer@example.test'])
+    assert.equal(store.claimDelivery(),undefined)
+
+    assert.equal(approve('tutorial-pack',8),'approved')
+    context.mock.timers.tick(2500)
+    await new Promise<void>(resolve=>setImmediate(resolve))
+    assert.equal(sent.length,4)
+    assert.match(sent[2],/Pacote 10/)
+    assert.match(sent[3],/usa um crédito/)
+    assert.doesNotMatch(sent[3],/grupo VIP/)
+  }finally{
+    stop()
+    store.db.close()
+    delete process.env.CAKTO_VIP_OFFER_ID
+    delete process.env.CAKTO_PACK_OFFER_ID
+  }
+})

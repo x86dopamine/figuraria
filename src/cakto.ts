@@ -14,6 +14,7 @@ const permanentTestExpiry=Number.MAX_SAFE_INTEGER
 const same=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y)}
 type DeliveryPayload={code:string,plan:string,test:boolean,phone?:string,email?:string,notice?:string}
 type DeliveryChannel='whatsapp'|'email'
+type WhatsAppFollowUp={phone:string,plan:string,notice:string}
 export type ChannelPostRequest={wallet:string,receiptId:string,outputs:{type:string,bytes:Buffer}[]}
 export type ChannelAutomationRequest={source:'channel-promo'|'whatsapp-redemption'|'channel-mirror',eventId:string,text?:string,sticker?:Buffer,audio?:Buffer,duration?:number}
 export type ChannelPostJob={id:string,sticker:Buffer|null,audio:Buffer|null,audioDuration:number,text:string|null,messageId:string}
@@ -75,7 +76,7 @@ const directCheckout=(callback:unknown)=>callback===undefined||callback===null||
 const directPlan=(plan:string)=>plan==='pack_10'||plan==='vip_lifetime'
 const channelPayload=(payload:DeliveryPayload,channel:DeliveryChannel)=>channel==='email'
   ?{code:payload.code,plan:payload.plan,test:payload.test,email:payload.email}
-  :{code:payload.code,plan:payload.plan,test:payload.test,phone:payload.phone}
+  :{code:payload.code,plan:payload.plan,test:payload.test,phone:payload.phone,notice:payload.notice}
 const planName=(plan:string)=>plan==='pack_10'?'Pacote 10':plan==='pack_15'?'Pacote 15':plan==='vip_upgrade'?'Upgrade para VIP vitalício':'VIP vitalício'
 const packageCredits=(plan:string)=>plan==='pack_15'?15:plan==='pack_10'?10:0
 export const creditNotice=(remaining:number)=>`🎟️ Restam *${remaining} ${remaining===1?'figurinha':'figurinhas'}* no seu pacote.${remaining===0?' Seus créditos acabaram.':''}`
@@ -234,7 +235,16 @@ export class CaktoStore{
       return {id:String(row.id),channel:row.channel as DeliveryChannel,payload}
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
-  finishDelivery(id:string,success:boolean,error='Delivery unavailable'){
+  finishDelivery(id:string,success:boolean,error='Delivery unavailable',followUp?:WhatsAppFollowUp){
+    if(success&&followUp){
+      this.db.exec('BEGIN IMMEDIATE')
+      try{
+        const result=this.db.prepare("UPDATE delivery_outbox SET status='sent',encrypted_payload=NULL,locked_until=NULL,last_error=NULL WHERE id=? AND status='processing' AND channel='whatsapp'").run(id)
+        if(result.changes)this.queueDelivery(`tutorial:${id}`,{...followUp,code:'',test:false})
+        this.db.exec('COMMIT')
+      }catch(cause){this.db.exec('ROLLBACK');throw cause}
+      return
+    }
     const row=this.db.prepare('SELECT attempts FROM delivery_outbox WHERE id=?').get(id) as any
     if(!row)return
     if(success)this.db.prepare("UPDATE delivery_outbox SET status='sent',encrypted_payload=NULL,locked_until=NULL,last_error=NULL WHERE id=?").run(id)
@@ -621,9 +631,16 @@ export class PostgresCaktoStore{
       })
     })
   }
-  async finishDelivery(id:string,success:boolean,error='Delivery unavailable'){
+  async finishDelivery(id:string,success:boolean,error='Delivery unavailable',followUp?:WhatsAppFollowUp){
     return this.persist(async()=>{
       await this.ready
+      if(success&&followUp){
+        await transaction(async client=>{
+          const result=await client.query("UPDATE cakto_delivery_outbox SET status='sent',encrypted_payload=NULL,locked_until=NULL,last_error=NULL WHERE id=$1 AND status='processing' AND channel='whatsapp'",[id])
+          if(result.rowCount)await this.enqueueDelivery(client,`tutorial:${id}`,{...followUp,code:'',test:false})
+        })
+        return
+      }
       const found=await pool.query<{attempts:number}>('SELECT attempts FROM cakto_delivery_outbox WHERE id=$1',[id])
       const row=found.rows[0];if(!row)return
       if(success)await pool.query("UPDATE cakto_delivery_outbox SET status='sent',encrypted_payload=NULL,locked_until=NULL,last_error=NULL WHERE id=$1",[id])

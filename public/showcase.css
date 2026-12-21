@@ -52,7 +52,7 @@ body {
 .faq-list summary { cursor: pointer; color: #dceee1; font-weight: 700; }
 .faq-list details p { margin-top: 9px; color: #b6cbbd; line-height: 1.55; }
 @media(max-width: 680px) {
-  .showcase-hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'copy' 'creator' 'support'; gap: 18px; padding: 22px 0 28px; }
+  .showcase-hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'copy' 'support' 'creator'; gap: 18px; padding: 22px 0 28px; }
   .showcase-hero h1 { font-size: clamp(45px, 12vw, 65px); }
   .showcase-hero .intro-kicker { margin-bottom: 8px; }
   .showcase-hero .intro-text { margin-top: 10px; line-height: 1.5; }
@@ -60,6 +60,10 @@ body {
   .showcase-hero .dropzone { min-height: 126px; padding-block: 14px; }
   .hero-actions { align-items: stretch; }
   .hero-primary, .hero-secondary { flex: 1 1 auto; }
+  .showcase-hero .hero-benefits { gap: 6px; margin-top: 12px; }
+  .showcase-hero .hero-benefits span { padding: 4px 8px; }
+  .showcase-hero .community-stats { gap: 6px; margin-top: 10px; }
+  .showcase-hero .community-stats span { padding: 5px 9px; }
   .showcase-header { font-size: 10px; }
   .showcase-faq { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 25px 0 35px; }
 }

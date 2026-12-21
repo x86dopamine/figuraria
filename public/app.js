@@ -1,5 +1,10 @@
 'use strict';
 
+const playbackIcons={"play":"<svg class=\"ui-icon ui-icon-play\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M8 5l12 7-12 7z\" fill=\"currentColor\" stroke=\"none\"/></svg>","pause":"<svg class=\"ui-icon ui-icon-pause\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M8 5v14M16 5v14\" stroke-width=\"3\"/></svg>"};
+function setPlaybackButton(button,paused){
+  button.innerHTML=playbackIcons[paused?'play':'pause']+' '+(paused?'Reproduzir trecho':'Pausar prévia');
+}
+
 const mediaInput=document.getElementById('media');
 const dropzone=document.getElementById('dropzone');
 const editor=document.getElementById('editor');
@@ -301,7 +306,7 @@ function invalidateClipPreview(){
   if(processedUrl)URL.revokeObjectURL(processedUrl);processedUrl='';
   if(selectedFile?.type.startsWith('video/'))videoPreview.hidden=false;
   document.getElementById('preview-mode-label').textContent='Quadro do vídeo';
-  document.getElementById('play-clip').textContent='▶ Reproduzir trecho';
+  setPlaybackButton(document.getElementById('play-clip'),true);
   document.getElementById('play-clip').disabled=false;
   previewStatus('');
 }
@@ -368,12 +373,12 @@ async function playClipPreview(){
     processedPreview.play().catch(()=>previewStatus('Prévia pronta. Toque em reproduzir no vídeo.'));
     if(window.matchMedia('(max-width:680px)').matches)document.getElementById('preview-panel').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(error){if(error.name!=='AbortError'&&version===clipVersion)previewStatus(error.message||'Não foi possível preparar a prévia.');}
-  finally{if(version===clipVersion){previewRequest=undefined;button.disabled=false;button.textContent=processedPreview.paused?'▶ Reproduzir trecho':'Ⅱ Pausar prévia';}}
+  finally{if(version===clipVersion){previewRequest=undefined;button.disabled=false;setPlaybackButton(button,processedPreview.paused);}}
 }
 document.getElementById('play-clip').addEventListener('click',playClipPreview);
 document.getElementById('play-effect').addEventListener('click',playClipPreview);
-processedPreview.addEventListener('play',()=>{document.getElementById('play-clip').textContent='Ⅱ Pausar prévia';});
-processedPreview.addEventListener('pause',()=>{document.getElementById('play-clip').textContent='▶ Reproduzir trecho';});
+processedPreview.addEventListener('play',()=>{setPlaybackButton(document.getElementById('play-clip'),false);});
+processedPreview.addEventListener('pause',()=>{setPlaybackButton(document.getElementById('play-clip'),true);});
 document.querySelectorAll('[data-effect]').forEach(button=>button.addEventListener('click',()=>{
   if(button.disabled)return;
   selectedEffect=button.dataset.effect;updateEffects();updateClipControls();invalidateClipPreview();seekSelection();results.hidden=true;
@@ -992,7 +997,7 @@ createButton.addEventListener('click',async()=>{
   } finally {
     clearCreationProgress();
     createButton.disabled=!selectedFile;
-    createButton.innerHTML='Criar figurinha <span aria-hidden="true">↗</span>';
+    createButton.innerHTML="Criar figurinha <svg class=\"ui-icon ui-icon-arrow\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 17L17 7M8 7h9v9\"/></svg>";
   }
 });
 

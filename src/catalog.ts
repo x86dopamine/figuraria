@@ -1,5 +1,7 @@
 import {caktoReady,caktoUpgradeReady} from './cakto.ts'
 import {vipGroupUrl} from './free-vip-notice.ts'
+const arrowIcon="<svg class=\"ui-icon ui-icon-arrow\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 17L17 7M8 7h9v9\"/></svg>"
+const crownIcon="<svg class=\"ui-icon ui-icon-crown\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M3 7l5 5 4-8 4 8 5-5-2 12H5z\"/></svg>"
 // Checkout stays disabled until the operator configures real Cakto offers and webhook secret.
 export const catalog = {
   currency:'BRL',
@@ -55,7 +57,7 @@ export function renderVipOffer(){
     <span class="offer-discount">${discount}% OFF</span>
   </div>
   <p class="offer-details">Pagamento único. Taxa de serviço de ${money(plan.priceCents-plan.offerPriceCents)} incluída. No cartão e em parcelas, o total pode variar.</p>
-  <button type="button" class="offer-cta" id="vip-checkout" ${enabled?'':'disabled'}>Ir para o checkout <span aria-hidden="true">↗</span></button>
+  <button type="button" class="offer-cta" id="vip-checkout" ${enabled?'':'disabled'}>Ir para o checkout ${arrowIcon}</button>
   <p id="offer-status" class="offer-status" role="status">${enabled?'':'Pagamento temporariamente indisponível.'}</p>`
 }
 
@@ -65,7 +67,7 @@ export function renderPackAlternative(){
   return `<div class="alternative-offer"><p class="alternative-label">Outra opção</p><h2>Pacote 10</h2>
     <p>10 figurinhas com áudio, créditos sem vencimento e pagamento único.</p>
     <p class="alternative-price">${price} <small>no PIX · taxa incluída</small></p>
-    <button type="button" class="alternative-cta" data-checkout-plan="pack_10" ${caktoReady()?'':'disabled'}>Escolher Pacote 10 <span aria-hidden="true">↗</span></button>
+    <button type="button" class="alternative-cta" data-checkout-plan="pack_10" ${caktoReady()?'':'disabled'}>Escolher Pacote 10 ${arrowIcon}</button>
     <p class="offer-status" id="pack-checkout-status" role="status"></p></div>`
 }
 
@@ -97,7 +99,7 @@ export function renderPlanCatalog(){
     </div>
     <p class="plan-value">${plan.lifetime?'<strong>O plano mais completo da Figuraria.</strong> Criações ilimitadas para sempre.':`Com o VIP, por <strong>${vipDifference} a mais no Pix</strong>, você passa de 10 criações para ilimitadas.`}</p>
     <ul class="plan-features">${offerFeatures[plan.id].map(feature=>`<li>${escape(feature)}</li>`).join('')}</ul>
-    <button type="button" class="plan-buy" data-plan="${plan.id}" ${enabled?'':'disabled'} aria-describedby="plans-status">${enabled?(plan.lifetime?'Quero meu VIP vitalício':'Comprar Pacote 10'):'Compras em breve'} <span aria-hidden="true">↗</span></button>
+    <button type="button" class="plan-buy" data-plan="${plan.id}" ${enabled?'':'disabled'} aria-describedby="plans-status">${enabled?(plan.lifetime?'Quero meu VIP vitalício':'Comprar Pacote 10'):'Compras em breve'} ${arrowIcon}</button>
   </article>`).join('')
   return `<section class="comparison-section" aria-labelledby="comparison-title">
     <div class="plan-comparison">
@@ -122,9 +124,9 @@ export function renderPlanCatalog(){
     <div class="pricing-grid pricing-grid-promo">${cards}</div>
     <p class="account-message" id="billing-status" role="status" aria-live="polite" hidden></p>
     <aside class="vip-group-card" aria-labelledby="vip-group-title">
-      <span class="vip-group-icon" aria-hidden="true">👑</span>
+      <span class="vip-group-icon" aria-hidden="true">${crownIcon}</span>
       <div><h3 id="vip-group-title">Já pagou? Entrar no grupo VIP</h3><p>O VIP vitalício inclui acesso ao grupo exclusivo da Figuraria.</p></div>
-      <a href="${vipGroupUrl}" target="_blank" rel="noopener noreferrer">Entrar no grupo VIP <span aria-hidden="true">↗</span></a>
+      <a href="${vipGroupUrl}" target="_blank" rel="noopener noreferrer">Entrar no grupo VIP ${arrowIcon}</a>
     </aside>
     ${enabled?'<p class="pricing-note"><a href="/pacote-10">Conheça o Pacote 10</a> · <a href="/upsell">Conheça a oferta VIP vitalício</a></p>':''}
     ${upgradeEnabled?'<div class="billing-upgrade" id="billing-upgrade" hidden><div><strong>Já tem um pacote?</strong><p>Complete o upgrade para VIP vitalício. O valor mantém a diferença atual entre os planos; no PIX, total R$ 11,01 com a taxa de serviço. No cartão, o total pode variar.</p></div><button id="billing-upgrade-button" type="button">Fazer upgrade para VIP</button></div>':''}

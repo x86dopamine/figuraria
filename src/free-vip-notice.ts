@@ -23,7 +23,8 @@ export function freeVipNotice(afterDelivery=false,inviteCode='',referralCode='')
 🎁 *Compartilhe seu link e ganhe créditos*
 ${referralLink(inviteCode)}
 A cada *2 amigos que receberem a figurinha grátis* ou *1 amigo com pagamento aprovado*, você ganha *1 crédito extra*.
-O bot mostra o progresso no grupo com o código *${referralLabel(inviteCode)}*. Use seus créditos com *.som* no privado do bot.`:''
+O bot mostra o progresso no grupo com o código *${referralLabel(inviteCode)}*.
+${afterDelivery?'Digite *.indicar* aqui no grupo para ver seu link, quantos amigos já foram confirmados e quanto falta para o próximo crédito.\n':''}Use seus créditos com *.som* no privado do bot.`:''
   return `${heading}${invite}
 
 *Conheça os planos*

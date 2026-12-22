@@ -12,6 +12,7 @@ const maxPixels = 24_000_000
 const maxSide = 12_000
 const maxVideo = 8_000_000
 const maxAudio = 1_000_000
+export const maxDirectSoundStickerBytes = 4 * 1024 * 1024
 
 export type AudioMode = 'silent' | 'separate' | 'video'
 export type MediaOutput = { type: 'sticker' | 'audio' | 'video', mime: string, bytes: Buffer, duration?: number, qualityAdjusted?: boolean }
@@ -443,7 +444,7 @@ async function convertMediaImpl(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',
   externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
-  options:{effect?:MediaEffect,look?:MediaLook,preview?:boolean,requireAudio?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,quick?:boolean,singleLongSound?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
+  options:{effect?:MediaEffect,look?:MediaLook,preview?:boolean,requireAudio?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,quick?:boolean,singleLongSound?:boolean,directSound?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
 ): Promise<MediaOutput[]> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > maxInput) {
     throw new MediaError('Envie um arquivo de mídia de até 16 MiB.')
@@ -576,8 +577,9 @@ async function convertMediaImpl(
         : [[rate(15),58,512],[rate(12),46,448],[rate(10),34,384],[rate(10),26,320],[rate(10),20,256],
           [rate(8),16,224],[rate(6),12,192],[rate(5),10,160]]
       : [[1,80,512],[1,45,512],[1,20,384]]
+    const directSound=options.directSound===true&&audioMode==='separate'
     const stickerFilter = (fps: number, detail: number) => {
-      const scaleFlags=quickProfile&&detail<512?'bilinear':'lanczos'
+      const scaleFlags=quickProfile&&detail<512&&!directSound?'bilinear':'lanczos'
       const fastFrameFit=animatedSticker
         ? crop?cropFilter(crop,width,height,detail,scaleFlags,framing)
           : framing==='cover'
@@ -600,13 +602,19 @@ async function convertMediaImpl(
         '-af', audioFilter, '-avoid_negative_ts', 'make_zero', '-b:a', '40k', '-fs', String(maxAudio), audioFile], deadline, seekStart, duration)
       return { ...(await artifact(audioFile, 'audio', 'audio/ogg', maxAudio)), duration }
     }
-    if (singleLongSound && animatedSticker && renderedDuration > 10) {
+    if (animatedSticker && (directSound || (singleLongSound && renderedDuration > 10))) {
       if (!hasAudio) throw new MediaError('O vídeo não tem faixa de áudio.')
-      const [fps, quality, detail] = settings[0]
+      // A sound attachment can use the same direct delivery as the bot.
+      // Use independent frames so WhatsApp can replace the whole canvas.
+      const [fps, quality, detail] = directSound
+        ? [rate(renderedDuration>10?12:15),renderedDuration>10?38:46,renderedDuration>10?448:512]
+        : settings[0]
+      const imageDeadline=deadline-(directSound?5_000:15_000)
+      options.onProgress?.('Codificando a figurinha com som.')
       try {
         await encode(['-map', '0:' + index, '-an', '-vf', stickerFilter(fps, detail), '-c:v', 'libwebp',
-          '-threads', '1', '-quality', String(quality), '-compression_level', fastProfile ? '2' : '4',
-          '-loop', '0', file], deadline - 15_000)
+          '-threads', '1', '-quality', String(quality), '-compression_level', directSound?'1':fastProfile?'2':'4',
+          '-loop', '0', file], imageDeadline)
       } catch (error) {
         if (isMediaTimeout(error))
           throw new MediaError('A conversão demorou mais do que o servidor permite. Tente um trecho menor.')
@@ -614,24 +622,23 @@ async function convertMediaImpl(
       }
       // Direct sound messages carry a WebP and an Opus attachment. Keep the
       // pack size limit on the other paths and bound this upload independently.
-      const maxDirectStickerBytes = 4 * 1024 * 1024
       let fullFrames=true
-      if ((await stat(file)).size > maxDirectStickerBytes){
+      if ((await stat(file)).size > maxDirectSoundStickerBytes){
         // Preserve the same frame rate and quality with WebP's delta encoding
         // when independent frames exceed the upload limit.
         await encode(['-map','0:'+index,'-an','-vf',stickerFilter(fps,detail),'-c:v','libwebp_anim',
-          '-threads','1','-quality',String(quality),'-loop','0',file],deadline-15_000)
+          '-threads','1','-quality',String(quality),'-loop','0',file],imageDeadline)
         fullFrames=false
       }
-      if ((await stat(file)).size > maxDirectStickerBytes)
+      if ((await stat(file)).size > maxDirectSoundStickerBytes)
         throw new MediaError('O trecho ficou grande demais para uma única figurinha com essa qualidade. Escolha um trecho menor.')
-      const encoded = await artifact(file, 'sticker', 'image/webp', maxDirectStickerBytes)
+      const encoded = await artifact(file, 'sticker', 'image/webp', maxDirectSoundStickerBytes)
       const unbound = prepareStickerAttribution(keepAnimation(encoded.bytes, renderedDuration,fullFrames))
       const audio = await encodeAudio(clipStart, renderedDuration)
       const bytes = bindStickerAudio(unbound,audio.bytes)
-      if (bytes.length > maxDirectStickerBytes)
+      if (bytes.length > maxDirectSoundStickerBytes)
         throw new MediaError('O trecho ficou grande demais para uma única figurinha com essa qualidade. Escolha um trecho menor.')
-      console.info('[mídia] Figurinha única com som pronta', { bytes: bytes.length, fps, quality, detail, duration: renderedDuration })
+      console.info('[mídia] Figurinha única com som pronta', { bytes: bytes.length, fps, quality, detail, duration: renderedDuration, fullFrames, source:directSound?'site':'bot' })
       return [{ ...encoded, bytes, duration: renderedDuration }, audio]
     }
     let sticker: Buffer | undefined

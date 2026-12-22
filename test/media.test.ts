@@ -5,7 +5,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { bindStickerAudio, convertMedia } from '../src/media.ts'
+import { bindStickerAudio, convertMedia, maxDirectSoundStickerBytes } from '../src/media.ts'
 
 const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg'
 const ffprobe = process.env.FFPROBE_PATH || 'ffprobe'
@@ -342,4 +342,30 @@ test('perfil do site mantém áudio e duração quando o movimento aumenta no fi
   assert.ok(checkAnimation(sticker.bytes,10_050,25)>=9_900)
   assert.equal(audio.bytes.toString('ascii',0,4),'OggS')
   assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
+})
+
+test('som criado no site preserva quadros inteiros e nítidos em cenas escuras',async()=>{
+  const file=join(dir,'dark-motion.mp4')
+  execFileSync(ffmpeg,['-v','error','-nostdin','-f','lavfi','-i',
+    'testsrc2=size=512x512:rate=15,eq=brightness=-0.22:saturation=0.6,noise=alls=20:allf=t+u',
+    '-f','lavfi','-i','sine=frequency=440:duration=8',
+    '-c:v','libx264','-threads','2','-preset','veryfast','-crf','24','-c:a','aac','-shortest',file],
+    {windowsHide:true})
+  const [sticker,audio]=await convertMedia(await readFile(file),'video/mp4','separate','source','contain',
+    undefined,0,8,{quick:true,directSound:true,requireAudio:true})
+  assert.ok(sticker.bytes.length>500*1024,'falharia com o limite anterior do site')
+  assert.ok(checkAnimation(sticker.bytes,8_050,120,maxDirectSoundStickerBytes)>=7_950)
+  for(let offset=12;offset+8<=sticker.bytes.length;){
+    const size=sticker.bytes.readUInt32LE(offset+4)
+    if(sticker.bytes.toString('ascii',offset,offset+4)==='ANMF'){
+      const frame=offset+8
+      assert.equal(sticker.bytes.readUIntLE(frame,6),0)
+      assert.equal(sticker.bytes.readUIntLE(frame+6,3),511)
+      assert.equal(sticker.bytes.readUIntLE(frame+9,3),511)
+      assert.equal(sticker.bytes[frame+15]&3,2)
+    }
+    offset+=8+size+(size&1)
+  }
+  assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
+  assert.equal(audio.duration,8)
 })

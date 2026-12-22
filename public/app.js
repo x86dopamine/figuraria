@@ -53,7 +53,7 @@ let clipVersion=0;
 let timelineVersion=0;
 
 const names={sticker:'Figurinha WebP',audio:'Áudio separado',video:'Vídeo com som'};
-const sizes={sticker:'512 × 512 · até 500 KB animada ou 100 KB estática',audio:'Arquivo OGG separado',video:'Arquivo MP4 curto com som'};
+const sizes={sticker:'512 × 512',audio:'Arquivo OGG separado',video:'Arquivo MP4 curto com som'};
 
 function message(text,state='') {
   feedback.textContent=text;
@@ -972,7 +972,9 @@ function displayFiles(outputs,videoSource) {
     title.textContent=names[output.type]||'Arquivo';
     const detail=document.createElement('p');
     detail.className='artifact-meta';
-    detail.textContent=sizes[output.type]||'';
+    detail.textContent=output.type==='sticker'&&blob.size>500*1024
+      ?'512 × 512 · O reenvio pode depender do aparelho e da versão do WhatsApp.'
+      :sizes[output.type]||'';
     const save=document.createElement('button');
     save.className='download-button';
     save.type='button';
@@ -1162,7 +1164,7 @@ createButton.addEventListener('click',async()=>{
       code.textContent=data.freeTrial.code;
       document.getElementById('redemption').hidden=false;
       document.getElementById('redemption-title').textContent='Seu código grátis';
-      document.getElementById('redemption-status').textContent='Copie o código e envie-o no grupo para receber a figurinha. A reprodução do som depende de uma versão compatível do WhatsApp. Válido por 30 minutos.'+(data.qualityAdjusted?' A mídia foi ajustada ao limite de tamanho do WhatsApp.':'');
+      document.getElementById('redemption-status').textContent='Copie o código e envie-o no grupo para receber a figurinha. A reprodução do som depende de uma versão compatível do WhatsApp. Válido por 30 minutos.'+(data.largeSoundSticker?' O reenvio pode depender do aparelho e da versão do WhatsApp.':'')+(data.qualityAdjusted?' A mídia foi ajustada ao limite de tamanho do WhatsApp.':'');
       const link=document.getElementById('redeem-upsell');
       link.href='https://chat.whatsapp.com/JBPZEf5eTdr4DKIV0HEsX3';
       link.target='_blank';link.rel='noopener noreferrer';

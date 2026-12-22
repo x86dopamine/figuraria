@@ -4,6 +4,7 @@ import { convertMedia } from './media.ts'
 import type {CropRegion} from './media.ts'
 import type { AudioMode } from './media.ts'
 import { transferRoute } from './transfers.ts'
+import { localWhatsAppEnabled } from './local-whatsapp.ts'
 import { clientAddress } from './client-address.ts'
 import {isMediaEffect,isMediaLook} from './effects.ts'
 import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,walletFromRequest,creditNotice,setWalletCookie} from './cakto.ts'
@@ -251,7 +252,7 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
       if(preview){
         outputs=await convertMedia(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,look,quick:true,preview:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
       }else if(mode==='sound') {
-        const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,look,quick:true,requireAudio:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+        const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,look,quick:true,directSound:freeTrial||localWhatsAppEnabled(),requireAudio:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
         outputs=sticker
         if(!outputs.some(item=>item.type==='audio')) throw Error('Não encontramos som no vídeo. Escolha uma faixa de áudio para continuar.')
       } else {
@@ -259,10 +260,11 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
       }
       const outputDuration=(outputs.find(item=>item.type==='sticker')?.duration??Number(duration))||5
       const qualityAdjusted=outputs.some(item=>item.qualityAdjusted)
+      const largeSoundSticker=mode==='sound'&&outputs.some(item=>item.type==='sticker'&&item.bytes.length>500*1024)
       if(freeTrial){
         const result=await createGroupFreeTrial(outputs.map(item=>({...item,filename:item.type==='sticker'?'figuraria.webp':item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4'})),outputDuration,referralCodeFromRequest(req))
         console.info('[criador] Grátis pronta',{mode,duration:outputDuration,ms:Date.now()-creationStarted,queueMs:creationStarted-queuedAt})
-        respond(200,{freeTrial:result,duration:outputDuration,qualityAdjusted});return
+        respond(200,{freeTrial:result,duration:outputDuration,qualityAdjusted,largeSoundSticker});return
       }
       const generationReceipt=reservation?await caktoStore().receipt(wallet,outputs):undefined
       let creditMessage:string|undefined

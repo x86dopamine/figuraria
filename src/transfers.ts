@@ -5,6 +5,7 @@ import { pool } from './db.ts'
 import { localWhatsApp,localWhatsAppEnabled } from './local-whatsapp.ts'
 import { clientAddress } from './client-address.ts'
 import {consumePending} from './pending-redemption.ts'
+import {maxDirectSoundStickerBytes} from './media.ts'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const recentTransfers = new Map<string, number[]>()
@@ -27,7 +28,7 @@ export function transferCodeHash(code: string) {
   return createHash('sha256').update(code).digest('hex')
 }
 
-export function parseTransferOutputs(value: unknown): { outputs: TransferOutput[]; animated: boolean } {
+export function parseTransferOutputs(value: unknown, allowDirectSound=false): { outputs: TransferOutput[]; animated: boolean } {
   if (!Array.isArray(value) || value.length < 1 || value.length > 3) throw Error('Crie uma figurinha antes de enviar ao WhatsApp.')
   const seen = new Set<string>()
   const outputs: TransferOutput[] = value.map((item: any) => {
@@ -36,13 +37,14 @@ export function parseTransferOutputs(value: unknown): { outputs: TransferOutput[
       throw Error('Os arquivos da figurinha estão inválidos. Crie a figurinha novamente.')
     }
     seen.add(item.type)
-    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(item.bytes)) {
-      throw Error('Não foi possível ler os arquivos da figurinha.')
-    }
-    const bytes = Buffer.from(item.bytes, 'base64')
-    if (!bytes.length || bytes.length > format.max || bytes.toString('base64') !== item.bytes) {
+    const maxBytes=allowDirectSound&&item.type==='sticker'?maxDirectSoundStickerBytes:format.max
+    if (item.bytes.length>Math.ceil(maxBytes/3)*4)
       throw Error('Um dos arquivos ultrapassa o limite para envio ao WhatsApp.')
-    }
+    const bytes = Buffer.from(item.bytes, 'base64')
+    if (!bytes.length || bytes.toString('base64') !== item.bytes)
+      throw Error('Não foi possível ler os arquivos da figurinha.')
+    if (bytes.length > maxBytes)
+      throw Error('Um dos arquivos ultrapassa o limite para envio ao WhatsApp.')
     const signature = item.type === 'sticker' ? bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
       : item.type === 'audio' ? bytes.toString('ascii', 0, 4) === 'OggS'
         : bytes.toString('ascii', 4, 8) === 'ftyp'
@@ -53,6 +55,8 @@ export function parseTransferOutputs(value: unknown): { outputs: TransferOutput[
   if (!sticker) throw Error('A figurinha não foi encontrada. Crie novamente antes de enviar.')
   const animated = sticker.bytes.includes(Buffer.from('ANIM')) || sticker.bytes.includes(Buffer.from('ANMF'))
   if (!animated && sticker.bytes.length > 100 * 1024) throw Error('A figurinha estática ultrapassa o limite de 100 KB do WhatsApp.')
+  if (animated && sticker.bytes.length > formats.sticker.max && !(allowDirectSound&&seen.has('audio')))
+    throw Error('A figurinha sem áudio ultrapassa o limite de 500 KB do WhatsApp.')
   return { outputs, animated }
 }
 
@@ -142,7 +146,7 @@ export async function transferRoute(req: IncomingMessage, res: ServerResponse, u
     recentTransfers.set(key, recent)
     let parsed: ReturnType<typeof parseTransferOutputs>
     let data:any
-    try { data=await body(req);parsed = parseTransferOutputs(data?.outputs) }
+    try { data=await body(req);parsed = parseTransferOutputs(data?.outputs,local) }
     catch (error) {
       json(res, 400, { error: error instanceof Error ? error.message : 'Confira os arquivos da figurinha.' })
       return true

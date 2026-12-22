@@ -581,7 +581,8 @@ export class LocalWhatsApp {
     console.info('[resgate grátis] Figurinha encaminhada ao WhatsApp.')
     if(inviteCode||!process.env.DATABASE_URL){
       const notice=generateWAMessageFromContent(recipient,freeVipInteractiveNotice(referralCode),{userJid:sock.user?.id})
-      await this.sendWhileConnected(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!}))
+      const additionalNodes=[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'9',name:'mixed'}}]}]}]
+      await this.sendWhileConnected(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes}))
     }
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
@@ -1268,7 +1269,7 @@ export class LocalWhatsApp {
         const nativeReply=content?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson
         let buttonReply=''
         if(typeof nativeReply==='string')try{const params=JSON.parse(nativeReply);if(typeof params?.id==='string')buttonReply=params.id}catch{}
-        const plainText=content?.conversation||content?.extendedTextMessage?.text||content?.buttonsResponseMessage?.selectedButtonId||buttonReply||''
+        const plainText=content?.conversation||content?.extendedTextMessage?.text||content?.buttonsResponseMessage?.selectedButtonId||content?.templateButtonReplyMessage?.selectedId||buttonReply||''
         if(plainText.trim().toLowerCase()==='.indicar'){
           if(jid.endsWith('@g.us')&&!this.stickerCommands.isOutgoing(message.key.id)&&
             liveStickerCommandEvent(message,event.type,ownCommandsSince)){

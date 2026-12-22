@@ -6,13 +6,14 @@ import {catalog} from './catalog.ts'
 import {clientAddress} from './client-address.ts'
 import {pool,transaction} from './db.ts'
 import {commandPhoneHash,commandPhoneHashVariants} from './whatsapp-command-access.ts'
+import {recordReferral,referralCodeFromRequest} from './referrals.ts'
 
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
 const channelAutomationWallet=hash('figuraria:channel-automation')
 const token=()=>randomBytes(32).toString('hex')
 const permanentTestExpiry=Number.MAX_SAFE_INTEGER
 const same=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y)}
-type DeliveryPayload={code:string,plan:string,test:boolean,phone?:string,email?:string,notice?:string}
+type DeliveryPayload={code:string,plan:string,test:boolean,phone?:string,email?:string,notice?:string,groupNotice?:string}
 type DeliveryChannel='whatsapp'|'email'
 type WhatsAppFollowUp={phone:string,plan:string,notice:string}
 export type ChannelPostRequest={wallet:string,receiptId:string,outputs:{type:string,bytes:Buffer}[]}
@@ -78,7 +79,7 @@ const channelPayload=(payload:DeliveryPayload,channel:DeliveryChannel)=>channel=
   ?{code:payload.code,plan:payload.plan,test:payload.test,email:payload.email}
   :{code:payload.code,plan:payload.plan,test:payload.test,phone:payload.phone,notice:payload.notice}
 const planName=(plan:string)=>plan==='pack_10'?'Pacote 10':plan==='pack_15'?'Pacote 15':plan==='vip_upgrade'?'Upgrade para VIP vitalício':'VIP vitalício'
-const packageCredits=(plan:string)=>plan==='pack_15'?15:plan==='pack_10'?10:0
+const packageCredits=(plan:string)=>plan==='pack_15'?15:plan==='pack_10'?10:plan==='invite_credit'?1:0
 export const creditNotice=(remaining:number)=>`🎟️ Restam *${remaining} ${remaining===1?'figurinha':'figurinhas'}* no seu pacote.${remaining===0?' Seus créditos acabaram.':''}`
 export class CaktoCreditsError extends Error{
   constructor(message:string){super(message);this.name='CaktoCreditsError'}
@@ -539,12 +540,13 @@ export class PostgresCaktoStore{
       return Boolean(result.rowCount)
     })
   }
-  async intent(raw:string,plan:string){
+  async intent(raw:string,plan:string,referralCode=''){
     return this.persist(async()=>{
       if(!await this.hasWallet(raw))throw new CaktoCreditsError('Acesso inválido.')
       const callback=token()
       const walletCode=encryptDelivery({code:raw},`${callback}:wallet`)
-      await pool.query('INSERT INTO cakto_checkout_intents(callback,wallet,plan,created,wallet_code_enc) VALUES($1,$2,$3,$4,$5)',[callback,hash(raw),plan,Date.now(),walletCode])
+      await pool.query(`INSERT INTO cakto_checkout_intents(callback,wallet,plan,created,wallet_code_enc,referral_code)
+        VALUES($1,$2,$3,$4,$5,(SELECT code FROM figuraria_referral_invites WHERE code=$6))`,[callback,hash(raw),plan,Date.now(),walletCode,referralCode])
       return callback
     })
   }
@@ -706,11 +708,12 @@ export class PostgresCaktoStore{
           if(typeof planId==='string'&&planId.length>0&&planId.length<=200)
             await client.query('INSERT INTO cakto_installment_plans(plan_id,purchase_id) VALUES($1,$2) ON CONFLICT(plan_id) DO NOTHING',[planId,data.id])
           await this.enqueueDelivery(client,data.id,{...contacts,code:raw})
+          if(contacts.phone)await recordReferral(client,contacts.phone,'','purchase')
           return 'approved'
         })
       }
       if(typeof data.callback!=='string')return 'unmatched'
-      const intent=await pool.query<{wallet:string,plan:string,wallet_code_enc:string|null}>('SELECT wallet,plan,wallet_code_enc FROM cakto_checkout_intents WHERE callback=$1',[data.callback])
+      const intent=await pool.query<{wallet:string,plan:string,wallet_code_enc:string|null,referral_code:string|null}>('SELECT wallet,plan,wallet_code_enc,referral_code FROM cakto_checkout_intents WHERE callback=$1',[data.callback])
       const matched=intent.rows[0]
       const legacyIntent=plan.id==='pack_10'&&matched?.plan==='pack_15'
       if(!matched||matched.plan!==plan.id&&!legacyIntent)return 'unmatched'
@@ -735,6 +738,8 @@ export class PostgresCaktoStore{
             await client.query('UPDATE cakto_checkout_intents SET wallet_code_enc=NULL WHERE callback=$1',[data.callback])
           }
         }
+        if(result.rowCount&&normalizedCustomerPhone)
+          await recordReferral(client,normalizedCustomerPhone,matched.referral_code||'','purchase')
         return result.rowCount?'approved':row?.state==='paid'?'duplicate':'ignored'
       })
     })
@@ -802,7 +807,7 @@ export class PostgresCaktoStore{
     const phone=normalizedPhone(raw);if(!phone)return false
     return this.persist(async()=>{
       await this.ready
-      const result=await pool.query("SELECT 1 FROM cakto_purchases WHERE phone_hash=ANY($1::text[]) AND plan IN ('pack_10','pack_15') AND state='paid' LIMIT 1",[commandPhoneHashVariants(phone)])
+      const result=await pool.query("SELECT 1 FROM cakto_purchases WHERE phone_hash=ANY($1::text[]) AND state='paid' AND (plan IN ('pack_10','pack_15') OR (plan='invite_credit' AND used=0)) LIMIT 1",[commandPhoneHashVariants(phone)])
       return Boolean(result.rowCount)
     })
   }
@@ -1074,7 +1079,7 @@ export async function caktoRoute(req:IncomingMessage,res:ServerResponse,url:URL)
       const raw=walletFromRequest(req)
       if(!await caktoStore().upgradeEligible(raw)){json(res,409,{error:'O upgrade fica disponível para uma carteira com pacote ativo e sem VIP.'});return true}
       const offer=caktoUpgradeOffer(),target=new URL(offer.url)
-      target.searchParams.set('callback',await caktoStore().intent(raw,offer.id))
+      target.searchParams.set('callback',await caktoStore().intent(raw,offer.id,referralCodeFromRequest(req)))
       json(res,201,{url:target.href});return true
     }
     const plan=caktoOffers().find(x=>x.id===data.plan&&x.available)
@@ -1082,7 +1087,7 @@ export async function caktoRoute(req:IncomingMessage,res:ServerResponse,url:URL)
     let raw=walletFromRequest(req)
     if(!await caktoStore().hasWallet(raw))raw=await caktoStore().createWallet()
     setWalletCookie(req,res,raw)
-    const target=new URL(plan.url);target.searchParams.set('callback',await caktoStore().intent(raw,plan.id))
+    const target=new URL(plan.url);target.searchParams.set('callback',await caktoStore().intent(raw,plan.id,referralCodeFromRequest(req)))
     json(res,201,{url:target.href,accessCode:raw})
   }catch{
     console.error('Falha ao atender o checkout Cakto.')

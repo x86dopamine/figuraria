@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {freeVipNotice} from '../src/free-vip-notice.ts'
 
 test('resgate grátis limita duração, código e número',()=>{
   const directory=mkdtempSync(join(tmpdir(),'figuraria-free-test-'))
@@ -76,4 +77,17 @@ test('resgate grátis limita duração, código e número',()=>{
     })
     assert.equal(result.status,0,result.stderr||result.error?.message)
   }finally{rmSync(directory,{recursive:true,force:true})}
+})
+
+test('oferta após resgate mantém a indicação original separada do convite pessoal',()=>{
+  const inviter='a'.repeat(32)
+  const buyer='b'.repeat(32)
+  const text=freeVipNotice(true,buyer,inviter)
+  const links=[...text.matchAll(/https:\/\/figuraria\.onrender\.com\/convite\/\S+/g)].map(match=>new URL(match[0]))
+  assert.deepEqual(links.map(link=>[link.pathname,link.searchParams.get('plano')]),[
+    ['/convite/'+inviter,'pack_10'],
+    ['/convite/'+inviter,'vip_lifetime'],
+    ['/convite/'+buyer,null],
+  ])
+  assert.match(freeVipNotice(true,buyer),/https:\/\/pay\.cakto\.com\.br\//)
 })

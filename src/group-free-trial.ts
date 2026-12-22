@@ -5,6 +5,7 @@ import {pool, transaction} from './db.ts'
 import {encryptDelivery, decryptDelivery} from './cakto.ts'
 import {freeTrialPhoneHash} from './free-trial-store.ts'
 import {commandPhoneVariants} from './whatsapp-command-access.ts'
+import {issueReferralInvite,recordReferral} from './referrals.ts'
 
 export const freeTrialGroupUrl = 'https://chat.whatsapp.com/JBPZEf5eTdr4DKIV0HEsX3'
 export const freeTrialGroupInvite = 'JBPZEf5eTdr4DKIV0HEsX3'
@@ -33,7 +34,7 @@ function local() {
   return database
 }
 
-export async function createGroupFreeTrial(outputs:Output[],duration:number) {
+export async function createGroupFreeTrial(outputs:Output[],duration:number,referralCode='') {
   if(!Number.isFinite(duration)||duration>10||duration<0)throw Error('A figurinha grátis pode ter até 10 segundos.')
   const code='FGN-'+randomBytes(12).toString('hex').toUpperCase()
   const codeHash=hash(code)
@@ -41,7 +42,8 @@ export async function createGroupFreeTrial(outputs:Output[],duration:number) {
   const expires=Date.now()+30*60_000
   if(postgres()) {
     await pool.query('DELETE FROM group_free_codes WHERE expires<$1',[Date.now()])
-    await pool.query("INSERT INTO group_free_codes(code_hash,payload,expires,state) VALUES($1,$2,$3,'pending')",[codeHash,payload,expires])
+    await pool.query(`INSERT INTO group_free_codes(code_hash,payload,expires,state,referral_code)
+      VALUES($1,$2,$3,'pending',(SELECT code FROM figuraria_referral_invites WHERE code=$4))`,[codeHash,payload,expires,referralCode])
   } else {
     local().prepare('DELETE FROM group_free_codes WHERE expires<?').run(Date.now())
     local().prepare("INSERT INTO group_free_codes(code_hash,payload,expires,state) VALUES(?,?,?,'pending')").run(codeHash,payload,expires)
@@ -190,14 +192,28 @@ export async function releaseGroupFreeTrial(codeHash:string,phoneHash:string) {
   }
 }
 
-export async function completeGroupFreeTrial(codeHash:string,phoneHash:string) {
+export async function groupTrialInvite(phone:string){
+  return postgres()?transaction(client=>issueReferralInvite(client,phone)):''
+}
+
+export async function completeGroupFreeTrial(codeHash:string,phoneHash:string,phone:string) {
   if(postgres()) {
-    await transaction(async client=>{
-      await client.query("UPDATE group_free_uses SET state='sent' WHERE phone_hash=$1 AND code_hash=$2",[phoneHash,codeHash])
-      await client.query("UPDATE group_free_codes SET state='sent',payload='' WHERE code_hash=$1",[codeHash])
+    return transaction(async client=>{
+      const used=await client.query("UPDATE group_free_uses SET state='sent' WHERE phone_hash=$1 AND code_hash=$2 AND state='claimed'",[phoneHash,codeHash])
+      if(!used.rowCount)return {inviteCode:'',referralCode:''}
+      const sent=await client.query<{referral_code:string|null}>(
+        "UPDATE group_free_codes SET state='sent',payload='' WHERE code_hash=$1 RETURNING referral_code",[codeHash])
+      const referralCode=await recordReferral(client,phone,sent.rows[0]?.referral_code||'','sticker')
+      const inviteCode=await issueReferralInvite(client,phone)
+      return {inviteCode,referralCode}
     })
-  } else {
-    local().prepare("UPDATE group_free_uses SET state='sent' WHERE phone_hash=? AND code_hash=?").run(phoneHash,codeHash)
-    local().prepare("UPDATE group_free_codes SET state='sent',payload='' WHERE code_hash=?").run(codeHash)
   }
+  const db=local()
+  db.exec('BEGIN IMMEDIATE')
+  try{
+    db.prepare("UPDATE group_free_uses SET state='sent' WHERE phone_hash=? AND code_hash=? AND state='claimed'").run(phoneHash,codeHash)
+    db.prepare("UPDATE group_free_codes SET state='sent',payload='' WHERE code_hash=?").run(codeHash)
+    db.exec('COMMIT')
+    return {inviteCode:'',referralCode:''}
+  }catch(error){db.exec('ROLLBACK');throw error}
 }

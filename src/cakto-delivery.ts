@@ -4,7 +4,7 @@ import {vipGroupUrl} from './free-vip-notice.ts'
 export type AccessEmail={email:string,code:string,plan:string,test:boolean}
 type Fetcher=(input:string|URL|Request,init?:RequestInit)=>Promise<Response>
 type Store=CaktoStore|PostgresCaktoStore
-type Sender={sendText(phone:string,text:string):Promise<unknown>}
+type Sender={sendText(phone:string,text:string):Promise<unknown>,sendReferralProgress?(text:string,id:string):Promise<unknown>}
 
 const planName=(plan:string)=>plan==='pack_10'?'Pacote 10':plan==='pack_15'?'Pacote 15':plan==='vip_upgrade'?'Upgrade para VIP vitalício':'VIP vitalício'
 export async function sendAccessEmail(message:AccessEmail,fetcher:Fetcher=fetch){
@@ -63,6 +63,12 @@ export function startCaktoDeliveryWorker(options:{getStore:()=>Store,getWhatsApp
         try{
           if(job.channel==='whatsapp'){
             const bot=options.getWhatsApp()
+            if(job.payload.groupNotice){
+              if(!bot?.sendReferralProgress)throw Error('Grupo de resgate indisponível.')
+              await bot.sendReferralProgress(job.payload.groupNotice,job.id)
+              await store.finishDelivery(job.id,true)
+              continue
+            }
             if(!bot||!job.payload.phone)throw Error('WhatsApp indisponível.')
             await bot.sendText(job.payload.phone,job.payload.notice||accessMessage(job.payload))
             const followUp=!job.payload.notice&&job.payload.code

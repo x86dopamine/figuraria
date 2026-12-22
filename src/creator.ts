@@ -8,6 +8,7 @@ import { clientAddress } from './client-address.ts'
 import {isMediaEffect,isMediaLook} from './effects.ts'
 import {CaktoCreditsError,CaktoStorageError,caktoReady,caktoStore,walletFromRequest,creditNotice,setWalletCookie} from './cakto.ts'
 import {createGroupFreeTrial} from './group-free-trial.ts'
+import {referralCodeFromRequest} from './referrals.ts'
 
 const types = new Set([
   'image/png','image/jpeg','image/webp','image/gif','video/mp4','video/quicktime',
@@ -203,7 +204,7 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     const outputDuration=(outputs.find(item=>item.type==='sticker')?.duration??Number(duration))||5
     const qualityAdjusted=outputs.some(item=>item.qualityAdjusted)
     if(freeTrial){
-      const result=await createGroupFreeTrial(outputs.map(item=>({...item,filename:item.type==='sticker'?'figuraria.webp':item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4'})),outputDuration)
+      const result=await createGroupFreeTrial(outputs.map(item=>({...item,filename:item.type==='sticker'?'figuraria.webp':item.type==='audio'?'audio-separado.ogg':'video-com-som.mp4'})),outputDuration,referralCodeFromRequest(req))
       console.info('[criador] Grátis pronta',{mode,duration:outputDuration,ms:Date.now()-creationStarted})
       respond(200,{freeTrial:result,duration:outputDuration,qualityAdjusted});return true
     }

@@ -1,4 +1,4 @@
-import {freeTrialGroupInvite,normalizeGroupTrialCode,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial} from './group-free-trial.ts'
+import {freeTrialGroupInvite,normalizeGroupTrialCode,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
 import {freeVipNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
@@ -527,7 +527,8 @@ export class LocalWhatsApp {
       return
     }
     if(claim.state==='used'){
-      await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:freeVipNotice(false)}))
+      const inviteCode=await groupTrialInvite(phone)
+      await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:freeVipNotice(false,inviteCode)},{quoted:message}))
       return
     }
     if(claim.state!=='claimed')return
@@ -553,9 +554,10 @@ export class LocalWhatsApp {
       console.warn('[resgate grátis] Falha no envio da figurinha.',{attempted})
       throw error
     }
-    await completeGroupFreeTrial(claim.codeHash,claim.phoneHash)
+    const {inviteCode,referralCode}=await completeGroupFreeTrial(claim.codeHash,claim.phoneHash,phone)
     console.info('[resgate grátis] Figurinha encaminhada ao WhatsApp.')
-    await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:freeVipNotice(true)},{quoted:message}))
+    if(inviteCode||!process.env.DATABASE_URL)
+      await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:freeVipNotice(true,inviteCode,referralCode)},{quoted:message}))
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
     const participant=String(message?.key?.participant||(message?.key?.fromMe?sock.user?.id||'':''))
@@ -710,6 +712,13 @@ export class LocalWhatsApp {
   }
   recoverFreeDeliveryCode(reservationId:string,code:string){return this.orders.recoverFreeDeliveryCode(reservationId,code)}
   hasFreeDeliveryOrder(reservationId:string){return this.orders.hasFreeDeliveryOrder(reservationId)}
+  async sendReferralProgress(text:string,deliveryId:string){
+    const sock=this.requireSocket(),jid=this.freeTrialGroupJid
+    if(!jid)throw Error('Grupo de resgate indisponível.')
+    const messageId='3EB0'+createHash('sha256').update('referral:'+deliveryId).digest('hex').toUpperCase().slice(0,18)
+    this.stickerCommands.trackOutgoing(messageId)
+    await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
+  }
   async sendText(phone:string,text:string):Promise<string[]>{
     const normalized=phone.replace(/\D/g,'')
     if(!/^[1-9]\d{7,14}$/.test(normalized))throw Error('Número de WhatsApp inválido.')

@@ -3,10 +3,10 @@ import test from 'node:test'
 import {freeVipNotice,freeVipInteractiveNotice,planWelcomeNotice,vipGroupUrl} from '../src/free-vip-notice.ts'
 import {renderPlanCatalog} from '../src/catalog.ts'
 
-test('mensagens e cartão de planos incluem o convite do grupo VIP',()=>{
+test('mensagens de resgate não incluem convite direto e cartão de planos mantém o convite',()=>{
   for(const message of [freeVipNotice(),freeVipNotice(true),planWelcomeNotice()]){
-    assert.ok(message.includes(vipGroupUrl))
     assert.match(message,/grupo VIP/)
+    assert.equal(message.includes(vipGroupUrl),false)
   }
   const catalog=renderPlanCatalog()
   assert.ok(catalog.includes(`href="${vipGroupUrl}"`))
@@ -26,3 +26,4 @@ test('aviso de figurinha grátis no grupo usa dois checkouts e um botão de indi
   assert.match(buttons[1].url,/convite\/[a-f0-9]{32}\?plano=pack_10/)
   assert.deepEqual({name:buttons[2].name,id:buttons[2].id},{name:'quick_reply',id:'.indicar'})
 })
+

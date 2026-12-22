@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { convertMedia } from './media.ts'
+import { convertMediaForSite } from './conversion-service.ts'
 import type {CropRegion} from './media.ts'
 import type { AudioMode } from './media.ts'
 import { transferRoute } from './transfers.ts'
@@ -166,8 +166,11 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     catch(error){if(caktoReady())throw error}
   }
   const freeTrial=!preview&&!access?.active
-  const maxClip=!access?.active||mode==='static'?10:20
+  const maxClip=preview?20:!access?.active||mode==='static'?10:20
   const duration=Number(url.searchParams.get('duration')||10)
+  if(Number.isFinite(duration)&&duration>maxClip&&!preview&&!access?.active&&duration<=20){
+    reply(res,402,{error:'Trechos acima de 10 segundos precisam de um plano ativo. A opção gratuita permite até 10 segundos.'});return true
+  }
   if(!Number.isFinite(start)||start<0||start>3600||!Number.isFinite(duration)||duration<1||duration>maxClip) {
     reply(res,400,{error:`Escolha um trecho de vídeo entre 1 e ${maxClip} segundos.`}); return true
   }
@@ -249,13 +252,13 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
       const onProgress=(stage:string)=>{if(job)job.stage=stage}
       let outputs
       if(preview){
-        outputs=await convertMedia(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,look,quick:true,preview:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+        outputs=await convertMediaForSite(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,look,quick:true,preview:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
       }else if(mode==='sound') {
-        const sticker=await convertMedia(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,look,quick:true,requireAudio:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+        const sticker=await convertMediaForSite(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,look,quick:true,requireAudio:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
         outputs=sticker
         if(!outputs.some(item=>item.type==='audio')) throw Error('Não encontramos som no vídeo. Escolha uma faixa de áudio para continuar.')
       } else {
-        outputs=await convertMedia(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,look,quick:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+        outputs=await convertMediaForSite(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,look,quick:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
       }
       const outputDuration=(outputs.find(item=>item.type==='sticker')?.duration??Number(duration))||5
       const qualityAdjusted=outputs.some(item=>item.qualityAdjusted)
@@ -313,3 +316,4 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
   }
   return true
 }
+

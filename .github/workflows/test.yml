@@ -21,4 +21,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - run: node --test test/whatsapp-command-access.test.ts test/cakto.test.ts test/whatsapp-commands.test.ts test/vip-duration.test.ts
+      - run: pnpm typecheck
+      - run: node --test test/conversion-service.test.ts test/creator-duration-validation.test.ts test/vip-group.test.ts test/whatsapp-command-access.test.ts test/cakto.test.ts test/whatsapp-commands.test.ts test/vip-duration.test.ts
+

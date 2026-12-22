@@ -72,7 +72,7 @@ async function handleRequest(req:import('node:http').IncomingMessage,res:import(
 }
 
 export function createApp() {
-  return createHttpServer({requestTimeout: 30_000},handleRequest)
+  return createHttpServer({requestTimeout: 120_000, headersTimeout: 30_000},handleRequest)
 }
 
 if(import.meta.main) {
@@ -85,7 +85,7 @@ if(import.meta.main) {
   const keyFile=process.env.HTTPS_KEY_FILE
   if(Boolean(certFile)!==Boolean(keyFile)) throw new Error('Configure HTTPS_CERT_FILE e HTTPS_KEY_FILE juntos.')
   const server=certFile&&keyFile
-    ?createHttpsServer({cert:readFileSync(certFile),key:readFileSync(keyFile),requestTimeout:30_000},handleRequest)
+    ?createHttpsServer({cert:readFileSync(certFile),key:readFileSync(keyFile),requestTimeout:120_000,headersTimeout:30_000},handleRequest)
     :createApp()
   const protocol=certFile?'https':'http'
   server.listen(port,host,()=>console.log(`Figuraria disponível em ${protocol}://${host}:${port}`))

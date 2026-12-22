@@ -443,7 +443,7 @@ async function convertMediaImpl(
   input: Buffer, mime: string, audioMode: AudioMode, stickerMode: 'source' | 'static' = 'source',
   framing: 'contain' | 'cover' = 'contain',
   externalAudio?: { bytes: Buffer, mime: string }, startSeconds = 0, durationSeconds = 10,
-  options:{effect?:MediaEffect,look?:MediaLook,preview?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,quick?:boolean,singleLongSound?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
+  options:{effect?:MediaEffect,look?:MediaLook,preview?:boolean,requireAudio?:boolean,maxDurationSeconds?:number,crop?:CropRegion,fast?:boolean,quick?:boolean,singleLongSound?:boolean,deadlineAt?:number,onProgress?:(stage:string)=>void}={},
 ): Promise<MediaOutput[]> {
   if (!Buffer.isBuffer(input) || !input.length || input.length > maxInput) {
     throw new MediaError('Envie um arquivo de mídia de até 16 MiB.')
@@ -521,6 +521,8 @@ async function convertMediaImpl(
       audioInput = ['-protocol_whitelist', 'file', '-i', audioSource]
     }
     const hasAudio = Boolean(externalAudio) || streams.some(s => s.codec_type === 'audio')
+    if(options.requireAudio&&!hasAudio)
+      throw new MediaError('Não encontramos som no vídeo. Escolha uma faixa de áudio para continuar.')
     const audioMap = externalAudio ? ['-map', '1:a:0'] : ['-map', '0:a:0']
     const encode = (args: string[], attemptDeadline=deadline,seekStart=clipStart,clipLength=renderedDuration) => run(process.env.FFMPEG_PATH || 'ffmpeg', [
       '-nostdin', '-y', '-filter_threads', quickProfile?'2':'1', '-xerror', ...inputOptions.map((value,index)=>inputOptions[index-1]==='-ss'?String(seekStart):value), ...audioInput,
@@ -687,8 +689,10 @@ async function convertMediaImpl(
       else if(estimate>limit*2){profile=3;quality=36}
       else if(estimate>limit*0.94)chooseProfile(0,estimate*1.5)
       const metadataReserve=hasAudio&&audioMode==='separate'?64:0
+      // Leave time for the Opus track after a successful WebP encode.
+      const imageDeadline=metadataReserve?Math.max(Date.now()+1_000,deadline-5_000):deadline
       let triedFullFrames=false
-      for(let attempt=0;attempt<4&&Date.now()<deadline;attempt++){
+      for(let attempt=0;attempt<4&&Date.now()<imageDeadline;attempt++){
         const [fps,detail]=profiles[profile]
         options.onProgress?.(`Codificando a animação: tentativa ${attempt+1} de 4.`)
         try{
@@ -701,7 +705,7 @@ async function convertMediaImpl(
           if(preferFullFrames){
             triedFullFrames=true
             try{
-              await encodeWebp(file,renderedDuration,clipStart,Math.min(deadline,Date.now()+12_000),quality,detail,fps,true)
+              await encodeWebp(file,renderedDuration,clipStart,Math.min(imageDeadline,Date.now()+12_000),quality,detail,fps,true)
               if((await stat(file)).size+metadataReserve<=limit){
                 const independent=prepareStickerAttribution(keepAnimation(await readFile(file),renderedDuration,true))
                 if(independent.length+metadataReserve<=limit){candidate=independent;fullFrames=true}
@@ -711,15 +715,15 @@ async function convertMediaImpl(
             }
           }
           if(!candidate){
-            await encodeWebp(file,renderedDuration,clipStart,Math.min(deadline,Date.now()+24_000),quality,detail,fps)
+            await encodeWebp(file,renderedDuration,clipStart,Math.min(imageDeadline,Date.now()+24_000),quality,detail,fps)
             candidate=prepareStickerAttribution(keepAnimation(await readFile(file),renderedDuration))
           }
           // Very low quality can leave visible blocks even after fitting.
           // Reuse spare bytes on these clips at the same detail and FPS.
-          if(quality<32&&candidate.length+metadataReserve<limit*0.75&&deadline-Date.now()>5_000){
+          if(quality<32&&candidate.length+metadataReserve<limit*0.75&&imageDeadline-Date.now()>5_000){
             const higherQuality=Math.min(38,Math.floor(quality*Math.pow(limit*0.92/candidate.length,1.05)),quality+12)
             try{
-              await encodeWebp(file,renderedDuration,clipStart,Math.min(deadline,Date.now()+6_000),higherQuality,detail,fps,fullFrames)
+              await encodeWebp(file,renderedDuration,clipStart,Math.min(imageDeadline,Date.now()+6_000),higherQuality,detail,fps,fullFrames)
               const improved=prepareStickerAttribution(keepAnimation(await readFile(file),renderedDuration,fullFrames))
               if(improved.length+metadataReserve<=limit){candidate=improved;quality=higherQuality}
             }catch{
@@ -731,7 +735,11 @@ async function convertMediaImpl(
             sticker=candidate;qualityAdjusted=profile>0||quality<40;break
           }
           const next=Math.floor(quality*Math.pow(limit*0.88/candidate.length,0.7))
-          if(profile===3&&next>=24&&attempt===0)quality=next
+          // A modest quality adjustment works near the limit. On a much
+          // larger miss, use the existing smaller profile at the same FPS
+          // immediately. A second full pass at 384 px rarely fits in that case.
+          const nearLimit=candidate.length+metadataReserve<=limit*1.45
+          if(profile===3&&next>=24&&attempt===0&&nearLimit)quality=next
           else if(profile>=3){
             if(profile===profiles.length-1)quality=Math.max(8,Math.floor(quality*0.75))
             else{

@@ -63,6 +63,7 @@ function message(text,state='') {
 
 const minimumCreationDisplayTime=1250;
 let creationInProgress=false;
+let pendingCreation;
 let creationProgressMode='idle';
 let creationProgressFrame=0;
 let creationProgressValue=0;
@@ -1024,6 +1025,62 @@ function encodeBase64(bytes) {
   return btoa(binary);
 }
 
+function pauseCreationPolling(ms) {
+  return new Promise(resolve=>setTimeout(resolve,ms));
+}
+
+async function readCreationStatus(id) {
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),15000);
+  try {
+    const response=await fetch('/api/creation-jobs/'+encodeURIComponent(id),{
+      cache:'no-store',signal:controller.signal
+    });
+    if(response.status===404)return {response,data:null};
+    return {response,data:await readJsonResponse(response,'Não foi possível consultar sua criação.')};
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function checkCreationStatus(id) {
+  for(let failures=0;;failures++){
+    try {
+      const result=await readCreationStatus(id);
+      if(result.response.status<500||result.data?.error)return result;
+    } catch {
+      // A temporary network failure can occur while the server is encoding.
+    }
+    if(failures>=12)throw Error('A conexão com o conversor caiu. Toque em Criar figurinha para consultar o mesmo envio.');
+    setCreationProgress('Reconectando ao conversor…',creationProgressMode);
+    await pauseCreationPolling(Math.min(1000+failures*500,5000));
+  }
+}
+
+async function startCreation(params,headers,body,request) {
+  let current;
+  if(request.job||request.uploadAttempted){
+    current=await checkCreationStatus(request.job||request.id);
+    if(current.response.status!==404||request.job)return current;
+  }
+  const upload=async()=>{
+    request.uploadAttempted=true;
+    try {
+      const response=await fetch('/api/create?'+params.toString(),{method:'POST',headers,body});
+      const data=await readJsonResponse(response,'Não foi possível criar a figurinha.');
+      if(response.status<500||data.error)return {response,data};
+    } catch {
+      // Look up the original upload before sending the video again.
+    }
+    return checkCreationStatus(request.id);
+  };
+  current=await upload();
+  if(current.response.status===404)current=await upload();
+  if(current.response.status===404)
+    throw Error('O envio foi interrompido. Toque em Criar figurinha para tentar novamente com a mesma mídia.');
+  return current;
+}
+
 createButton.addEventListener('click',async()=>{
   if(creationInProgress)return;
   if(!selectedFile) {
@@ -1062,35 +1119,38 @@ createButton.addEventListener('click',async()=>{
     if(cropActive&&!isPhoto(sourceFile))params.set('crop',cropQueryValue());
     let body=upload;
     const headers={'Content-Type':upload.type||sourceFile.type};
-    if(sourceFile.type.startsWith('video/')||sourceFile.type==='image/gif') {
+    if(sourceAudio&&sourceMode==='sound'){
       const form=new FormData();
-      form.append('media',sourceFile);
-      if(sourceAudio&&sourceMode==='sound') form.append('audio',sourceAudio);
+      form.append('media',upload);
+      form.append('audio',sourceAudio);
       body=form;
       delete headers['Content-Type'];
     }
-    setCreationProgress('Enviando sua mídia e criando a figurinha.','processing');
+    const selection=params.toString();
+    if(!pendingCreation||pendingCreation.file!==sourceFile||pendingCreation.audio!==sourceAudio||
+      pendingCreation.selection!==selection||isPhoto(sourceFile)){
+      const random=crypto.getRandomValues(new Uint8Array(32));
+      const id=Array.from(random,byte=>byte.toString(16).padStart(2,'0')).join('');
+      pendingCreation={id,file:sourceFile,audio:sourceAudio,selection};
+    }
+    const request=pendingCreation;
     params.set('async','1');
-    let response=await fetch('/api/create?'+params.toString(),{method:'POST',headers,body});
-    let data=await readJsonResponse(response,'Não foi possível criar a figurinha.');
-    if(!response.ok) throw Error(data.error||'Não foi possível criar a figurinha.');
-    if(response.status===202&&data.job){
-      const job=data.job;
-      let failures=0;
-      while(response.status===202){
-        await new Promise(resolve=>setTimeout(resolve,750));
-        try{
-          response=await fetch('/api/creation-jobs/'+encodeURIComponent(job),{cache:'no-store',signal:AbortSignal.timeout(15000)});
-          data=await readJsonResponse(response,'Não foi possível consultar sua criação.');
-          failures=0;
-        }catch(error){
-          if(++failures>=15)throw Error('A conexão foi interrompida. Confira sua internet e tente novamente.');
-          response={status:202,ok:true};
-          continue;
-        }
-        if(!response.ok)throw Error(data.error||'Não foi possível criar a figurinha.');
-        if(data.stage)setCreationProgress(data.stage,'processing');
-      }
+    params.set('requestId',request.id);
+    setCreationProgress(request.job?'Consultando sua criação.':'Enviando sua mídia.');
+    let {response,data}=await startCreation(params,headers,body,request);
+    while(response.status===202){
+      request.job=data.job||request.job||request.id;
+      const queued=data.state==='queued';
+      const stage=queued&&data.position>0?`Sua posição na fila é ${data.position}.`:data.stage;
+      setCreationProgress(stage||'Criando a figurinha.',queued?'preparing':'processing');
+      await pauseCreationPolling(queued?1200:750);
+      ({response,data}=await checkCreationStatus(request.job));
+    }
+    pendingCreation=undefined;
+    if(!response.ok){
+      throw Error(data?.error||(response.status===404
+        ?'A criação expirou ou o servidor reiniciou. Confira seus créditos antes de criar novamente.'
+        :'Não foi possível criar a figurinha.'));
     }
     if(data.freeTrial?.code){
       await finishCreationProgress('Figurinha pronta para resgatar.');
@@ -1141,7 +1201,7 @@ createButton.addEventListener('click',async()=>{
     message(completion+(data.qualityAdjusted?' A mídia foi ajustada ao limite de tamanho do WhatsApp.':''));
     if(window.figurariaWhatsApp?.transport==='service')await openShare(artifacts);
   } catch(error) {
-    message(error instanceof Error?error.message:'Não foi possível criar a figurinha.','error');
+    message(error instanceof TypeError?'A conexão falhou. Tente novamente com a mesma mídia.':error instanceof Error?error.message:'Não foi possível criar a figurinha.','error');
   } finally {
     clearCreationProgress();
     creationInProgress=false;

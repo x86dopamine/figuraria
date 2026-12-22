@@ -1,5 +1,5 @@
 import {freeTrialGroupInvite,normalizeGroupTrialCode,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
-import {freeVipNotice} from './free-vip-notice.ts'
+import {freeVipNotice,freeVipInteractiveNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
 import {referralProgress,referralProgressMessage} from './referrals.ts'
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
@@ -580,7 +580,8 @@ export class LocalWhatsApp {
     const {inviteCode,referralCode}=await completeGroupFreeTrial(claim.codeHash,claim.phoneHash,phone)
     console.info('[resgate grátis] Figurinha encaminhada ao WhatsApp.')
     if(inviteCode||!process.env.DATABASE_URL)
-      await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:freeVipNotice(true,inviteCode,referralCode)},{quoted:message}))
+      const notice=generateWAMessageFromContent(recipient,freeVipInteractiveNotice(referralCode),{userJid:sock.user?.id})
+      await this.sendWhileConnected(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!}))
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
     const participant=String(message?.key?.participant||(message?.key?.fromMe?sock.user?.id||'':''))
@@ -1263,7 +1264,10 @@ export class LocalWhatsApp {
         const jid=message.key.remoteJid
         if(!jid||!message.key.id)continue
         const content=normalizeMessageContent(message.message)
-        const plainText=content?.conversation||content?.extendedTextMessage?.text||''
+        const nativeReply=content?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson
+        let buttonReply=''
+        if(typeof nativeReply==='string')try{const params=JSON.parse(nativeReply);if(typeof params?.id==='string')buttonReply=params.id}catch{}
+        const plainText=content?.conversation||content?.extendedTextMessage?.text||content?.buttonsResponseMessage?.selectedButtonId||buttonReply||''
         if(plainText.trim().toLowerCase()==='.indicar'){
           if(jid.endsWith('@g.us')&&!this.stickerCommands.isOutgoing(message.key.id)&&
             liveStickerCommandEvent(message,event.type,ownCommandsSince)){

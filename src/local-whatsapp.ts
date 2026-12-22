@@ -1,6 +1,7 @@
 import {freeTrialGroupInvite,normalizeGroupTrialCode,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
 import {freeVipNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
+import {referralProgress,referralProgressMessage} from './referrals.ts'
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -490,19 +491,41 @@ export class LocalWhatsApp {
       console.info('[resgate grátis] Grupo de resgate conectado.')
     }
   }
-  private async redeemGroupFreeTrial(sock:Socket,message:any,jid:string,code:string) {
-    if(sock!==this.socket||this.state.paused||message.key?.fromMe)return
+  private async freeTrialGroupMatches(sock:Socket,jid:string){
+    if(!jid.endsWith('@g.us'))return false
     const groupJid=this.freeTrialGroupJid||(await this.sendWhileConnected(sock,()=>sock.groupGetInviteInfo(freeTrialGroupInvite))).id
-    if(groupJid!==jid){console.info('[resgate grátis] Código recebido em outro grupo.');return}
+    return groupJid===jid
+  }
+  private async groupSenderPhone(sock:Socket,message:any,jid:string){
+    if(message.key?.fromMe)return this.senderPhone(sock.user?.id||'',sock.user?.lid||'')
     const participant=String(message.key?.participant||message.participant||'')
     const alternate=String(message.key?.participantAlt||'')
-    let phone=await this.senderPhone(participant,alternate)
-    if(!phone&&participant){
-      const metadata=await sock.groupMetadata(jid)
-      const normalized=jidNormalizedUser(participant)
-      const member=metadata.participants.find(p=>[p.id,p.lid].some(id=>id&&jidNormalizedUser(id)===normalized))
-      if(member)phone=await this.senderPhone(member.id,member.phoneNumber||'')
+    const phone=await this.senderPhone(participant,alternate)
+    if(phone||!participant)return phone
+    const metadata=await sock.groupMetadata(jid)
+    const normalized=jidNormalizedUser(participant)
+    const member=metadata.participants.find(p=>[p.id,p.lid].some(id=>id&&jidNormalizedUser(id)===normalized))
+    return member?this.senderPhone(member.id,member.phoneNumber||''):''
+  }
+  private async replyReferralCommand(sock:Socket,message:any,jid:string){
+    if(sock!==this.socket||this.state.paused||!await this.freeTrialGroupMatches(sock,jid))return
+    if(!this.sends.claimNotice('referral-command:'+jid+':'+message.key.id,10*60_000))return
+    let text='Não consegui identificar seu número para mostrar o convite. Tente enviar .indicar de novo.'
+    try{
+      const phone=await this.groupSenderPhone(sock,message,jid)
+      if(phone&&process.env.DATABASE_URL)text=referralProgressMessage(await referralProgress(phone))
+      else if(phone)text='As indicações estão temporariamente indisponíveis. Tente novamente em instantes.'
+    }catch{
+      console.warn('[indicação] Falha ao consultar o progresso do convite.')
+      text='Não consegui consultar suas indicações agora. Tente novamente em instantes.'
     }
+    await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{quoted:message}))
+  }
+  private async redeemGroupFreeTrial(sock:Socket,message:any,jid:string,code:string) {
+    if(sock!==this.socket||this.state.paused||message.key?.fromMe)return
+    if(!await this.freeTrialGroupMatches(sock,jid)){console.info('[resgate grátis] Código recebido em outro grupo.');return}
+    const participant=String(message.key?.participant||message.participant||'')
+    const phone=await this.groupSenderPhone(sock,message,jid)
     if(!phone){
       console.warn('[resgate grátis] Não foi possível identificar o número do participante.')
       if(this.sends.claimNotice('free-identify:'+jid+':'+participant,60_000)){
@@ -1234,6 +1257,15 @@ export class LocalWhatsApp {
         const jid=message.key.remoteJid
         if(!jid||!message.key.id)continue
         const content=normalizeMessageContent(message.message)
+        const plainText=content?.conversation||content?.extendedTextMessage?.text||''
+        if(plainText.trim().toLowerCase()==='.indicar'){
+          if(jid.endsWith('@g.us')&&!this.stickerCommands.isOutgoing(message.key.id)&&
+            liveStickerCommandEvent(message,event.type,ownCommandsSince)){
+            void this.replyReferralCommand(sock,message,jid)
+              .catch(()=>console.warn('[indicação] Não foi possível responder ao comando.'))
+          }
+          continue
+        }
         // A link sent by the connected account targets the conversation where it was sent.
         // Accept fresh linked-device append events as well as notify events.
         if(message.key.fromMe&&!this.stickerCommands.isOutgoing(message.key.id)){
@@ -1277,8 +1309,7 @@ export class LocalWhatsApp {
           continue
         }
         if(jid.endsWith('@g.us')){
-          const groupText=content?.conversation||content?.extendedTextMessage?.text||''
-          const freeCode=normalizeGroupTrialCode(groupText)
+          const freeCode=normalizeGroupTrialCode(plainText)
           const rawTime=message.messageTimestamp as any
           const seconds=typeof rawTime?.toNumber==='function'?rawTime.toNumber():Number(rawTime)
           const sentAt=seconds*1000

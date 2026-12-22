@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto'
 import type {IncomingMessage,ServerResponse} from 'node:http'
 import type {PoolClient} from 'pg'
-import {pool} from './db.ts'
+import {pool,transaction} from './db.ts'
 import {commandPhoneHashVariants} from './whatsapp-command-access.ts'
 import {encryptDelivery} from './cakto.ts'
 
@@ -49,6 +49,30 @@ export async function issueReferralInvite(client:PoolClient,phone:string){
   await client.query(`INSERT INTO figuraria_referral_invites(code,owner_hash,reward_wallet)
     VALUES($1,$2,$3) ON CONFLICT(owner_hash) DO NOTHING`,[randomBytes(16).toString('hex'),owner,randomBytes(32).toString('hex')])
   return (await client.query<{code:string}>('SELECT code FROM figuraria_referral_invites WHERE owner_hash=$1',[owner])).rows[0].code
+}
+
+type ReferralProgress={code:string,total:number,pending:number}
+
+export async function referralProgress(phone:string):Promise<ReferralProgress>{
+  return transaction(async client=>{
+    const code=await issueReferralInvite(client,phone)
+    const {rows:[counts]}=await client.query<{total:number,pending:number}>(`
+      SELECT count(*)::integer AS total,
+        (count(*) FILTER (WHERE NOT purchased AND NOT rewarded))::integer AS pending
+      FROM figuraria_referral_members WHERE invite_code=$1`,[code])
+    return {code,...counts}
+  })
+}
+
+export function referralProgressMessage({code,total,pending}:ReferralProgress){
+  const confirmed=total===1?'amigo confirmado':'amigos confirmados'
+  return `🎁 *Seu link de indicação*
+${referralLink(code)}
+
+*${total} ${confirmed}* pelo seu link.
+*${pending} de 2* figurinhas grátis para o próximo crédito.
+
+Compartilhe seu link. A cada 2 amigos que receberem a figurinha grátis ou 1 amigo com pagamento aprovado, você ganha *1 crédito extra*.`
 }
 
 type ReferralEvent='sticker'|'purchase'

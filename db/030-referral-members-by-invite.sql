@@ -1,0 +1,1 @@
+CREATE INDEX figuraria_referral_members_by_invite ON figuraria_referral_members(invite_code);

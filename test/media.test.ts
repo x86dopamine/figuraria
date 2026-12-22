@@ -434,3 +434,41 @@ test('cortes e transições substituem o quadro inteiro sem misturar cenas',asyn
       `cor da cena incorreta em ${at} ms: ${[...pixel]}`)
   }
 })
+
+test('ajuste de tamanho preserva o maior número de quadros que cabe na sequência regular',async()=>{
+  const source=await fixture('frame-budget.mp4',['-f','lavfi','-i','sine=frequency=400',
+    '-t','1.9','-c:v','libx264','-c:a','aac'])
+  const [sticker,audio]=await convertMedia(source,'video/mp4','separate','source','contain',
+    undefined,0,1.9,{quick:true,requireAudio:true})
+  const readFrames=(bytes:Buffer)=>{
+    const frames:Buffer[]=[]
+    for(let offset=12;offset+8<=bytes.length;){
+      const size=bytes.readUInt32LE(offset+4)
+      if(bytes.toString('ascii',offset,offset+4)==='ANMF')
+        frames.push(bytes.subarray(offset,offset+8+size+(size&1)))
+      offset+=8+size+(size&1)
+    }
+    return frames
+  }
+  const original=readFrames(sticker.bytes)
+  assert.ok(original.length>=15)
+  const metadataSize=sticker.bytes.length-original.reduce((sum,frame)=>sum+frame.length,0)
+  const last=original.length-1
+  const wanted=last-1
+  const sizeFor=(count:number,phase:number)=>Array.from({length:count},
+    (_,index)=>original[Math.floor(index*last/(count-1)+phase)].length).reduce((sum,bytes)=>sum+bytes,metadataSize)
+  const budget=Math.min(...[0.5,0,0.999].map(phase=>sizeFor(wanted,phase)))
+  const maxFrames=Array.from({length:last-1},(_,index)=>last-index).find(count=>
+    [0.5,0,0.999].some(phase=>sizeFor(count,phase)<=budget))
+  assert.ok(maxFrames&&maxFrames>=wanted)
+  const result=await prepareSoundStickerImage(sticker.bytes,audio.bytes,1.9,budget)
+  const selected=readFrames(result.bytes)
+  assert.ok(result.bytes.length<=budget)
+  assert.equal(selected.length,maxFrames)
+  assert.equal(checkAnimation(result.bytes,2_050,maxFrames,budget),checkAnimation(sticker.bytes,2_050))
+  assert.deepEqual(selected[0].subarray(24),original[0].subarray(24))
+  assert.deepEqual(selected.at(-1)!.subarray(24),original.at(-1)!.subarray(24))
+  for(const frame of selected)
+    assert.ok(original.some(item=>item.subarray(24).equals(frame.subarray(24))))
+  assert.deepEqual(bindStickerAudio(result.bytes,audio.bytes),result.bytes)
+})

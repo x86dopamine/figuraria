@@ -14,6 +14,7 @@ import {tiktokRoute} from './tiktok.ts'
 import {startCaktoDeliveryWorker} from './cakto-delivery.ts'
 import {migrate} from './migrate.ts'
 import {referralRoute} from './referrals.ts'
+import {conversionServiceRoute} from './conversion-service.ts'
 
 async function handleRequest(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse) {
     const reply = (status:number, body:string) => {
@@ -23,6 +24,7 @@ async function handleRequest(req:import('node:http').IncomingMessage,res:import(
     try {
       const url = new URL(req.url || '/', 'http://localhost')
       if (req.method === 'GET' && url.pathname === '/health') return reply(200,'OK')
+      if (await conversionServiceRoute(req,res,url)) return
       if (await referralRoute(req,res,url)) return
       if (req.method === 'GET' && url.pathname === '/') url.pathname = '/criador.html'
       if (await operatorRoute(req,res,url)) return
@@ -78,7 +80,8 @@ export function createApp() {
 if(import.meta.main) {
   if(process.env.DATABASE_URL)await migrate()
   await startLocalWhatsApp()
-  startCaktoDeliveryWorker({getStore:()=>caktoStore(),getWhatsApp:localWhatsApp})
+  if(process.env.CAKTO_DELIVERY_WORKER_ENABLED!=='false')
+    startCaktoDeliveryWorker({getStore:()=>caktoStore(),getWhatsApp:localWhatsApp})
   const host=process.env.HOST || '127.0.0.1'
   const port=Number(process.env.PORT || 3000)
   const certFile=process.env.HTTPS_CERT_FILE
@@ -90,4 +93,5 @@ if(import.meta.main) {
   const protocol=certFile?'https':'http'
   server.listen(port,host,()=>console.log(`Figuraria disponível em ${protocol}://${host}:${port}`))
 }
+
 

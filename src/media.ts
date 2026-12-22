@@ -645,9 +645,10 @@ async function convertMediaImpl(
         [Math.min(sourceFps,6),192],[Math.min(sourceFps,5),160],
       ]
       let profile=0,quality=58,estimate=0,firstFrameBytes=0,encoderThreads=2
+      let compressionLevel=3
       const encodeWebp=async(filePath:string,seconds:number,seek:number,attemptDeadline:number,q:number,d:number,fps:number,fullFrames=false)=>{
         await encode(['-map','0:'+index,'-an','-vf',stickerFilter(fps,d),'-c:v',fullFrames?'libwebp':'libwebp_anim',
-          '-threads',String(encoderThreads),'-quality',String(q),'-compression_level','3','-loop','0',filePath],
+          '-threads',String(encoderThreads),'-quality',String(q),'-compression_level',String(compressionLevel),'-loop','0',filePath],
           attemptDeadline,seek,seconds)
       }
       // Use separate parts of long clips so a quiet opening doesn't hide
@@ -753,7 +754,7 @@ async function convertMediaImpl(
           // A modest quality adjustment works near the limit. On a much
           // larger miss, use the existing smaller profile at the same FPS
           // immediately. A second full pass at 384 px rarely fits in that case.
-          const nearLimit=candidate.length+metadataReserve<=limit*1.45
+          const nearLimit=candidate.length+metadataReserve<=limit*1.35
           if(profile===3&&next>=24&&attempt===0&&nearLimit)quality=next
           else if(profile>=3){
             if(profile===profiles.length-1)quality=Math.max(8,Math.floor(quality*0.75))
@@ -761,7 +762,7 @@ async function convertMediaImpl(
               profile=Math.min(profiles.length-1,profile+1)
               quality=profile===4?30:profile===5?28:profile===6?16:12
             }
-          }else if(next>=18&&next<quality-3&&attempt===0)quality=next
+          }else if(next>=18&&next<quality-3&&attempt===0&&nearLimit)quality=next
           else{
             const observed=candidate.length/((detail/512)**2*(fps/sourceFps)*(quality/58)**1.5)
             chooseProfile(Math.min(profiles.length-1,profile+1),observed)
@@ -777,7 +778,15 @@ async function convertMediaImpl(
             }
             throw error
           }
-          conversionTimedOut=true;encoderThreads=1
+          conversionTimedOut=true
+          console.info('[mídia] Perfil do site atingiu o prazo',{attempt:attempt+1,fps,detail,quality,compressionLevel})
+          encoderThreads=1
+          if(compressionLevel===3){
+            // Try the same picture settings with less CPU spent searching for
+            // compression choices before moving to smaller image profiles.
+            compressionLevel=1
+            continue
+          }
           profile=Math.min(profiles.length-1,profile+1);quality=Math.min(quality,40)
           if(attempt===2&&profile<5){profile=5;quality=28}
         }

@@ -12,9 +12,6 @@ ${packCheckout}
 Figurinhas ilimitadas com áudio de até 20 segundos e acesso ao grupo VIP. 66% OFF por tempo limitado.
 ${vipCheckout}
 
-💚 Já pagou o VIP? Entre no grupo VIP
-${vipGroupUrl}
-
 Use o mesmo número do WhatsApp no checkout. O acesso é liberado após a confirmação do pagamento. No cartão, o total pode variar.`
 
 export function freeVipNotice(afterDelivery=false,inviteCode='',referralCode=''){
@@ -23,13 +20,15 @@ export function freeVipNotice(afterDelivery=false,inviteCode='',referralCode='')
     .replace(vipCheckout,referralLink(referralCode,'vip_lifetime')):offers
   const invite=inviteCode?`
 
-🤝 *Seu convite ${referralLabel(inviteCode)}*
+🎁 *Compartilhe seu link e ganhe créditos*
 ${referralLink(inviteCode)}
-Ganhe 1 crédito no bot quando 2 amigos receberem a figurinha grátis ou 1 amigo tiver uma compra aprovada pelo seu convite.
-Para usar o crédito, envie um vídeo com *.som* na legenda no privado do bot.`:''
-  return `${heading}
+A cada *2 amigos que receberem a figurinha grátis* ou *1 amigo com pagamento aprovado*, você ganha *1 crédito extra*.
+O bot mostra o progresso no grupo com o código *${referralLabel(inviteCode)}*. Use seus créditos com *.som* no privado do bot.`:''
+  return `${heading}${invite}
 
-${planOffers}${invite}`
+*Conheça os planos*
+
+${planOffers}`
 }
 
 export function planWelcomeNotice(){

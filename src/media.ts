@@ -642,10 +642,10 @@ async function convertMediaImpl(
         [Math.min(sourceFps,12),384],[Math.min(sourceFps,12),320],[Math.min(sourceFps,10),320],[Math.min(sourceFps,8),256],
         [Math.min(sourceFps,6),192],[Math.min(sourceFps,5),160],
       ]
-      let profile=0,quality=58,estimate=0,encoderThreads=2
-      const encodeWebp=async(filePath:string,seconds:number,seek:number,attemptDeadline:number,q:number,d:number,fps:number,compression=2)=>{
-        await encode(['-map','0:'+index,'-an','-vf',stickerFilter(fps,d),'-c:v','libwebp_anim',
-          '-threads',String(encoderThreads),'-quality',String(q),'-compression_level',String(compression),'-loop','0',filePath],
+      let profile=0,quality=58,estimate=0,firstFrameBytes=0,encoderThreads=2
+      const encodeWebp=async(filePath:string,seconds:number,seek:number,attemptDeadline:number,q:number,d:number,fps:number,fullFrames=false)=>{
+        await encode(['-map','0:'+index,'-an','-vf',stickerFilter(fps,d),'-c:v',fullFrames?'libwebp':'libwebp_anim',
+          '-threads',String(encoderThreads),'-quality',String(q),'-compression_level','3','-loop','0',filePath],
           attemptDeadline,seek,seconds)
       }
       // Estimate a representative sample before encoding the complete clip.
@@ -653,7 +653,7 @@ async function convertMediaImpl(
         try{
           const sample=join(directory,'quick-sample.webp')
           const sampleSeconds=Math.min(0.8,renderedDuration/3)
-          await encodeWebp(sample,sampleSeconds,clipStart+outputDuration*0.35,Math.min(deadline,Date.now()+8_000),quality,512,sourceFps,0)
+          await encodeWebp(sample,sampleSeconds,clipStart+outputDuration*0.35,Math.min(deadline,Date.now()+8_000),quality,512,sourceFps)
           const bytes=await readFile(sample),frames:number[]=[]
           for(let pos=12;pos+8<=bytes.length;){
             const size=bytes.readUInt32LE(pos+4)
@@ -661,6 +661,7 @@ async function convertMediaImpl(
             if(bytes.toString('ascii',pos,pos+4)==='ANMF')frames.push(8+size+size%2)
             pos+=8+size+size%2
           }
+          firstFrameBytes=frames[0]||0
           if(frames.length>1){
             const frameBytes=frames.reduce((a,b)=>a+b,0)
             const delta=(frameBytes-frames[0])/(frames.length-1)
@@ -685,14 +686,48 @@ async function convertMediaImpl(
       else if(estimate>limit*2.3){profile=3;quality=36}
       else if(estimate>limit*2){profile=3;quality=36}
       else if(estimate>limit*0.94)chooseProfile(0,estimate*1.5)
+      const metadataReserve=hasAudio&&audioMode==='separate'?64:0
+      let triedFullFrames=false
       for(let attempt=0;attempt<4&&Date.now()<deadline;attempt++){
         const [fps,detail]=profiles[profile]
         options.onProgress?.(`Codificando a animação: tentativa ${attempt+1} de 4.`)
         try{
-          await encodeWebp(file,renderedDuration,clipStart,Math.min(deadline,Date.now()+24_000),quality,detail,fps)
-          const candidate=prepareStickerAttribution(keepAnimation(await readFile(file),renderedDuration))
-          console.info('[mídia] Perfil do site',{attempt:attempt+1,fps,detail,quality,bytes:candidate.length,estimate})
-          if(candidate.length+(hasAudio&&audioMode==='separate'?64:0)<=limit){
+          // Replacing the entire canvas avoids lines where patches from
+          // different frames meet. Use the sample to bound the extra work.
+          const fullFrameEstimate=firstFrameBytes*(detail/512)**2*Math.sqrt(quality/58)*Math.ceil(fps*renderedDuration)
+          const preferFullFrames=!triedFullFrames&&(firstFrameBytes?fullFrameEstimate<limit:renderedDuration<=2)
+          let fullFrames=false
+          let candidate:Buffer|undefined
+          if(preferFullFrames){
+            triedFullFrames=true
+            try{
+              await encodeWebp(file,renderedDuration,clipStart,Math.min(deadline,Date.now()+12_000),quality,detail,fps,true)
+              if((await stat(file)).size+metadataReserve<=limit){
+                const independent=prepareStickerAttribution(keepAnimation(await readFile(file),renderedDuration,true))
+                if(independent.length+metadataReserve<=limit){candidate=independent;fullFrames=true}
+              }
+            }catch(error){
+              if(!isMediaTimeout(error))throw error
+            }
+          }
+          if(!candidate){
+            await encodeWebp(file,renderedDuration,clipStart,Math.min(deadline,Date.now()+24_000),quality,detail,fps)
+            candidate=prepareStickerAttribution(keepAnimation(await readFile(file),renderedDuration))
+          }
+          // Very low quality can leave visible blocks even after fitting.
+          // Reuse spare bytes on these clips at the same detail and FPS.
+          if(quality<32&&candidate.length+metadataReserve<limit*0.75&&deadline-Date.now()>5_000){
+            const higherQuality=Math.min(38,Math.floor(quality*Math.pow(limit*0.92/candidate.length,1.05)),quality+12)
+            try{
+              await encodeWebp(file,renderedDuration,clipStart,Math.min(deadline,Date.now()+6_000),higherQuality,detail,fps,fullFrames)
+              const improved=prepareStickerAttribution(keepAnimation(await readFile(file),renderedDuration,fullFrames))
+              if(improved.length+metadataReserve<=limit){candidate=improved;quality=higherQuality}
+            }catch{
+              // The first candidate is already valid. Keep it if a retry fails.
+            }
+          }
+          console.info('[mídia] Perfil do site',{attempt:attempt+1,fps,detail,quality,fullFrames,bytes:candidate.length,estimate})
+          if(candidate.length+metadataReserve<=limit){
             sticker=candidate;qualityAdjusted=profile>0||quality<40;break
           }
           const next=Math.floor(quality*Math.pow(limit*0.88/candidate.length,0.7))

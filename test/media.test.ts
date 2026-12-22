@@ -69,6 +69,25 @@ test('GIF e MP4 silencioso continuam figurinhas animadas no modo vídeo', async 
   }
 })
 
+test('modo rápido mantém quadros completos e o áudio sem recompor pixels antigos',async()=>{
+  const input=await fixture('quick-full-frames.mp4',['-f','lavfi','-i','sine=frequency=400',
+    '-t','1.4','-c:v','libx264','-c:a','aac'])
+  const [sticker,audio]=await convertMedia(input,'video/mp4','separate','source','contain',
+    undefined,0,1.4,{quick:true})
+  assert.ok(checkAnimation(sticker.bytes,1500,13)>=1300)
+  for(let pos=12;pos+8<=sticker.bytes.length;){
+    const size=sticker.bytes.readUInt32LE(pos+4),frame=pos+8
+    if(sticker.bytes.toString('ascii',pos,pos+4)==='ANMF'){
+      assert.equal(sticker.bytes.readUIntLE(frame,6),0)
+      assert.equal(sticker.bytes.readUIntLE(frame+6,3),511)
+      assert.equal(sticker.bytes.readUIntLE(frame+9,3),511)
+      assert.equal(sticker.bytes[frame+15]&3,2)
+    }
+    pos=frame+size+(size&1)
+  }
+  assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
+})
+
 test('vídeo com áudio respeita os três modos e o recorte de dez segundos', async () => {
   const input = await fixture('sound.mp4', ['-f', 'lavfi', '-i', 'sine=frequency=400',
     '-t', '12', '-c:v', 'libx264', '-c:a', 'aac'])

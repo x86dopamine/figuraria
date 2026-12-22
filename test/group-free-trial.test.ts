@@ -85,9 +85,11 @@ test('oferta após resgate mantém a indicação original separada do convite pe
   const text=freeVipNotice(true,buyer,inviter)
   const links=[...text.matchAll(/https:\/\/figuraria\.onrender\.com\/convite\/\S+/g)].map(match=>new URL(match[0]))
   assert.deepEqual(links.map(link=>[link.pathname,link.searchParams.get('plano')]),[
+    ['/convite/'+buyer,null],
     ['/convite/'+inviter,'pack_10'],
     ['/convite/'+inviter,'vip_lifetime'],
-    ['/convite/'+buyer,null],
   ])
+  assert.ok(text.indexOf('Compartilhe seu link e ganhe créditos')<text.indexOf('Conheça os planos'))
+  assert.doesNotMatch(text,/chat\.whatsapp\.com|Já pagou o VIP/)
   assert.match(freeVipNotice(true,buyer),/https:\/\/pay\.cakto\.com\.br\//)
 })

@@ -51,7 +51,7 @@ export function freeVipInteractiveNotice(referralCode=''){
   const packUrl=referralCode?referralLink(referralCode,'pack_10'):packCheckout
   const vipUrl=referralCode?referralLink(referralCode,'vip_lifetime'):vipCheckout
   return proto.Message.fromObject({interactiveMessage:{
-    body:{text:'🎉 Sua figurinha grátis foi entregue!\n\nGostou? Crie figurinhas ilimitadas com áudio por apenas R$ 13,48.\n\n👑 Acesso vitalício\n🔥 Liberação após a aprovação do pagamento\n💰 Sem mensalidade'},
+    body:{text:'🎉 Sua figurinha grátis foi entregue!\n\nGostou? Crie figurinhas ilimitadas com áudio por apenas R$ 13,48.\n\n👑 Acesso vitalício\n🔥 Liberação automática após a aprovação do pagamento\n💰 Sem mensalidade'},
     footer:{text:'Escolha uma opção abaixo'},
     nativeFlowMessage:{messageVersion:1,messageParamsJson:'',buttons:[
       {name:'cta_url',buttonParamsJson:JSON.stringify({display_text:'Quero ser VIP',url:vipUrl,merchant_url:vipUrl})},

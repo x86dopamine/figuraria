@@ -5,7 +5,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { bindStickerAudio, convertMedia, maxDirectSoundStickerBytes } from '../src/media.ts'
+import { animatedStickerMaxBytes, bindStickerAudio, checkStickerDeliverySize, convertMedia, prepareSoundStickerImage } from '../src/media.ts'
 
 const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg'
 const ffprobe = process.env.FFPROBE_PATH || 'ffprobe'
@@ -219,8 +219,8 @@ test('som VIP preserva os 20 s e o perfil em uma única figurinha com áudio', a
     const [sticker, audio] = outputs
     const hash=createHash('sha256').update(audio.bytes).digest('base64')
     assert.ok(sticker.bytes.includes(Buffer.from(`\"sound-sha256\":\"${hash}\"`)))
-    assert.equal(sticker.bytes.length > 500 * 1024, complex)
-    const videoMs = checkAnimation(sticker.bytes, 20_100, complex ? 239 : 2, 4 * 1024 * 1024)
+    checkStickerDeliverySize(sticker.bytes)
+    const videoMs = checkAnimation(sticker.bytes, 20_100, complex ? 80 : 2, animatedStickerMaxBytes)
     const audioFile = join(dir, 'vip.ogg')
     await writeFile(audioFile, audio.bytes)
     const { streams, format } = JSON.parse(execFileSync(ffprobe, ['-v', 'error', '-show_format', '-show_streams',
@@ -344,7 +344,7 @@ test('perfil do site mantém áudio e duração quando o movimento aumenta no fi
   assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
 })
 
-test('som criado no site preserva quadros inteiros e nítidos em cenas escuras',async()=>{
+test('site ajusta cenas escuras ao limite sem cortar imagem, áudio ou duração',async()=>{
   const file=join(dir,'dark-motion.mp4')
   execFileSync(ffmpeg,['-v','error','-nostdin','-f','lavfi','-i',
     'testsrc2=size=512x512:rate=15,eq=brightness=-0.22:saturation=0.6,noise=alls=20:allf=t+u',
@@ -352,20 +352,25 @@ test('som criado no site preserva quadros inteiros e nítidos em cenas escuras',
     '-c:v','libx264','-threads','2','-preset','veryfast','-crf','24','-c:a','aac','-shortest',file],
     {windowsHide:true})
   const [sticker,audio]=await convertMedia(await readFile(file),'video/mp4','separate','source','contain',
-    undefined,0,8,{quick:true,directSound:true,requireAudio:true})
-  assert.ok(sticker.bytes.length>500*1024,'falharia com o limite anterior do site')
-  assert.ok(checkAnimation(sticker.bytes,8_050,120,maxDirectSoundStickerBytes)>=7_950)
-  for(let offset=12;offset+8<=sticker.bytes.length;){
-    const size=sticker.bytes.readUInt32LE(offset+4)
-    if(sticker.bytes.toString('ascii',offset,offset+4)==='ANMF'){
-      const frame=offset+8
-      assert.equal(sticker.bytes.readUIntLE(frame,6),0)
-      assert.equal(sticker.bytes.readUIntLE(frame+6,3),511)
-      assert.equal(sticker.bytes.readUIntLE(frame+9,3),511)
-      assert.equal(sticker.bytes[frame+15]&3,2)
-    }
-    offset+=8+size+(size&1)
-  }
+    undefined,0,8,{quick:true,requireAudio:true})
+  assert.ok(checkAnimation(sticker.bytes,8_100,56,animatedStickerMaxBytes)>=7_900)
+  assert.ok(sticker.bytes.length>=animatedStickerMaxBytes*0.55)
   assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
   assert.equal(audio.duration,8)
+
+  const old=join(dir,'dark-legacy.webp')
+  execFileSync(ffmpeg,['-v','error','-i',file,'-an','-c:v','libwebp','-threads','1',
+    '-t','8','-quality','27','-compression_level','1','-loop','0',old],{windowsHide:true})
+  const legacy=await readFile(old)
+  for(let offset=12;offset+8<=legacy.length;){
+    const size=legacy.readUInt32LE(offset+4)
+    if(legacy.toString('ascii',offset,offset+4)==='ANMF')legacy[offset+23]=2
+    offset+=8+size+(size&1)
+  }
+  assert.throws(()=>checkStickerDeliverySize(legacy),/500 KB/)
+  const repaired=await prepareSoundStickerImage(legacy,audio.bytes,8)
+  assert.ok(repaired.compressed)
+  checkStickerDeliverySize(repaired.bytes)
+  assert.ok(checkAnimation(repaired.bytes,8_100,32,animatedStickerMaxBytes)>=7_900)
+  assert.deepEqual(bindStickerAudio(repaired.bytes,audio.bytes),repaired.bytes)
 })

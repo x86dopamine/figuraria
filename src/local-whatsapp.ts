@@ -12,7 +12,7 @@ import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
-import {bindStickerAudio,convertMedia,prepareSoundStickerImage,type MediaOutput} from './media.ts'
+import {animatedStickerMaxBytes,bindStickerAudio,checkStickerDeliverySize,convertMedia,prepareSoundStickerImage,type MediaOutput} from './media.ts'
 import {hasCommandUnlimitedAccess,listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
 import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
@@ -1147,7 +1147,10 @@ export class LocalWhatsApp {
     const sticker=outputs.find(output=>output.type==='sticker')
     if(!sticker)throw Error('A conversão não produziu uma figurinha.')
     const audio=outputs.find(output=>output.type==='audio')
-    const stickerBytes=audio?bindStickerAudio(sticker.bytes,audio.bytes):Buffer.from(sticker.bytes)
+    let stickerBytes=audio?bindStickerAudio(sticker.bytes,audio.bytes):Buffer.from(sticker.bytes)
+    if(audio&&stickerBytes.length>animatedStickerMaxBytes)
+      stickerBytes=(await prepareSoundStickerImage(stickerBytes,audio.bytes,sticker.duration??seconds)).bytes
+    checkStickerDeliverySize(stickerBytes)
     const content=await prepareWAMessageMedia({sticker:stickerBytes,mimetype:'image/webp',
       isAnimated:sticker.bytes.includes(Buffer.from('ANMF'))},
       {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
@@ -1163,7 +1166,10 @@ export class LocalWhatsApp {
   private async prepare(order:Order){
     const sock=this.requireSocket()
     if(!order.sticker)throw Error('Figurinha expirada.')
-    const sticker=order.audio?bindStickerAudio(Buffer.from(order.sticker),Buffer.from(order.audio)):Buffer.from(order.sticker)
+    let sticker=order.audio?bindStickerAudio(Buffer.from(order.sticker),Buffer.from(order.audio)):Buffer.from(order.sticker)
+    if(order.audio&&sticker.length>animatedStickerMaxBytes)
+      sticker=(await prepareSoundStickerImage(sticker,Buffer.from(order.audio),order.duration)).bytes
+    checkStickerDeliverySize(sticker)
     const content=await prepareWAMessageMedia({sticker,mimetype:'image/webp',isAnimated:sticker.includes(Buffer.from('ANMF'))},
       {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
     Object.assign(content.stickerMessage!,{width:512,height:512,stickerSentTs:Date.now()})

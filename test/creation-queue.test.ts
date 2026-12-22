@@ -7,6 +7,8 @@ import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {test} from 'node:test'
 import {creatorRoute} from '../src/creator.ts'
+import {claimGroupFreeTrial} from '../src/group-free-trial.ts'
+import {checkStickerDeliverySize} from '../src/media.ts'
 
 test('enfileira uploads na ordem e reconecta pelo mesmo identificador',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'figuraria-queue-'))
@@ -72,6 +74,14 @@ test('enfileira uploads na ordem e reconecta pelo mesmo identificador',async()=>
     const completedLast=await wait(lastId)
     assert.equal(completedLast.status,200,JSON.stringify(completedLast.data))
     assert.ok(completedLast.data.freeTrial.code)
+    const claim=await claimGroupFreeTrial(completedLast.data.freeTrial.code,'5511999991234')
+    assert.equal(claim.state,'claimed')
+    if(claim.state==='claimed'){
+      const image=claim.outputs.find(output=>output.type==='sticker')
+      assert.ok(image)
+      checkStickerDeliverySize(image.bytes)
+      assert.ok(claim.outputs.some(output=>output.type==='audio'))
+    }
     assert.equal((await submit(lastId)).data.freeTrial.code,completedLast.data.freeTrial.code)
   }finally{
     await new Promise<void>(resolve=>server.close(()=>resolve()))

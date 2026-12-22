@@ -40,12 +40,12 @@ test('normalizes one-time codes and hashes only their canonical form', () => {
   assert.equal(normalizeTransferCode('FIG-ABCI-2345'), null)
 })
 
-test('aceita figurinha grande apenas no envio direto com áudio',()=>{
-  const bytes=Buffer.alloc(700*1024)
+test('rejeita figurinha animada acima de 500 KB mesmo com áudio separado',()=>{
+  const bytes=Buffer.alloc(500_001)
   webp('ANIM','ANMF').copy(bytes)
   const sticker={type:'sticker',mime:'image/webp',bytes:bytes.toString('base64')}
   const audio={type:'audio',mime:'audio/ogg',bytes:Buffer.from('OggSdata').toString('base64')}
   assert.throws(()=>parseTransferOutputs([sticker,audio]),/limite/i)
-  assert.throws(()=>parseTransferOutputs([sticker],true),/limite/i)
-  assert.equal(parseTransferOutputs([sticker,audio],true).outputs[0].bytes.length,bytes.length)
+  const compatible={...sticker,bytes:bytes.subarray(0,500_000).toString('base64')}
+  assert.equal(parseTransferOutputs([compatible,audio]).outputs[0].bytes.length,500_000)
 })

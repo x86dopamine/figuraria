@@ -579,9 +579,10 @@ export class LocalWhatsApp {
     }
     const {inviteCode,referralCode}=await completeGroupFreeTrial(claim.codeHash,claim.phoneHash,phone)
     console.info('[resgate grátis] Figurinha encaminhada ao WhatsApp.')
-    if(inviteCode||!process.env.DATABASE_URL)
+    if(inviteCode||!process.env.DATABASE_URL){
       const notice=generateWAMessageFromContent(recipient,freeVipInteractiveNotice(referralCode),{userJid:sock.user?.id})
       await this.sendWhileConnected(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!}))
+    }
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
     const participant=String(message?.key?.participant||(message?.key?.fromMe?sock.user?.id||'':''))

@@ -650,12 +650,13 @@ async function convertMediaImpl(
           '-threads',String(encoderThreads),'-quality',String(q),'-compression_level','3','-loop','0',filePath],
           attemptDeadline,seek,seconds)
       }
-      // Estimate a representative sample before encoding the complete clip.
+      // Use separate parts of long clips so a quiet opening doesn't hide
+      // detail and motion near the end. Keep the existing total sample budget.
       if(renderedDuration>2){
-        try{
-          const sample=join(directory,'quick-sample.webp')
-          const sampleSeconds=Math.min(0.8,renderedDuration/3)
-          await encodeWebp(sample,sampleSeconds,clipStart+outputDuration*0.35,Math.min(deadline,Date.now()+8_000),quality,512,sourceFps)
+        const sampleDeadline=Math.min(deadline,Date.now()+8_000)
+        const sample=join(directory,'quick-sample.webp')
+        const measure=async(fraction:number,seconds:number)=>{
+          await encodeWebp(sample,seconds,clipStart+outputDuration*fraction,sampleDeadline,quality,512,sourceFps)
           const bytes=await readFile(sample),frames:number[]=[]
           for(let pos=12;pos+8<=bytes.length;){
             const size=bytes.readUInt32LE(pos+4)
@@ -663,15 +664,28 @@ async function convertMediaImpl(
             if(bytes.toString('ascii',pos,pos+4)==='ANMF')frames.push(8+size+size%2)
             pos+=8+size+size%2
           }
-          firstFrameBytes=frames[0]||0
-          if(frames.length>1){
-            const frameBytes=frames.reduce((a,b)=>a+b,0)
-            const delta=(frameBytes-frames[0])/(frames.length-1)
-            estimate=bytes.length-frameBytes+frames[0]+delta*Math.max(1,Math.ceil(sourceFps*renderedDuration)-1)
-          }
+          const firstFrame=frames[0]||0
+          if(frames.length<=1)return {firstFrame,estimate:bytes.length}
+          const frameBytes=frames.reduce((sum,size)=>sum+size,0)
+          const delta=(frameBytes-firstFrame)/(frames.length-1)
+          return {firstFrame,estimate:bytes.length-frameBytes+firstFrame+delta*Math.max(1,Math.ceil(sourceFps*renderedDuration)-1)}
+        }
+        try {
+          const first=await measure(0.35,Math.min(0.8,renderedDuration/3))
+          firstFrameBytes=first.firstFrame
+          estimate=first.estimate
         }catch(error){
           if(!isMediaTimeout(error))throw error
           quality=42
+        }
+        if(renderedDuration>=6&&estimate>0&&estimate<limit*2.3&&sampleDeadline-Date.now()>1_000){
+          try {
+            const later=await measure(0.77,0.55)
+            firstFrameBytes=Math.max(firstFrameBytes,later.firstFrame)
+            estimate=Math.max((estimate+later.estimate)/2,0.8*Math.max(estimate,later.estimate))
+          }catch(error){
+            if(!isMediaTimeout(error))throw error
+          }
         }
       }
       const chooseProfile=(first:number,estimated:number)=>{
@@ -715,7 +729,8 @@ async function convertMediaImpl(
             }
           }
           if(!candidate){
-            await encodeWebp(file,renderedDuration,clipStart,Math.min(imageDeadline,Date.now()+24_000),quality,detail,fps)
+            const attemptBudget=attempt===0&&estimate<=limit*0.94&&renderedDuration>=6?32_000:24_000
+            await encodeWebp(file,renderedDuration,clipStart,Math.min(imageDeadline,Date.now()+attemptBudget),quality,detail,fps)
             candidate=prepareStickerAttribution(keepAnimation(await readFile(file),renderedDuration))
           }
           // Very low quality can leave visible blocks even after fitting.

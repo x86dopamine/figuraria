@@ -327,3 +327,19 @@ test('bordas transparentes ficam alinhadas aos blocos de cor do WebP',async()=>{
   assert.equal(first%2,0)
   assert.equal((last+1)%2,0)
 })
+
+test('perfil do site mantém áudio e duração quando o movimento aumenta no fim do vídeo',async()=>{
+  const file=join(dir,'late-motion.mp4')
+  execFileSync(ffmpeg,['-v','error','-nostdin','-f','lavfi','-i','color=gray:size=512x512:rate=15:duration=5',
+    '-f','lavfi','-i','testsrc2=size=512x512:rate=15:duration=5,noise=alls=18:allf=t+u',
+    '-f','lavfi','-i','sine=frequency=440:duration=10',
+    '-filter_complex_threads','1','-filter_complex','[0:v][1:v]concat=n=2:v=1:a=0[v]',
+    '-map','[v]','-map','2:a:0','-c:v','libx264','-threads','2','-preset','veryfast','-pix_fmt','yuv420p',
+    '-c:a','aac','-shortest',file],{windowsHide:true})
+  const [sticker,audio]=await convertMedia(await readFile(file),'video/mp4','separate','source','contain',
+    undefined,0,10,{quick:true,requireAudio:true,deadlineAt:Date.now()+75_000})
+  assert.equal(sticker.duration,10)
+  assert.ok(checkAnimation(sticker.bytes,10_050,25)>=9_900)
+  assert.equal(audio.bytes.toString('ascii',0,4),'OggS')
+  assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
+})

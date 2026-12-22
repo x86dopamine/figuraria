@@ -329,13 +329,49 @@ export function prepareStickerAttribution(input:Buffer):Buffer{
   return Buffer.concat([header,body])
 }
 
+function isIndependentSoundFrame(data:Buffer):boolean{
+  return data.length>=16&&data.readUIntLE(0,6)===0&&data.readUIntLE(6,3)===511&&
+    data.readUIntLE(9,3)===511&&(data[15]&3)===2
+}
+
+// Holding an identical full frame longer saves bytes without making any
+// displayed pixels or their timing depend on the previous scene.
+function mergeIdenticalSoundFrames(input:Buffer):Buffer{
+  const chunks=parseSoundStickerChunks(input)
+  const frames=chunks.filter(chunk=>chunk.fourcc==='ANMF')
+  if(frames.length<2||!frames.every(({data})=>isIndependentSoundFrame(data)))
+    throw new MediaError('A figurinha com som não gerou quadros completos.')
+  const merged:Buffer[]=[]
+  for(const {data} of frames){
+    const previous=merged.at(-1)
+    if(previous&&previous.subarray(16).equals(data.subarray(16))){
+      previous.writeUIntLE(previous.readUIntLE(12,3)+data.readUIntLE(12,3),12,3)
+    }else merged.push(data)
+  }
+  if(merged.length===frames.length)return input
+  if(merged.length===1){
+    const final=Buffer.from(merged[0])
+    const duration=final.readUIntLE(12,3)
+    const firstDuration=Math.floor(duration/2)
+    merged[0].writeUIntLE(firstDuration,12,3)
+    final.writeUIntLE(duration-firstDuration,12,3)
+    merged.push(final)
+  }
+  const parts:Buffer[]=[Buffer.from('WEBP')]
+  let frameIndex=0
+  for(const chunk of chunks){
+    const data=chunk.fourcc==='ANMF'?merged[frameIndex++]:chunk.data
+    if(data)parts.push(makeSoundStickerChunk(chunk.fourcc,data))
+  }
+  return makeSoundStickerChunk('RIFF',Buffer.concat(parts))
+}
+
 // Previously saved sound stickers may have complete, independent frames.
 // Keep those frames sharp and preserve the timeline when dropping some.
 function fitIndependentSoundFrames(input:Buffer,limit:number):Buffer|undefined{
   const chunks=parseSoundStickerChunks(input)
   const frames=chunks.filter(chunk=>chunk.fourcc==='ANMF')
-  if(frames.length<3||!frames.every(({data})=>data.length>=16&&data.readUIntLE(0,6)===0&&
-    data.readUIntLE(6,3)===511&&data.readUIntLE(9,3)===511&&(data[15]&3)===2))return
+  if(frames.length<3||!frames.every(({data})=>isIndependentSoundFrame(data)))return
   const elapsed=[0]
   let totalFrameBytes=0
   for(const {data} of frames){
@@ -642,7 +678,7 @@ async function convertMediaImpl(
       const upscale=detail<512&&animatedSticker?`,scale=2*ceil(iw*256/${detail}):2*ceil(ih*256/${detail}):flags=${scaleFlags}`
         :detail<512?`,scale=2*ceil(iw*${detail}/1024):2*ceil(ih*${detail}/1024):flags=area,scale=2*ceil(iw*256/${detail}):2*ceil(ih*256/${detail}):flags=lanczos`:''
       return (animatedSticker ? timing+'fps=' + fps + ':round=near:eof_action=pass,' : '') + fastFrameFit + (lookFilter?','+lookFilter:'') +
-        (clean?(detail<=320?',hqdn3d=3:2.3:5:3.5':',hqdn3d=1.4:1.0:2.8:1.8'):'') +
+        (clean?(detail<=320?',hqdn3d=3:2.3:0.001:0.001':',hqdn3d=1.4:1.0:0.001:0.001'):'') +
         (animatedSticker?'':',format=bgra') + upscale +
         `,format=bgra,pad=512:512:2*floor((ow-iw)/4):2*floor((oh-ih)/4):color=black@0`
     }
@@ -661,10 +697,10 @@ async function convertMediaImpl(
       const audio=await encodeAudio(clipStart,renderedDuration)
       const sample=join(directory,'sound-sample.webp')
       let speed=2
-      const encodePicture=(target:string,profile:number,until:number,seek:number,seconds:number,fullFrames=false,quality:number=profiles[profile][2])=>{
+      const encodePicture=(target:string,profile:number,until:number,seek:number,seconds:number,quality:number=profiles[profile][2])=>{
         const [fps,detail]=profiles[profile]
         return encode(['-map','0:'+index,'-an',
-          '-vf',stickerFilter(rate(fps),detail,detail<512),'-c:v',fullFrames?'libwebp':'libwebp_anim',
+          '-vf',stickerFilter(rate(fps),detail,detail<512),'-c:v','libwebp',
           '-threads','1','-quality',String(quality),'-compression_level',String(speed),'-loop','0',target],
           until,seek,seconds)
       }
@@ -681,37 +717,37 @@ async function convertMediaImpl(
       }
 
       let profile=0
-      let fullFrames=renderedDuration<=2
       if(renderedDuration>2){
         options.onProgress?.('Analisando o trecho do vídeo.')
         const sampleDeadline=Math.min(deadline-10_000,Date.now()+(quickProfile?8_000:12_000))
-        const samples:{projected:number,full:number}[]=[]
-        for(const fraction of renderedDuration>=5?[0.22,0.72]:[0.4]){
+        const samples:number[]=[]
+        for(const fraction of renderedDuration>=5?[0.18,0.51,0.79]:[0.4]){
           if(sampleDeadline-Date.now()<1_000)break
           try{
-            await encodePicture(sample,1,sampleDeadline,clipStart+outputDuration*fraction,0.5)
+            const sampleDuration=0.42
+            await encodePicture(sample,1,sampleDeadline,clipStart+outputDuration*fraction,sampleDuration)
             const bytes=await readFile(sample)
-            const frames:number[]=[]
-            for(let offset=12;offset+8<=bytes.length;){
-              const length=bytes.readUInt32LE(offset+4)
-              if(offset+8+length>bytes.length)break
-              if(bytes.toString('ascii',offset,offset+4)==='ANMF')frames.push(8+length+(length&1))
-              offset+=8+length+(length&1)
-            }
-            const first=frames[0]||bytes.length
+            const frames=parseSoundStickerChunks(bytes).filter(chunk=>chunk.fourcc==='ANMF')
             const totalFrames=Math.ceil(renderedDuration*maxFps)
-            const delta=frames.length>1?frames.slice(1).reduce((a,b)=>a+b,0)/(frames.length-1):0
-            samples.push({projected:first+delta*(totalFrames-1),full:first*totalFrames})
+            if(frames.length<2){
+              samples.push(bytes.length*totalFrames)
+              continue
+            }
+            let changedBytes=0
+            for(let i=1;i<frames.length;i++){
+              const data=frames[i].data
+              if(!data.subarray(16).equals(frames[i-1].data.subarray(16)))
+                changedBytes+=8+data.length+(data.length&1)
+            }
+            samples.push(frames[0].data.length+changedBytes*(totalFrames-1)/(frames.length-1))
           }catch(error){
             if(!isMediaTimeout(error))throw error
           }
         }
         if(samples.length){
-          const peak=Math.max(...samples.map(item=>item.projected))
-          const mean=samples.reduce((sum,item)=>sum+item.projected,0)/samples.length
-          profile=pick(0,Math.max(mean,peak*0.8),1,limit*0.84)
-          const maxFull=Math.max(...samples.map(item=>item.full))
-          fullFrames=predict(maxFull,1,profile)<limit*0.75
+          const mean=samples.reduce((sum,bytes)=>sum+bytes,0)/samples.length
+          const estimate=Math.max(mean,Math.max(...samples)*0.8)
+          profile=pick(0,estimate,1,limit*0.86)
         }else{
           profile=renderedDuration>10?5:3
           speed=1
@@ -727,12 +763,13 @@ async function convertMediaImpl(
         const started=Date.now()
         const maxAttemptMs=Math.min(55_000,Math.max(9_000,renderedDuration*3_300))
         try{
-          await encodePicture(file,profile,Math.min(deadline,started+maxAttemptMs),clipStart,renderedDuration,fullFrames,improvedQuality)
-          const image=prepareStickerAttribution(keepAnimation(await readFile(file),renderedDuration,fullFrames))
+          await encodePicture(file,profile,Math.min(deadline,started+maxAttemptMs),clipStart,renderedDuration,improvedQuality)
+          const animation=keepAnimation(await readFile(file),renderedDuration,true)
+          const image=prepareStickerAttribution(mergeIdenticalSoundFrames(animation))
           const candidate=bindStickerAudio(image,audio.bytes)
           const [fps,detail,defaultQuality]=profiles[profile]
           const quality=improvedQuality??defaultQuality
-          console.info('[mídia] Figurinha com som',{attempt:attempt+1,fps:rate(fps),detail,quality,fullFrames,bytes:candidate.length,duration:renderedDuration})
+          console.info('[mídia] Figurinha com som',{attempt:attempt+1,fps:rate(fps),detail,quality,fullFrames:true,bytes:candidate.length,duration:renderedDuration})
           if(candidate.length<=limit){
             best=candidate
             bestProfile=profile
@@ -753,14 +790,9 @@ async function convertMediaImpl(
             break
           }
           if(best)break
-          if(fullFrames&&candidate.length<=limit*1.12){
+          if(candidate.length<=limit*1.18){
             const thinned=fitIndependentSoundFrames(candidate,limit)
             if(thinned){best=thinned;bestProfile=Math.max(1,profile);break}
-          }
-          if(fullFrames&&candidate.length<=limit*1.3){
-            // Patch encoding can fit the same FPS, detail and quality.
-            fullFrames=false
-            continue
           }
           if(profile===profiles.length-1)break
           profile=pick(profile+1,candidate.length,profile,limit*0.89)
@@ -769,7 +801,6 @@ async function convertMediaImpl(
           if(!isMediaTimeout(error))throw error
           timedOut=true
           if(best)break
-          fullFrames=false
           if(speed===1)profile=Math.min(profiles.length-1,profile+2)
           speed=1
         }

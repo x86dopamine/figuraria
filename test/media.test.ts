@@ -374,3 +374,63 @@ test('site ajusta cenas escuras ao limite sem cortar imagem, áudio ou duração
   assert.ok(checkAnimation(repaired.bytes,8_100,32,animatedStickerMaxBytes)>=7_900)
   assert.deepEqual(bindStickerAudio(repaired.bytes,audio.bytes),repaired.bytes)
 })
+
+test('cortes e transições substituem o quadro inteiro sem misturar cenas',async()=>{
+  const source=join(dir,'transitions.mp4')
+  execFileSync(ffmpeg,['-v','error','-nostdin','-filter_complex_threads','1',
+    '-f','lavfi','-i','testsrc2=size=512x512:rate=15:duration=3,drawbox=x=0:y=0:w=96:h=96:c=red:t=fill',
+    '-f','lavfi','-i','testsrc2=size=512x512:rate=15:duration=3,hflip,drawbox=x=0:y=0:w=96:h=96:c=green:t=fill',
+    '-f','lavfi','-i','testsrc2=size=512x512:rate=15:duration=3,vflip,drawbox=x=0:y=0:w=96:h=96:c=blue:t=fill',
+    '-f','lavfi','-i','sine=frequency=440:duration=8.5',
+    '-filter_complex','[0:v][1:v]xfade=transition=fade:duration=0.5:offset=2.5[f];[f][2:v]concat=n=2:v=1:a=0[v]',
+    '-map','[v]','-map','3:a','-t','8.5','-c:v','libx264','-threads','2','-preset','veryfast',
+    '-pix_fmt','yuv420p','-c:a','aac',source],{windowsHide:true})
+  const [sticker,audio]=await convertMedia(await readFile(source),'video/mp4','separate','source','contain',
+    undefined,0,8.4,{quick:true,requireAudio:true})
+  assert.ok(checkAnimation(sticker.bytes,8_550,55,animatedStickerMaxBytes)>=8_250)
+  assert.equal(audio.duration,8.4)
+  assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
+
+  const selected=new Map<number,Buffer>()
+  const checkpoints=[1000,3400,6000]
+  let elapsed=0
+  for(let offset=12;offset+8<=sticker.bytes.length;){
+    const size=sticker.bytes.readUInt32LE(offset+4)
+    if(sticker.bytes.toString('ascii',offset,offset+4)==='ANMF'){
+      const frame=sticker.bytes.subarray(offset+8,offset+8+size)
+      assert.equal(frame.readUIntLE(0,6),0)
+      assert.equal(frame.readUIntLE(6,3),511)
+      assert.equal(frame.readUIntLE(9,3),511)
+      assert.equal(frame[15]&3,2)
+      const end=elapsed+frame.readUIntLE(12,3)
+      for(const at of checkpoints)if(at>=elapsed&&at<end)selected.set(at,frame.subarray(16))
+      elapsed=end
+    }
+    offset+=8+size+(size&1)
+  }
+
+  for(const [channel,at] of checkpoints.entries()){
+    const payload=selected.get(at)
+    assert.ok(payload)
+    const hasAlpha=payload.toString('ascii',0,4)==='ALPH'
+    const extended=hasAlpha?Buffer.alloc(18):Buffer.alloc(0)
+    if(hasAlpha){
+      extended.write('VP8X')
+      extended.writeUInt32LE(10,4)
+      extended[8]=0x10
+      extended.writeUIntLE(511,12,3)
+      extended.writeUIntLE(511,15,3)
+    }
+    const header=Buffer.alloc(12)
+    header.write('RIFF',0)
+    header.writeUInt32LE(4+extended.length+payload.length,4)
+    header.write('WEBP',8)
+    const file=join(dir,`transition-frame-${at}.webp`)
+    await writeFile(file,Buffer.concat([header,extended,payload]))
+    const rgb=execFileSync(ffmpeg,['-v','error','-i',file,'-frames:v','1','-pix_fmt','rgb24',
+      '-f','rawvideo','pipe:1'],{maxBuffer:1024*1024,windowsHide:true})
+    const pixel=rgb.subarray((40*512+40)*3,(40*512+40)*3+3)
+    assert.ok([...pixel].every((value,index)=>index===channel||pixel[channel]>value+35),
+      `cor da cena incorreta em ${at} ms: ${[...pixel]}`)
+  }
+})

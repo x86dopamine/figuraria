@@ -529,7 +529,7 @@ async function convertMediaImpl(
     const frameFit = crop?cropFilter(crop,width,height,512,'lanczos',framing):framing === 'cover' ? cover : contain
     const previewFrameFit=frameFit+(lookFilter?','+lookFilter:'')+(crop&&!('size' in crop)?',format=bgra,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black':'')
     const timing=modifier.speed===1?'':`setpts=(PTS-STARTPTS)/${modifier.speed},`
-    const audioFilter=modifier.audio+',apad'
+    const audioFilter=modifier.audio+',aresample=48000:async=1:first_pts=0,apad'
 
     if(options.preview&&(!format.animated||stickerMode==='static'))throw new MediaError('Escolha um vídeo animado para reproduzir o trecho.')
     if(options.preview&&audioMode!=='silent'&&!hasAudio)throw new MediaError('Não encontramos som no vídeo. Escolha uma faixa de áudio para continuar.')
@@ -595,7 +595,7 @@ async function convertMediaImpl(
     const audioFile = join(directory, 'audio.ogg')
     const encodeAudio = async (seekStart: number, duration: number): Promise<MediaOutput> => {
       await encode([...audioMap, '-vn', '-c:a', 'libopus', '-ac', '1', '-ar', '48000',
-        '-af', audioFilter, '-b:a', '40k', '-fs', String(maxAudio), audioFile], deadline, seekStart, duration)
+        '-af', audioFilter, '-avoid_negative_ts', 'make_zero', '-b:a', '40k', '-fs', String(maxAudio), audioFile], deadline, seekStart, duration)
       return { ...(await artifact(audioFile, 'audio', 'audio/ogg', maxAudio)), duration }
     }
     if (singleLongSound && animatedSticker && renderedDuration > 10) {

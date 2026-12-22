@@ -103,6 +103,11 @@ test('vídeo com áudio respeita os três modos e o recorte de dez segundos', as
           const hash=createHash('sha256').update(audio.bytes).digest('base64')
           assert.ok(output.bytes.includes(Buffer.from(`\"sound-sha256\":\"${hash}\"`)))
           assert.deepEqual(bindStickerAudio(output.bytes,audio.bytes),output.bytes)
+          const audioFile=join(dir,'sound-sticker.ogg')
+          await writeFile(audioFile,audio.bytes)
+          const audioInfo=JSON.parse(execFileSync(ffprobe,['-v','error','-show_format','-show_streams','-of','json',audioFile],{encoding:'utf8',windowsHide:true}))
+          assert.deepEqual(audioInfo.streams.map((stream:{codec_name:string,sample_rate:string,channels:number})=>[stream.codec_name,Number(stream.sample_rate),stream.channels]),[['opus',48000,1]])
+          assert.ok(Number(audioInfo.format.duration)>=9.9&&Number(audioInfo.format.duration)<=10.05)
           assert.throws(()=>bindStickerAudio(output.bytes,Buffer.from('invalid audio')),/Opus\/Ogg/)
         }
         continue

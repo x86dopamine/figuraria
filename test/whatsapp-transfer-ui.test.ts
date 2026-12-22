@@ -4,7 +4,7 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { createApp } from '../src/server.ts'
 
-async function creator(send:(items:unknown[])=>Promise<unknown>,state=()=> 'pending') {
+async function creator(send:(items:unknown[])=>Promise<unknown>,state=()=> 'pending',writeClipboard:(text:string)=>Promise<void>=async()=>{}) {
   const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8')
   const elements=new Map<string,any>()
   const document={
@@ -16,10 +16,10 @@ async function creator(send:(items:unknown[])=>Promise<unknown>,state=()=> 'pend
   }
   const context=vm.createContext({document,window:{figurariaWhatsApp:{send},addEventListener(){}},
     fetch:async()=>({ok:true,json:async()=>({state:state()})}),
-    navigator:{share(){throw Error('A figurinha não deve ser compartilhada como imagem.')}},
+    navigator:{share(){throw Error('A figurinha não deve ser compartilhada como imagem.')},clipboard:{writeText:writeClipboard}},
     Error,URL,URLSearchParams,Uint8Array,setTimeout:()=>1,clearTimeout(){}})
   vm.runInContext(source,context)
-  return {elements,openShare:context.openShare as (items:unknown[])=>Promise<void>,watchRedemption:context.watchRedemption as (code:string)=>Promise<void>}
+  return {elements,openShare:context.openShare as (items:unknown[])=>Promise<void>,watchRedemption:context.watchRedemption as (code:string)=>Promise<void>,copyFreeTrialCodeAndOpenGroup:context.copyFreeTrialCodeAndOpenGroup as (event:any)=>Promise<boolean>}
 }
 
 test('aviso de código único só muda para figurinha já resgatada após confirmação',async()=>{
@@ -67,6 +67,24 @@ test('pedido do serviço abre a conversa com código sem anunciar uma entrega qu
   assert.match(app.elements.get('wa-open-chat').rel,/noopener/)
   assert.equal(app.elements.get('redemption').hidden,false)
   assert.equal(app.elements.get('redemption-code').textContent,'FIG-ABCD-2345')
+})
+
+test('o botão de resgate grátis copia o código e abre o convite sem bloquear o link',async()=>{
+  const copied:string[]=[]
+  const app=await creator(async()=>({}),()=> 'pending',async text=>{copied.push(text)})
+  const code=app.elements.get('redemption-code')
+  code.textContent='FGN-ABCD123456789012345678'
+  const link=app.elements.get('redeem-upsell')
+  link.dataset.freeTrial='true'
+  link.href='https://chat.whatsapp.com/JBPZEf5eTdr4DKIV0HEsX3'
+  link.target='_blank'
+  let prevented=false
+  await app.copyFreeTrialCodeAndOpenGroup({currentTarget:link,preventDefault(){prevented=true}})
+  assert.deepEqual(copied,['FGN-ABCD123456789012345678'])
+  assert.equal(app.elements.get('copy-status').hidden,false)
+  assert.match(app.elements.get('copy-status').textContent,/Código copiado/)
+  assert.equal(link.target,'_blank')
+  assert.equal(prevented,false)
 })
 
 test('servidor entrega o módulo JavaScript e permite a criptografia WebAssembly',async()=>{

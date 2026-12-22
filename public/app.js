@@ -846,7 +846,7 @@ function clearArtifacts() {
 function resetShareLink() {
   redemptionVersion++;
   const redeemLink=document.getElementById('redeem-upsell');
-  redeemLink.href='/upsell';redeemLink.removeAttribute('target');redeemLink.removeAttribute('rel');redeemLink.textContent='Resgate agora';
+  redeemLink.href='/upsell';redeemLink.removeAttribute('target');redeemLink.removeAttribute('rel');delete redeemLink.dataset.freeTrial;redeemLink.textContent='Resgate agora';
   clearTimeout(redemptionTimer);
   document.getElementById('redemption').hidden=true;
   document.getElementById('pending-redemption').hidden=true;
@@ -884,6 +884,32 @@ async function copyDeliveryCode(){
   status.hidden=false;
 }
 document.getElementById('copy-code').addEventListener('click',copyDeliveryCode);
+
+function copyFreeTrialCodeAndOpenGroup(event){
+  const link=event.currentTarget;
+  if(link.dataset.freeTrial!=='true')return Promise.resolve(false);
+  const code=document.getElementById('redemption-code');
+  const status=document.getElementById('copy-status');
+  const value=code.textContent.trim();
+  status.hidden=false;
+  status.textContent='Copiando o código…';
+  const selectForManualCopy=()=>{
+    code.focus();
+    const selection=window.getSelection(),range=document.createRange();
+    range.selectNodeContents(code);selection.removeAllRanges();selection.addRange(range);
+    status.textContent='Não foi possível copiar automaticamente. O código foi selecionado; use “Copiar código” e cole no grupo.';
+    return false;
+  };
+  try{
+    return Promise.resolve(navigator.clipboard.writeText(value)).then(()=>{
+      status.textContent='Código copiado. Entre no grupo e cole a mensagem para receber a figurinha.';
+      return true;
+    }).catch(selectForManualCopy);
+  }catch{
+    return Promise.resolve(selectForManualCopy());
+  }
+}
+document.getElementById('redeem-upsell').addEventListener('click',copyFreeTrialCodeAndOpenGroup);
 
 async function watchRedemption(code,version=++redemptionVersion,started=Date.now()) {
   if(version!==redemptionVersion)return;
@@ -1076,11 +1102,12 @@ createButton.addEventListener('click',async()=>{
       code.textContent=data.freeTrial.code;
       document.getElementById('redemption').hidden=false;
       document.getElementById('redemption-title').textContent='Seu código grátis';
-      document.getElementById('redemption-status').textContent='Copie o código, entre no grupo e envie-o como mensagem para receber a figurinha no grupo. Válido por 30 minutos.'+(data.qualityAdjusted?' A mídia foi ajustada ao limite de tamanho do WhatsApp.':'');
+      document.getElementById('redemption-status').textContent='Copie o código e envie-o no grupo para receber a figurinha. A reprodução do som depende de uma versão compatível do WhatsApp. Válido por 30 minutos.'+(data.qualityAdjusted?' A mídia foi ajustada ao limite de tamanho do WhatsApp.':'');
       const link=document.getElementById('redeem-upsell');
       link.href='https://chat.whatsapp.com/JBPZEf5eTdr4DKIV0HEsX3';
       link.target='_blank';link.rel='noopener noreferrer';
-      link.textContent='Abrir grupo no WhatsApp';
+      link.dataset.freeTrial='true';
+      link.textContent='Copiar código e abrir grupo';
       document.getElementById('pending-redemption').hidden=false;
       document.querySelector('.result-heading p').textContent='Resgate sua primeira figurinha grátis no grupo.';
       clearCreationProgress();message('');

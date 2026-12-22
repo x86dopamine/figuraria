@@ -48,6 +48,7 @@ test('modo silencioso preserva respostas solicitadas por usuários autorizados',
   const pack=fixture(false,true,true)
   await pack.commands.handle({...video(),key:{id:'paid',fromMe:false,remoteJid:peer}},peer,'5511888888888',true,[own])
   assert.match(pack.texts[0],/1 a 20 segundos/)
+  assert.doesNotMatch(pack.texts[0],/opção mais segura/)
 })
 
 test('aceita variações de comandos e durações sem interpretar frases comuns',()=>{
@@ -102,6 +103,12 @@ test('authorized account can send its own sound command, duration, and receive o
 test('som VIP envia o trecho de 20 segundos como uma figurinha com áudio',async()=>{
   const f=fixture()
   await f.commands.handle(video(),own,phone,true,[own])
+  assert.match(f.texts[0],/Até 10 segundos\* é a opção mais segura/)
+  assert.match(f.texts[0],/tamanho do vídeo e do aparelho/)
+  await f.commands.handle(msg('vip-invalid-duration','21'),own,phone,true,[own])
+  assert.match(f.texts.at(-1)!,/1 a 20 segundos/)
+  assert.match(f.texts.at(-1)!,/Acima de 20 segundos, o bot não aceita/)
+  assert.equal(f.conversions.length,0)
   await f.commands.handle(msg('vip-duration','20'),own,phone,true,[own])
   assert.equal(f.conversions[0][8].singleLongSound,true)
   assert.deepEqual(f.sends.map(sent=>[sent.seconds,...sent.outputs.map((output:{type:string})=>output.type)]),

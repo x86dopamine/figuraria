@@ -25,6 +25,7 @@ type Dependencies={
   finishPaid?(id:string,success:boolean):Promise<number|null>
 }
 const maxInput=16*1024*1024
+const vipDurationHint='\n\n✅ *Até 10 segundos* é a opção mais segura para enviar.\n⚠️ *De 11 a 20 segundos*, o envio pode depender do tamanho do vídeo e do aparelho. Acima de 20 segundos, o bot não aceita.'
 // Accept common command prefixes and punctuation while keeping ordinary sentences inert.
 export function stickerCommand(text:string):StickerCommand|'cancelar'|null{
   const normalized=text.trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
@@ -198,7 +199,7 @@ export class WhatsAppStickerCommands{
       const duration=stickerDuration(text)??0
       const validDuration=duration>=1&&duration<=20
       let maxDuration=10
-      if(validDuration&&duration>10&&allowedNumber&&!trustedNewsletterAdmin){
+      if((duration>10||!validDuration)&&allowedNumber&&!trustedNewsletterAdmin){
         try{
           if(paidPackage||!ownAccount||await this.dependencies.allowed(phone))maxDuration=20
         }catch(error){
@@ -207,7 +208,7 @@ export class WhatsAppStickerCommands{
         }
       }
       if(!validDuration||duration>maxDuration){
-        await this.safeText(jid,`Digite um número inteiro de 1 a ${maxDuration} segundos. Para cancelar, envie .cancelar.`,true);return true
+        await this.safeText(jid,`Digite um número inteiro de 1 a ${maxDuration} segundos. Para cancelar, envie .cancelar.${unlimited&&maxDuration===20?vipDurationHint:''}`,true);return true
       }
       if(this.pending.get(key)!==active)return true
       clearTimeout(active.timer);this.pending.delete(key)
@@ -263,7 +264,7 @@ export class WhatsAppStickerCommands{
       if(previous){clearTimeout(previous.timer);await this.releaseGroupSomUse(previous.groupUse)}
       this.pending.set(key,pending)
       const limit=allowedNumber&&!trustedNewsletterAdmin&&(paidPackage||!ownAccount||await this.dependencies.allowed(phone))?20:10
-      await this.safeText(jid,`Digite um tempo de 1 a ${limit} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.`,true)
+      await this.safeText(jid,`Digite um tempo de 1 a ${limit} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.${unlimited&&limit===20?vipDurationHint:''}`,true)
       return true
     }catch(error){
       await this.releaseGroupSomUse(groupUse)

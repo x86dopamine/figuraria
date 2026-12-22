@@ -15,7 +15,7 @@ test('mensagens de resgate não incluem convite direto e cartão de planos mant�
 
 
 test('aviso de figurinha grátis no grupo usa dois checkouts e um botão de indicação',()=>{
-  const message=freeVipInteractiveNotice('a'.repeat(32)) as any
+  const message=freeVipInteractiveNotice(true,'','a'.repeat(32)) as any
   const interactive=message.interactiveMessage
   assert.match(interactive.body.text,/Sua figurinha grátis foi entregue/)
   assert.equal(interactive.nativeFlowMessage.buttons.length,3)
@@ -27,3 +27,16 @@ test('aviso de figurinha grátis no grupo usa dois checkouts e um botão de indi
   assert.deepEqual({name:buttons[2].name,id:buttons[2].id},{name:'quick_reply',id:'.indicar'})
 })
 
+
+
+test('aviso de crédito usado oferece convite e mantém os botões dos planos',()=>{
+  const message=freeVipInteractiveNotice(false,'b'.repeat(32)) as any
+  const interactive=message.interactiveMessage
+  assert.match(interactive.body.text,/Seu crédito grátis já foi usado/)
+  assert.match(interactive.body.text,/A cada 2 amigos/)
+  const buttons=interactive.nativeFlowMessage.buttons.map((button:any)=>({name:button.name,...JSON.parse(button.buttonParamsJson)}))
+  assert.equal(buttons.length,3)
+  assert.equal(buttons[0].name,'cta_url')
+  assert.match(buttons[0].url,/convite\/[a-f0-9]{32}$/)
+  assert.deepEqual(buttons.map((button:any)=>button.display_text),['Compartilhar link','Quero ser VIP','Pacote criar 10 figurinhas'])
+})

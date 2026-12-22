@@ -1,5 +1,5 @@
 import {freeTrialGroupInvite,normalizeGroupTrialCode,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
-import {freeVipNotice,freeVipInteractiveNotice} from './free-vip-notice.ts'
+import {freeVipInteractiveNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
 import {referralProgress,referralProgressMessage} from './referrals.ts'
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
@@ -551,7 +551,10 @@ export class LocalWhatsApp {
     }
     if(claim.state==='used'){
       const inviteCode=await groupTrialInvite(phone)
-      await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:freeVipNotice(false,inviteCode)},{quoted:message}))
+      const notice=generateWAMessageFromContent(recipient,freeVipInteractiveNotice(false,inviteCode),
+        {userJid:sock.user!.id})
+      const additionalNodes=[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'9',name:'mixed'}}]}]}]
+      await this.sendWhileConnected(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes}))
       return
     }
     if(claim.state!=='claimed')return

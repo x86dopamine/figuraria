@@ -166,8 +166,11 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
     catch(error){if(caktoReady())throw error}
   }
   const freeTrial=!preview&&!access?.active
-  const maxClip=!access?.active||mode==='static'?10:20
+  const maxClip=preview?20:!access?.active||mode==='static'?10:20
   const duration=Number(url.searchParams.get('duration')||10)
+  if(Number.isFinite(duration)&&duration>maxClip&&!preview&&!access?.active&&duration<=20){
+    reply(res,402,{error:'Trechos acima de 10 segundos precisam de um plano ativo. A opção gratuita permite até 10 segundos.'});return true
+  }
   if(!Number.isFinite(start)||start<0||start>3600||!Number.isFinite(duration)||duration<1||duration>maxClip) {
     reply(res,400,{error:`Escolha um trecho de vídeo entre 1 e ${maxClip} segundos.`}); return true
   }

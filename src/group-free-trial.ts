@@ -21,6 +21,14 @@ export function isAllowedFreeTrialGroupMessage(value:unknown,allowReferralComman
   if(typeof value!=='string')return false
   return Boolean(normalizeGroupTrialCode(value))||(allowReferralCommand&&value.trim().toLowerCase()==='.indicar')
 }
+export function isModeratableFreeTrialGroupMessage(message:unknown,content:unknown){
+  if(!message||typeof message!=='object'||!content||typeof content!=='object')return false
+  const event=message as {messageStubType?:unknown}
+  if(event.messageStubType!==undefined&&event.messageStubType!==null)return false
+  const normalized=content as Record<string,unknown>
+  return Object.keys(normalized).length>0&&!('protocolMessage' in normalized)&&!('groupStatusMessage' in normalized)&&
+    !('senderKeyDistributionMessage' in normalized)
+}
 const postgres = () => Boolean(process.env.DATABASE_URL || process.env.NODE_ENV==='production')
 const groupDeliveryLeaseMs=90_000
 let database:DatabaseSync|undefined

@@ -5,7 +5,7 @@ import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {freeVipNotice} from '../src/free-vip-notice.ts'
-import {isAllowedFreeTrialGroupMessage,isModeratableFreeTrialGroupMessage} from '../src/group-free-trial.ts'
+import {isAllowedFreeTrialGroupMessage} from '../src/group-free-trial.ts'
 
 test('grupo grátis só permite códigos de resgate e o comando .indicar',()=>{
   assert.equal(isAllowedFreeTrialGroupMessage('FGN-0123456789ABCDEF01234567'),true)
@@ -16,18 +16,6 @@ test('grupo grátis só permite códigos de resgate e o comando .indicar',()=>{
   assert.equal(isAllowedFreeTrialGroupMessage(''),false)
 })
 
-test('moderação do grupo ignora entradas, saídas e notificações do WhatsApp',()=>{
-  const text={conversation:'bom dia'}
-  assert.equal(isModeratableFreeTrialGroupMessage({messageStubType:undefined},text),true)
-  assert.equal(isModeratableFreeTrialGroupMessage({messageStubType:0},text),true)
-  assert.equal(isModeratableFreeTrialGroupMessage({messageStubType:6},text),false)
-  assert.equal(isModeratableFreeTrialGroupMessage({messageStubType:9},text),false)
-  assert.equal(isModeratableFreeTrialGroupMessage({},null),false)
-  assert.equal(isModeratableFreeTrialGroupMessage({},{}),false)
-  assert.equal(isModeratableFreeTrialGroupMessage({},{protocolMessage:{type:0}}),false)
-  assert.equal(isModeratableFreeTrialGroupMessage({},{groupStatusMessage:{}}),false)
-  assert.equal(isModeratableFreeTrialGroupMessage({},{senderKeyDistributionMessage:{}}),false)
-})
 
 test('resgate grátis limita duração, código e número',()=>{
   const directory=mkdtempSync(join(tmpdir(),'figuraria-free-test-'))

@@ -2,6 +2,7 @@ import {mkdirSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
 import {pool,transaction} from './db.ts'
 
+export const freeTrialModerationGraceLimit=4
 export const freeTrialModerationWarningLimit=3
 export const freeTrialModerationStrikeWindowMs=24*60*60_000
 export const freeTrialModerationFloodLimit=6
@@ -56,7 +57,7 @@ export async function registerFreeTrialOffTopicStrike(groupJid:string,participan
       db.exec('COMMIT')
     }catch(error){db.exec('ROLLBACK');throw error}
   }
-  return {strikes,shouldBan:strikes>freeTrialModerationWarningLimit}
+  return {strikes,shouldBan:strikes>freeTrialModerationGraceLimit+freeTrialModerationWarningLimit}
 }
 
 type FloodWindow={timestamps:number[],seen:Map<string,number>,banned:boolean}

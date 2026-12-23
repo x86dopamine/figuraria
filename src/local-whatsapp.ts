@@ -1,7 +1,7 @@
 import {setTimeout as waitForGroupDelivery} from 'node:timers/promises'
 import {retryGroupDelivery,waitForGroupDeliveryAck} from './group-delivery-retry.ts'
 import {scheduleGroupMessageExpiry,claimExpiredGroupMessageExpirations,completeGroupMessageExpiry,retryGroupMessageExpiry} from './group-message-expiry.ts'
-import {FreeTrialModerationState,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,registerFreeTrialOffTopicStrike} from './group-moderation.ts'
+import {FreeTrialModerationState,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,isWhatsAppGroupSystemEvent,registerFreeTrialOffTopicStrike} from './group-moderation.ts'
 import {freeTrialGroupInvite,normalizeGroupTrialCode,isAllowedFreeTrialGroupMessage,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
 import {freeVipInteractiveNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
@@ -1515,6 +1515,8 @@ export class LocalWhatsApp {
       for(const message of event.messages){
         const jid=message.key.remoteJid
         if(!jid||!message.key.id)continue
+        // Baileys participant joins and leaves arrive as group notification stubs, not user messages.
+        if(jid.endsWith('@g.us')&&isWhatsAppGroupSystemEvent(message))continue
         const content=normalizeMessageContent(message.message)
         const nativeReply=content?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson
         let buttonReply=''

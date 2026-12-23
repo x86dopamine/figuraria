@@ -1,5 +1,6 @@
 import {setTimeout as waitForGroupDelivery} from 'node:timers/promises'
 import {retryGroupDelivery,waitForGroupDeliveryAck} from './group-delivery-retry.ts'
+import {scheduleGroupMessageExpiry,claimExpiredGroupMessageExpirations,completeGroupMessageExpiry,retryGroupMessageExpiry} from './group-message-expiry.ts'
 import {freeTrialGroupInvite,normalizeGroupTrialCode,isAllowedFreeTrialGroupMessage,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
 import {freeVipInteractiveNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
@@ -362,6 +363,9 @@ export class LocalWhatsApp {
   private tiktokRequestIds=new Map<string,number>()
   private firstContactWelcomeTasks=new Map<string,Promise<void>>()
   private freeTrialGroupJid=''
+  private groupMessageExpiryTimer?:ReturnType<typeof setInterval>
+  private groupMessageExpiryRunning=false
+  private groupMessageExpiryLastWarning=0
   private groupStickerTasks=new Map<string,Promise<void>>()
   private pendingGroupRedemptions=new Set<string>()
   private freeTrialModerationTails=new Map<string,Promise<void>>()
@@ -495,8 +499,61 @@ export class LocalWhatsApp {
     }
     return ''
   }
+  private startGroupMessageExpiryWorker(){
+    if(this.groupMessageExpiryTimer)return
+    this.groupMessageExpiryTimer=setInterval(()=>void this.expireGroupMessages().catch(()=>{
+      const now=Date.now()
+      if(now-this.groupMessageExpiryLastWarning>60_000){
+        this.groupMessageExpiryLastWarning=now
+        console.warn('[resgate grátis] Não foi possível consultar a fila de exclusão automática.')
+      }
+    }),10_000)
+    this.groupMessageExpiryTimer.unref?.()
+    void this.expireGroupMessages().catch(()=>{})
+  }
+  private async expireGroupMessages(){
+    const sock=this.socket,groupJid=this.freeTrialGroupJid
+    if(this.groupMessageExpiryRunning||!sock||this.state.state!=='connected'||!groupJid)return
+    this.groupMessageExpiryRunning=true
+    try{
+      const jobs=await claimExpiredGroupMessageExpirations(Date.now(),20)
+      const connected=()=>sock===this.socket&&this.state.state==='connected'
+      for(const job of jobs){
+        if(job.chatJid!==groupJid){await completeGroupMessageExpiry(job.chatJid,job.messageId);continue}
+        try{
+          await retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(groupJid,{delete:job.key})),connected)
+          await completeGroupMessageExpiry(job.chatJid,job.messageId)
+        }catch{
+          await retryGroupMessageExpiry(job.chatJid,job.messageId,job.attempts)
+          const now=Date.now()
+          if(now-this.groupMessageExpiryLastWarning>60_000){
+            this.groupMessageExpiryLastWarning=now
+            console.warn('[resgate grátis] O WhatsApp ainda não confirmou a exclusão de uma mensagem vencida.')
+          }
+        }
+      }
+    }finally{this.groupMessageExpiryRunning=false}
+  }
+  private trackFreeTrialGroupMessageExpiry(key:any,sentAt=Date.now()){
+    void scheduleGroupMessageExpiry({...key,remoteJid:this.freeTrialGroupJid},sentAt).catch(()=>{
+      const now=Date.now()
+      if(now-this.groupMessageExpiryLastWarning>60_000){
+        this.groupMessageExpiryLastWarning=now
+        console.warn('[resgate grátis] Não foi possível agendar a exclusão de mensagens após 30 minutos.')
+      }
+    })
+  }
+  private queueFreeTrialGroupMessageExpiry(sock:Socket,message:any,jid:string,plainText:string,content:any){
+    if(sock!==this.socket||jid!==this.freeTrialGroupJid||!message.key?.id)return
+    const groupText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||
+      content?.videoMessage?.caption||content?.documentMessage?.caption||plainText
+    if(!message.key.fromMe&&!normalizeGroupTrialCode(groupText)&&plainText.trim().toLowerCase()!=='.indicar')return
+    const raw=message.messageTimestamp as any
+    const seconds=typeof raw?.toNumber==='function'?raw.toNumber():Number(raw)
+    const sentAt=Number.isFinite(seconds)&&seconds>0?seconds*1000:Date.now()
+    this.trackFreeTrialGroupMessageExpiry(message.key,sentAt)
+  }
   private async initializeFreeTrialGroup(sock:Socket) {
-    if(this.state.paused)return
     const info=await this.sendWhileConnected(sock,()=>sock.groupGetInviteInfo(freeTrialGroupInvite))
     if(sock===this.socket&&info.id?.endsWith('@g.us'))this.freeTrialGroupJid=info.id
     const groups=await this.sendWhileConnected(sock,()=>sock.groupFetchAllParticipating())
@@ -505,6 +562,7 @@ export class LocalWhatsApp {
     if(sock===this.socket){
       this.freeTrialGroupJid=jid
       console.info('[resgate grátis] Grupo de resgate conectado.')
+      this.startGroupMessageExpiryWorker()
     }
   }
   private async freeTrialGroupMatches(sock:Socket,jid:string){
@@ -673,6 +731,7 @@ export class LocalWhatsApp {
         {userJid:sock.user!.id})
       const additionalNodes=[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'9',name:'mixed'}}]}]}]
       await this.sendAutomaticText(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes}))
+      this.trackFreeTrialGroupMessageExpiry(notice.key)
       return
     }
     if(claim.state!=='claimed')return
@@ -708,6 +767,7 @@ export class LocalWhatsApp {
           await ack!.result
         }finally{ack?.cancel()}
       },connected)
+      this.trackFreeTrialGroupMessageExpiry({remoteJid:recipient,id,fromMe:true,participant:jidNormalizedUser(sock.user!.id)})
     }catch(error){
       if(!attempted&&!claim.resumed)await releaseGroupFreeTrial(claim.codeHash,claim.phoneHash)
       console.warn('[resgate grátis] Falha no envio da figurinha.',{attempted})
@@ -725,6 +785,7 @@ export class LocalWhatsApp {
         {userJid:sock.user!.id})
       const additionalNodes=[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'9',name:'mixed'}}]}]}]
       await this.sendAutomaticText(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes}))
+      this.trackFreeTrialGroupMessageExpiry(notice.key)
     }
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
@@ -1407,7 +1468,7 @@ export class LocalWhatsApp {
       }
     })
     sock.ev.on('messages.upsert',event=>{
-      if((event.type!=='notify'&&event.type!=='append')||sock!==this.socket||this.state.paused)return
+      if((event.type!=='notify'&&event.type!=='append')||sock!==this.socket)return
       const self=[jidNormalizedUser(sock.user?.id||''),jidNormalizedUser(sock.user?.lid||'')]
       for(const message of event.messages){
         const jid=message.key.remoteJid
@@ -1417,7 +1478,12 @@ export class LocalWhatsApp {
         let buttonReply=''
         if(typeof nativeReply==='string')try{const params=JSON.parse(nativeReply);if(typeof params?.id==='string')buttonReply=params.id}catch{}
         const plainText=content?.conversation||content?.extendedTextMessage?.text||content?.buttonsResponseMessage?.selectedButtonId||content?.templateButtonReplyMessage?.selectedId||buttonReply||''
+        if(this.state.paused){
+          if(jid.endsWith('@g.us'))this.queueFreeTrialGroupMessageExpiry(sock,message,jid,plainText,content)
+          continue
+        }
         if(plainText.trim().toLowerCase()==='.indicar'){
+          this.queueFreeTrialGroupMessageExpiry(sock,message,jid,plainText,content)
           if(jid.endsWith('@g.us')&&!this.stickerCommands.isOutgoing(message.key.id)&&
             liveStickerCommandEvent(message,event.type,ownCommandsSince)){
             void this.replyReferralCommand(sock,message,jid)
@@ -1470,6 +1536,7 @@ export class LocalWhatsApp {
         if(jid.endsWith('@g.us')){
           const groupText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||
             content?.videoMessage?.caption||content?.documentMessage?.caption||plainText
+          this.queueFreeTrialGroupMessageExpiry(sock,message,jid,plainText,content)
           const freeCode=normalizeGroupTrialCode(groupText)
           const rawTime=message.messageTimestamp as any
           const seconds=typeof rawTime?.toNumber==='function'?rawTime.toNumber():Number(rawTime)
@@ -1566,6 +1633,8 @@ export class LocalWhatsApp {
   }
   async disconnect(){
     this.stopped=true;clearTimeout(this.retry);clearTimeout(this.deadline)
+    if(this.groupMessageExpiryTimer)clearInterval(this.groupMessageExpiryTimer)
+    this.groupMessageExpiryTimer=undefined
     const sock=this.socket;this.clearPreparedGroupFreeTrials();this.socket=null;this.resetChannelMirrorSession()
     try{if(sock&&this.state.state==='connected')await sock.logout();else sock?.end(undefined)}catch{}
     const auth=join(this.directory,'auth')

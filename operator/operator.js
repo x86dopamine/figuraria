@@ -4,6 +4,7 @@ let dirty=false;
 let commandPhones=[];
 let commandPhonesDirty=false;
 let replyDelayDirty=false;
+let replyDelayRevision=0;
 let somOnlySaving=false;
 let somOnlyDirty=false;
 const prefix=location.pathname.startsWith('/operator')?'/operator':'';
@@ -19,10 +20,11 @@ async function request(path,data){
 }
 if(prefix){el('logout').hidden=false;el('logout').addEventListener('click',async()=>{try{await request('/api/logout',{});location.replace('/operator');}catch(error){el('feedback').textContent=error.message;}});}
 async function refresh(){
+  const delayRevision=replyDelayRevision;
   try{
     current=await request('/api/status');
     if(!somOnlySaving&&!somOnlyDirty)el('som-only').checked=Boolean(current.somOnly);
-    if(!replyDelayDirty&&Number.isInteger(current.replyDelaySeconds))el('reply-delay').value=current.replyDelaySeconds;
+    if(!replyDelayDirty&&delayRevision===replyDelayRevision&&Number.isInteger(current.replyDelaySeconds))el('reply-delay').value=current.replyDelaySeconds;
     el('status').textContent=current.message;
     const health=current.health;
     const date=value=>value?new Date(value).toLocaleString('pt-BR'):'sem registro';
@@ -122,12 +124,18 @@ el('som-only-save').addEventListener('click',async()=>{
 });
 el('reply-delay-form').addEventListener('submit',async event=>{
   event.preventDefault();
-  const seconds=Number(el('reply-delay').value);
+  const field=el('reply-delay'),button=event.currentTarget.querySelector('button[type=submit]');
+  const seconds=Number(field.value);
+  field.disabled=true;button.disabled=true;replyDelayDirty=true;
   try{
-    await request('/api/reply-delay',{seconds});
-    replyDelayDirty=false;el('reply-delay-feedback').textContent='Atraso atualizado.';
-    await refresh();
+    const saved=await request('/api/reply-delay',{seconds});
+    if(!Number.isInteger(saved.replyDelaySeconds))throw Error('O bot não confirmou o atraso salvo.');
+    replyDelayRevision++;
+    field.value=saved.replyDelaySeconds;
+    replyDelayDirty=false;
+    el('reply-delay-feedback').textContent=saved.replyDelaySeconds===0?'Respostas automáticas sem atraso extra.':`Atraso ativo de ${saved.replyDelaySeconds} s.`;
   }catch(error){el('reply-delay-feedback').textContent=error.message;}
+  finally{field.disabled=false;button.disabled=false;}
 });
 el('save').addEventListener('click',async()=>{
   try{await request('/api/settings',{archive:el('archive').checked,paused:el('paused').checked});dirty=false;el('feedback').textContent='Opções atualizadas.';await refresh();}

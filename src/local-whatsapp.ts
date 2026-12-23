@@ -522,7 +522,7 @@ export class LocalWhatsApp {
       console.warn('[indicação] Falha ao consultar o progresso do convite.')
       text='Não consegui consultar suas indicações agora. Tente novamente em instantes.'
     }
-    await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{quoted:message}))
+    await this.sendAutomaticText(sock,()=>sock.sendMessage(jid,{text},{quoted:message}))
   }
   private queueGroupRedemption(sock:Socket,message:any,jid:string,code:string){
     const key=jid+'\0'+code
@@ -540,14 +540,14 @@ export class LocalWhatsApp {
     if(!phone){
       console.warn('[resgate grátis] Não foi possível identificar o número do participante.')
       if(this.sends.claimNotice('free-identify:'+jid+':'+participant,60_000)){
-        await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text:'Não consegui identificar seu número para entregar a figurinha. Tente enviar o código novamente.'}))
+        await this.sendAutomaticText(sock,()=>sock.sendMessage(jid,{text:'Não consegui identificar seu número para entregar a figurinha. Tente enviar o código novamente.'}))
       }
       return
     }
     const recipient=jid
     const replyFailure=async(text:string)=>{
       if(!this.sends.claimNotice('free-error:'+phone,15_000))return
-      try{await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text},{quoted:message}))}
+      try{await this.sendAutomaticText(sock,()=>sock.sendMessage(recipient,{text},{quoted:message}))}
       catch{console.warn('[resgate grátis] Não foi possível enviar o aviso de erro.')}
     }
     const connected=()=>sock===this.socket&&this.state.state==='connected'&&!this.state.paused
@@ -582,7 +582,7 @@ export class LocalWhatsApp {
     if(claim.state==='invalid'){
       console.info('[resgate grátis] Código indisponível ou expirado.')
       if(this.sends.claimNotice('free-invalid:'+phone,30_000)){
-        await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:'Esse código expirou ou já foi resgatado. Gere um novo código no site e tente novamente.'}))
+        await this.sendAutomaticText(sock,()=>sock.sendMessage(recipient,{text:'Esse código expirou ou já foi resgatado. Gere um novo código no site e tente novamente.'}))
       }
       return
     }
@@ -591,7 +591,7 @@ export class LocalWhatsApp {
       const notice=generateWAMessageFromContent(recipient,freeVipInteractiveNotice(false,inviteCode),
         {userJid:sock.user!.id})
       const additionalNodes=[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'9',name:'mixed'}}]}]}]
-      await this.sendWhileConnected(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes}))
+      await this.sendAutomaticText(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes}))
       return
     }
     if(claim.state!=='claimed')return
@@ -638,7 +638,7 @@ export class LocalWhatsApp {
       const notice=generateWAMessageFromContent(recipient,freeVipInteractiveNotice(true,inviteCode,referralCode),
         {userJid:sock.user!.id})
       const additionalNodes=[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'9',name:'mixed'}}]}]}]
-      await this.sendWhileConnected(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes}))
+      await this.sendAutomaticText(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes}))
     }
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
@@ -759,6 +759,10 @@ export class LocalWhatsApp {
     return remoteAdminEnabled()?replaceCommandPhones(phones):Promise.resolve(this.orders.setCommandPhones(phones))
   }
   private requireSocket(){if(!this.socket||this.state.state!=='connected'||this.state.paused)throw Error('Entrega pausada ou desconectada.');return this.socket}
+  private async sendAutomaticText<T>(sock:Socket,send:()=>Promise<T>){
+    await delayAutomaticReply()
+    return this.sendWhileConnected(sock,send)
+  }
   private sendWhileConnected<T>(sock:Socket,send:()=>Promise<T>){
     return this.sends.send(()=>{
       if(this.requireSocket()!==sock)throw Error('Conexão interrompida antes do envio.')
@@ -799,7 +803,7 @@ export class LocalWhatsApp {
     if(!jid)throw Error('Grupo de resgate indisponível.')
     const messageId='3EB0'+createHash('sha256').update('referral:'+deliveryId).digest('hex').toUpperCase().slice(0,18)
     this.stickerCommands.trackOutgoing(messageId)
-    await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
+    await this.sendAutomaticText(sock,()=>sock.sendMessage(jid,{text},{messageId}))
   }
   async sendText(phone:string,text:string):Promise<string[]>{
     const normalized=phone.replace(/\D/g,'')
@@ -1554,7 +1558,10 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
     if(path==='/api/connect')await bot.connect(String(body.phone||'').replace(/\D/g,''))
     else if(path==='/api/disconnect')await bot.disconnect()
     else if(path==='/api/command-phones')await bot.setCommandPhones(body.phones)
-    else if(path==='/api/reply-delay')await bot.setReplyDelay(body?.seconds)
+    else if(path==='/api/reply-delay'){
+      await bot.setReplyDelay(body?.seconds)
+      json(res,200,{ok:true,replyDelaySeconds:getAutomaticReplyDelayMs()/1000});return
+    }
     else if(path==='/api/som-only')await bot.setSomOnly(body?.enabled)
     else if(path==='/api/settings'){
       if(typeof body.paused!=='boolean'||typeof body.archive!=='boolean')throw Error('Confira as opções do painel.')
@@ -1694,7 +1701,10 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
           json(res,200,{ok:true,simulated:true,...result});return true
         }
         const bot=getBot();if(!bot){json(res,503,{error:'WhatsApp ainda não iniciou neste servidor.'});return true}
-        if(path==='/operator/api/reply-delay')await bot.setReplyDelay(data?.seconds)
+        if(path==='/operator/api/reply-delay'){
+          await bot.setReplyDelay(data?.seconds)
+          json(res,200,{ok:true,replyDelaySeconds:getAutomaticReplyDelayMs()/1000});return true
+        }
         else if(path==='/operator/api/som-only')await bot.setSomOnly(data?.enabled)
         else if(path==='/operator/api/connect')await bot.connect(String(data?.phone||'').replace(/\D/g,''))
         else if(path==='/operator/api/disconnect')await bot.disconnect()

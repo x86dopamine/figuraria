@@ -17,6 +17,10 @@ export function normalizeGroupTrialCode(value:unknown) {
   const text=value.replace(/[\u200B-\u200D\uFEFF]/g,'').trim().toUpperCase()
   return /(?:^|[^A-Z0-9])(FGN-[A-F0-9]{24})(?![A-Z0-9])/.exec(text)?.[1]||''
 }
+export function isAllowedFreeTrialGroupMessage(value:unknown,allowReferralCommand=false){
+  if(typeof value!=='string')return false
+  return Boolean(normalizeGroupTrialCode(value))||(allowReferralCommand&&value.trim().toLowerCase()==='.indicar')
+}
 const postgres = () => Boolean(process.env.DATABASE_URL || process.env.NODE_ENV==='production')
 const groupDeliveryLeaseMs=90_000
 let database:DatabaseSync|undefined

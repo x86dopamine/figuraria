@@ -587,7 +587,7 @@ async function convertMediaImpl(
       return Number.isFinite(rate)&&rate>0&&rate<=120?rate:0
     }
     const sourceFrameRate=parseFrameRate(streams[index]?.avg_frame_rate)||parseFrameRate(streams[index]?.r_frame_rate)
-    const targetFrameRate=Math.max(1,Math.floor(Math.min(30,sourceFrameRate||30)))
+    const targetFrameRate=Math.max(1,Math.min(30,(sourceFrameRate||30)*modifier.speed))
     const frameRateFor=(cap:number)=>Math.max(1,Math.floor(Math.min(sourceFrameRate||cap,cap)))
     if (!width || !height || width > maxSide || height > maxSide || width * height > maxPixels) {
       throw new MediaError('O arquivo precisa ter uma imagem ou vídeo com dimensões válidas.')
@@ -673,7 +673,8 @@ async function convertMediaImpl(
       // transparent black can introduce thin dark edges in the animation.
       // WebP's lossy color plane uses 2x2 chroma blocks. Keep the image
       // edges and transparent margins on block boundaries throughout scaling.
-      const upscale=detail<512&&animatedSticker?`,scale=2*ceil(iw*256/${detail}):2*ceil(ih*256/${detail}):flags=${scaleFlags}`
+      const upscaleFlags=clean&&detail<=224?'bilinear':scaleFlags
+      const upscale=detail<512&&animatedSticker?`,scale=2*ceil(iw*256/${detail}):2*ceil(ih*256/${detail}):flags=${upscaleFlags}`
         :detail<512?`,scale=2*ceil(iw*${detail}/1024):2*ceil(ih*${detail}/1024):flags=area,scale=2*ceil(iw*256/${detail}):2*ceil(ih*256/${detail}):flags=lanczos`:''
       return (animatedSticker ? timing+'fps=' + fps + ':round=near:eof_action=pass,' : '') + fastFrameFit + (lookFilter?','+lookFilter:'') +
         (clean?(detail<=320?',hqdn3d=3:2.3:0.001:0.001':',hqdn3d=1.4:1.0:0.001:0.001'):'') +
@@ -689,12 +690,13 @@ async function convertMediaImpl(
     if(animatedSticker){
       const audio=hasAudio&&audioMode==='separate'?await encodeAudio(clipStart,renderedDuration):undefined
       const fullFrames=Boolean(audio)||renderedDuration<=2
-      // Reduce FPS, detail and encoder quality together. A small reduction
-      // shares the loss between motion and detail instead of sacrificing one.
+      // Reserve more of the byte budget for motion on heavy clips while
+      // keeping the 512px canvas and reducing the detail of each frame.
       const profiles=[
-        [30,512,58],[26,512,53],[23,480,49],[20,448,46],[17,416,42],
-        [13,384,39],[12,352,36],[11,320,33],[10,304,31],[9,288,29],
-        [8,256,26],[7,224,23],[6,192,20],[5,160,17],[4,128,14],[3,96,11],
+        [30,512,58],[27,512,53],[24,480,49],[22,448,46],[20,416,42],
+        [18,384,39],[16,352,36],[15,320,33],[14,288,31],[13,256,28],
+        [12,224,25],[11,192,23],[10,176,21],[9,160,19],[8,136,15],
+        [7,128,15],[6,112,13],[4,96,11],[3,80,9],
       ].map(([fps,detail,quality])=>({fps:rate(fps),detail,quality}))
       const lastProfile=profiles.length-1
       const sampleFile=join(directory,'sticker-sample.webp')
@@ -714,7 +716,7 @@ async function convertMediaImpl(
       }
       const estimateSize=(bytes:number,from:number,to:number)=>{
         const source=profiles[from],target=profiles[to]
-        return bytes*(target.fps/source.fps)*(target.detail/source.detail)**1.65*(target.quality/source.quality)**0.75
+        return bytes*(target.fps/source.fps)*(target.detail/source.detail)**1.2*(target.quality/source.quality)**0.65
       }
 
       let profile=0
@@ -754,10 +756,10 @@ async function convertMediaImpl(
         }
       }
 
-      let best:{bytes:Buffer;profile:number}|undefined
+      let best:{bytes:Buffer;profile:number;quality:number}|undefined
       let largestMiss=-1
-      let adjustedCadence=false
-      const maxAttempts=5
+      const maxAttempts=6
+      let retriedCadence=false
       for(let attempt=0;attempt<maxAttempts&&deadline-Date.now()>500;attempt++){
         const started=Date.now()
         const {fps,detail,quality}=profiles[profile]
@@ -767,7 +769,7 @@ async function convertMediaImpl(
           const bytes=await encodeCandidate(profile,Math.min(deadline,started+attemptMs))
           console.info('[mídia] Perfil equilibrado',{attempt:attempt+1,fps,detail,quality,bytes:bytes.length,duration:renderedDuration})
           if(bytes.length<=limit){
-            if(!best||profile<best.profile)best={bytes,profile}
+            if(!best||profile<best.profile)best={bytes,profile,quality}
             const first=largestMiss+1
             if(profile===first || deadline-Date.now()<(Date.now()-started)*1.5+1_000)break
             // Step back toward the original settings while keeping the
@@ -777,13 +779,17 @@ async function convertMediaImpl(
             profile=next
             continue
           }
-          // A near miss may need only one or two fewer frames. Keep
-          // the sharper encode if the resulting cadence stays within 10%.
-          if(audio&&bytes.length<=limit*1.08){
-            const fitted=fitIndependentSoundFrames(bytes,limit,fps*0.9)
-            if(fitted){
-              best={bytes:fitted,profile}
-              adjustedCadence=true
+          // For a close miss, lower quantizer quality slightly and encode at
+          // the same constant cadence. Dropping isolated frames produces
+          // long holds even when the average FPS stays almost the same.
+          if(!retriedCadence&&attempt<maxAttempts-1&&bytes.length<=limit*1.12&&
+            deadline-Date.now()>(Date.now()-started)*1.5+1_000){
+            retriedCadence=true
+            const refinedQuality=Math.max(8,Math.round(quality*(limit*0.965/bytes.length)**2*4)/4)
+            const revised=await encodeCandidate(profile,Math.min(deadline,Date.now()+attemptMs),refinedQuality)
+            console.info('[mídia] Ajuste sem retirar quadros',{fps,quality:refinedQuality,bytes:revised.length})
+            if(revised.length<=limit){
+              best={bytes:revised,profile,quality:refinedQuality}
               break
             }
           }
@@ -805,12 +811,12 @@ async function convertMediaImpl(
           profile=attempt===maxAttempts-2?lastProfile:Math.min(lastProfile,profile+2)
         }
       }
-      if(best&&!adjustedCadence&&best.bytes.length<limit*0.993){
+      if(best&&best.bytes.length<limit*0.993){
         // Reuse measured output to spend the remaining bytes without
         // lowering FPS or detail. Retain the last fit on a miss or timeout.
         const refinementDeadline=Math.min(deadline,Date.now()+(renderedDuration<=3?5_000:4_000))
         const target=limit*0.997
-        let low={quality:profiles[best.profile].quality,bytes:best.bytes.length}
+        let low={quality:best.quality,bytes:best.bytes.length}
         let high:{quality:number;bytes:number}|undefined
         let previous:typeof low|undefined
         for(let attempt=0;attempt<5&&refinementDeadline-Date.now()>400;attempt++){
@@ -828,7 +834,7 @@ async function convertMediaImpl(
               high={quality,bytes:bytes.length}
               continue
             }
-            best={bytes,profile:best.profile}
+            best={bytes,profile:best.profile,quality}
             previous=low
             low={quality,bytes:bytes.length}
             if(bytes.length>=limit*0.993)break
@@ -845,7 +851,7 @@ async function convertMediaImpl(
       }
       checkStickerDeliverySize(sticker)
       const output:MediaOutput={type:'sticker',mime:'image/webp',bytes:sticker,duration:renderedDuration,
-        qualityAdjusted:adjustedCadence||best?.profile!==0}
+        qualityAdjusted:best?.profile!==0||(best?.quality??0)<profiles[0].quality}
       return audio?[output,audio]:[output]
     }
 

@@ -52,7 +52,7 @@ export function freeVipInteractiveNotice(afterDelivery=true,inviteCode='',referr
   const vipUrl=referralCode?referralLink(referralCode,'vip_lifetime'):vipCheckout
   const inviteUrl=inviteCode?referralLink(inviteCode):''
   const body=afterDelivery
-    ?'🎉 Sua figurinha grátis foi entregue!\n\nGostou? Crie figurinhas ilimitadas com áudio por apenas R$ 13,48.\n\n👑 Acesso vitalício\n🔥 Liberação automática após a aprovação do pagamento\n💰 Sem mensalidade'
+    ?'🎉 Sua figurinha grátis foi entregue!\n\nGostou? Crie figurinhas ilimitadas com áudio por apenas R$ 13,48 e aumente o limite de 10 para 20 segundos.\n\n👑 Acesso vitalício\n🔥 Liberação automática após a aprovação do pagamento\n💰 Sem mensalidade'
     :'🎁 Seu crédito grátis já foi usado.\n\nCompartilhe seu link e ganhe créditos. A cada 2 amigos que receberem a figurinha grátis ou 1 amigo com pagamento aprovado, você ganha 1 crédito extra.\n\nUse seus créditos com .som no privado do bot.'
   const buttons=afterDelivery?[
     {name:'cta_url',buttonParamsJson:JSON.stringify({display_text:'Quero ser VIP',url:vipUrl,merchant_url:vipUrl})},

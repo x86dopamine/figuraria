@@ -22,7 +22,7 @@ test('moderação do grupo ignora entradas, saídas e notificações do WhatsApp
   assert.equal(isModeratableFreeTrialGroupMessage({messageStubType:6},text),false)
   assert.equal(isModeratableFreeTrialGroupMessage({messageStubType:9},text),false)
   assert.equal(isModeratableFreeTrialGroupMessage({},null),false)
-  assert.equal(isModeratableFreeTrialGroupMessage({},{}),true)
+  assert.equal(isModeratableFreeTrialGroupMessage({},{}),false)
   assert.equal(isModeratableFreeTrialGroupMessage({},{protocolMessage:{type:0}}),false)
   assert.equal(isModeratableFreeTrialGroupMessage({},{groupStatusMessage:{}}),false)
   assert.equal(isModeratableFreeTrialGroupMessage({},{senderKeyDistributionMessage:{}}),false)

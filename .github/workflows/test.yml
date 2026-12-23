@@ -22,5 +22,5 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pnpm typecheck
-      - run: node --test test/conversion-service.test.ts test/creator-duration-validation.test.ts test/vip-group.test.ts test/whatsapp-command-access.test.ts test/cakto.test.ts test/whatsapp-commands.test.ts test/vip-duration.test.ts test/group-delivery-retry.test.ts test/group-free-trial.test.ts test/local-whatsapp-admin.test.ts test/whatsapp-notice-policy.test.ts test/tiktok.test.ts
+      - run: node --test test/conversion-service.test.ts test/creator-duration-validation.test.ts test/vip-group.test.ts test/whatsapp-command-access.test.ts test/cakto.test.ts test/whatsapp-commands.test.ts test/vip-duration.test.ts test/group-delivery-retry.test.ts test/group-free-trial.test.ts test/local-whatsapp-admin.test.ts test/whatsapp-notice-policy.test.ts test/tiktok.test.ts test/sticker-catalog.test.ts
 

@@ -1,7 +1,7 @@
 import {setTimeout as waitForGroupDelivery} from 'node:timers/promises'
 import {retryGroupDelivery,waitForGroupDeliveryAck} from './group-delivery-retry.ts'
 import {scheduleGroupMessageExpiry,claimExpiredGroupMessageExpirations,completeGroupMessageExpiry,retryGroupMessageExpiry} from './group-message-expiry.ts'
-import {FreeTrialModerationState,registerFreeTrialOffTopicStrike} from './group-moderation.ts'
+import {FreeTrialModerationState,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,registerFreeTrialOffTopicStrike} from './group-moderation.ts'
 import {freeTrialGroupInvite,normalizeGroupTrialCode,isAllowedFreeTrialGroupMessage,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
 import {freeVipInteractiveNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
@@ -663,12 +663,14 @@ export class LocalWhatsApp {
     }catch(error){
       console.warn('[resgate grátis] Não foi possível salvar o aviso de moderação.',error instanceof Error?error.message:'erro desconhecido')
     }
-    if(strikeCount>3){
+    if(strikeCount>freeTrialModerationGraceLimit+freeTrialModerationWarningLimit){
       await this.banFreeTrialParticipant(sock,jid,participant,'avisos')
       return
     }
     const text='Este grupo é exclusivo para resgatar a figurinha grátis. Envie apenas seu código de resgate. O bot apagará automaticamente mensagens que não sejam códigos de resgate, exceto o comando .indicar, que continua disponível para acompanhar seus convites.'
-    const warning=`⚠️ @${participant.split('@')[0]} ${text} Aviso ${strikeCount}/3. Uma nova mensagem fora das regras resultará na remoção do grupo.`
+    const warning=strikeCount<=freeTrialModerationGraceLimit
+      ?`⚠️ @${participant.split('@')[0]} ${text}`
+      :`⚠️ @${participant.split('@')[0]} ${text} Aviso ${strikeCount-freeTrialModerationGraceLimit}/${freeTrialModerationWarningLimit}. Após ${freeTrialModerationWarningLimit} avisos, novas mensagens fora das regras podem resultar na remoção do grupo.`
     void this.sendAutomaticText(sock,()=>sock.sendMessage(jid,{text:warning,mentions:[participant]}))
       .catch(()=>console.warn('[resgate grátis] Não foi possível enviar o aviso de uso do grupo.'))
   }

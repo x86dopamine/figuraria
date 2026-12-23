@@ -25,7 +25,7 @@ function fixture(options:{allowed?:boolean,pack?:boolean,failSend?:boolean}={}){
   })
   return {commands,sent,texts,published,finished,reserved}
 }
-const video=(id:string)=>({key:{id,fromMe:false,remoteJid:ownerJid},message:{videoMessage:{mimetype:'video/mp4',fileLength:10}}})
+const video=(id:string,duration=7)=>({key:{id,fromMe:false,remoteJid:ownerJid},message:{videoMessage:{mimetype:'video/mp4',fileLength:10,seconds:duration}}})
 
 test('apenas o número autorizado publica o último .som concluído',async()=>{
   assert.equal(stickerCommand('.catalogo'),'catalogo')
@@ -36,13 +36,13 @@ test('apenas o número autorizado publica o último .som concluído',async()=>{
   await f.commands.handle(msg('som','.som',owner),ownerJid,owner,true,[])
   assert.equal(f.sent.length,0)
   assert.match(f.texts.at(-1)!,/Digite um tempo de 1 a 20 segundos/)
-  await f.commands.handle(msg('duration','6',owner),ownerJid,owner,true,[])
+  await f.commands.handle(msg('duration','10',owner),ownerJid,owner,true,[])
   assert.equal(f.sent.length,1)
-  assert.equal(f.sent[0].seconds,6)
+  assert.equal(f.sent[0].seconds,7)
   assert.match(f.texts.at(-1)!,/Envie \.catalogo/)
   await f.commands.handle(msg('publish','.catalogo',owner),ownerJid,owner,true,[])
   assert.equal(f.published.length,1)
-  assert.equal(f.published[0].seconds,6)
+  assert.equal(f.published[0].seconds,7)
   assert.match(f.texts.at(-1)!,/FIG-ABC123/)
   const other='5511999999999',otherJid=other+'@s.whatsapp.net',blocked=fixture()
   await blocked.commands.handle(msg('foreign','.catalogo',other),otherJid,other,true,[])

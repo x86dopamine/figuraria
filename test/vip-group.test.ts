@@ -21,10 +21,11 @@ test('aviso de figurinha grátis no grupo usa dois checkouts e um botão de indi
   assert.equal(interactive.nativeFlowMessage.buttons.length,3)
   const buttons=interactive.nativeFlowMessage.buttons.map((button:any)=>({name:button.name,...JSON.parse(button.buttonParamsJson)}))
   assert.equal(buttons[0].name,'cta_url')
+  assert.equal(buttons[0].display_text,'Quero criar figurinhas ilimitadas')
   assert.match(buttons[0].url,/convite\/[a-f0-9]{32}\?plano=vip_lifetime/)
   assert.equal(buttons[1].name,'cta_url')
   assert.match(buttons[1].url,/convite\/[a-f0-9]{32}\?plano=pack_10/)
-  assert.deepEqual({name:buttons[2].name,id:buttons[2].id},{name:'quick_reply',id:'.indicar'})
+  assert.deepEqual({name:buttons[2].name,id:buttons[2].id,display_text:buttons[2].display_text},{name:'quick_reply',id:'.indicar',display_text:'Link de indicação'})
 })
 
 
@@ -38,5 +39,5 @@ test('aviso de crédito usado oferece convite e mantém os botões dos planos',(
   assert.equal(buttons.length,3)
   assert.equal(buttons[0].name,'cta_url')
   assert.match(buttons[0].url,/convite\/[a-f0-9]{32}$/)
-  assert.deepEqual(buttons.map((button:any)=>button.display_text),['Compartilhar link','Quero ser VIP','Pacote criar 10 figurinhas'])
+  assert.deepEqual(buttons.map((button:any)=>button.display_text),['Compartilhar link','Quero criar figurinhas ilimitadas','Pacote criar 10 figurinhas'])
 })

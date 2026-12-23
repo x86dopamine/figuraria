@@ -15,6 +15,7 @@ import {startCaktoDeliveryWorker} from './cakto-delivery.ts'
 import {migrate} from './migrate.ts'
 import {referralRoute} from './referrals.ts'
 import {conversionServiceRoute} from './conversion-service.ts'
+import {stickerCatalogRoute} from './sticker-catalog.ts'
 
 async function handleRequest(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse) {
     const reply = (status:number, body:string) => {
@@ -32,6 +33,7 @@ async function handleRequest(req:import('node:http').IncomingMessage,res:import(
       if (await pendingRedemptionRoute(req,res,url)) return
       if (await tiktokRoute(req,res,url)) return
       if (await caktoRoute(req,res,url)) return
+      if (await stickerCatalogRoute(req,res,url)) return
       if (await creatorRoute(req,res,url)) return
       if (url.pathname !== '/webhooks/whatsapp') {
         if (!await accountRoute(req,res,url)) reply(404,'Página não encontrada.')

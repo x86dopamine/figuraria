@@ -14,6 +14,7 @@ test('resgate grátis limita duração, código e número',()=>{
     const m=await import(${JSON.stringify(moduleUrl)})
     const outputs=[{type:'sticker',mime:'image/webp',filename:'figuraria.webp',bytes:Buffer.from('teste')}]
     await assert.rejects(()=>m.createGroupFreeTrial(outputs,11))
+    assert.equal(await m.loadPendingGroupFreeTrialForPreparation('a'.repeat(64)),null)
     const first=await m.createGroupFreeTrial(outputs,10)
     assert.equal(m.normalizeGroupTrialCode('Meu código: '+first.code+'\u200b'),first.code)
     assert.equal(m.normalizeGroupTrialCode(first.code+'A'),'')

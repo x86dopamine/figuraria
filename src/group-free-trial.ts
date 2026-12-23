@@ -45,11 +45,28 @@ export async function createGroupFreeTrial(outputs:Output[],duration:number,refe
     await pool.query('DELETE FROM group_free_codes WHERE expires<$1',[Date.now()])
     await pool.query(`INSERT INTO group_free_codes(code_hash,payload,expires,state,referral_code)
       VALUES($1,$2,$3,'pending',(SELECT code FROM figuraria_referral_invites WHERE code=$4))`,[codeHash,payload,expires,referralCode])
+    try{await pool.query("SELECT pg_notify('figuraria_group_free_created',$1)",[codeHash])}
+    catch{console.warn('[resgate grátis] Não foi possível iniciar a preparação antecipada da mídia.')}
   } else {
     local().prepare('DELETE FROM group_free_codes WHERE expires<?').run(Date.now())
     local().prepare("INSERT INTO group_free_codes(code_hash,payload,expires,state) VALUES(?,?,?,'pending')").run(codeHash,payload,expires)
   }
   return {code,url:freeTrialGroupUrl,free:true}
+}
+
+export async function loadPendingGroupFreeTrialForPreparation(codeHash:string){
+  if(!postgres()||! /^[a-f0-9]{64}$/.test(codeHash))return null
+  const row=(await pool.query<{payload:string,expires:string}>(
+    "SELECT payload,expires FROM group_free_codes WHERE code_hash=$1 AND state='pending' AND expires>$2",
+    [codeHash,Date.now()])).rows[0]
+  if(!row)return null
+  try{
+    const value=decryptDelivery<{outputs:SavedOutput[],duration:number}>(row.payload,'group-free:'+codeHash)
+    if(!Array.isArray(value.outputs)||!value.outputs.some(item=>item.type==='sticker'))return null
+    const outputs=value.outputs.map(item=>({...item,bytes:Buffer.from(item.bytes,'base64')}))
+    if(outputs.some(item=>!item.bytes.length))return null
+    return {outputs,duration:Number(value.duration)||10,expiresAt:Number(row.expires)}
+  }catch{return null}
 }
 
 // The phone and code are claimed together before sending. An uncertain send stays

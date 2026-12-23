@@ -1526,6 +1526,14 @@ export class LocalWhatsApp {
           const participant=typeof message.key.participant==='string'&&message.key.participant?message.key.participant:
             typeof message.key.participantAlt==='string'?message.key.participantAlt:''
           if(participant&&this.freeTrialModerationState.recordGroupMessage(jid,participant,String(message.key.id))){
+            this.queueFreeTrialGroupMessageExpiry(sock,message,jid,plainText,content)
+            const groupText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||
+              content?.videoMessage?.caption||content?.documentMessage?.caption||plainText
+            if(!isAllowedFreeTrialGroupMessage(groupText,plainText.trim().toLowerCase()==='.indicar')){
+              const connected=()=>sock===this.socket&&this.state.state==='connected'&&!this.state.paused
+              void retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:{...message.key,remoteJid:jid}})),connected)
+                .catch(()=>console.warn('[resgate grátis] Não foi possível remover a mensagem de flood.'))
+            }
             void this.banFreeTrialParticipant(sock,jid,participant,'flood')
               .catch(()=>console.warn('[resgate grátis] Falha ao bloquear um participante por flood.'))
             continue

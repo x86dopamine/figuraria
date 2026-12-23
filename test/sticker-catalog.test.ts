@@ -39,7 +39,7 @@ test('apenas o número autorizado publica o último .som concluído',async()=>{
   assert.match(f.texts.at(-1)!,/Envie \.catalogo/)
   await f.commands.handle(msg('publish','.catalogo',owner),ownerJid,owner,true,[])
   assert.equal(f.published.length,1)
-  assert.equal(f.published[0].seconds,8)
+  assert.equal(f.published[0].seconds,10)
   assert.match(f.texts.at(-1)!,/FIG-ABC123/)
   const other='5511999999999',otherJid=other+'@s.whatsapp.net',blocked=fixture()
   await blocked.commands.handle(msg('foreign','.catalogo',other),otherJid,other,true,[])

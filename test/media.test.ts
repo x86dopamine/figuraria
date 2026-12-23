@@ -88,6 +88,22 @@ test('modo rápido mantém quadros completos e o áudio sem recompor pixels anti
   assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
 })
 
+test('site e bot mantêm 20 FPS em uma figurinha com som quando cabe no limite',async()=>{
+  const file=join(dir,'source-fps.mp4')
+  execFileSync(ffmpeg,['-v','error','-f','lavfi','-i','testsrc2=size=192x192:rate=20:duration=2',
+    '-f','lavfi','-i','sine=frequency=440:duration=2',
+    '-c:v','libx264','-threads','2','-c:a','aac','-shortest',file],{windowsHide:true})
+  const input=await readFile(file)
+  for(const options of [{quick:true},{fast:true}]){
+    const [sticker,audio]=await convertMedia(input,'video/mp4','separate','source','contain',undefined,0,2,options)
+    assert.ok(checkAnimation(sticker.bytes,2_050,39,animatedStickerMaxBytes)>=1_950)
+    assert.ok(sticker.bytes.length>=470_000, String(sticker.bytes.length))
+    assert.equal(sticker.qualityAdjusted,false)
+    assert.equal(audio.bytes.toString('ascii',0,4),'OggS')
+    assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
+  }
+})
+
 test('vídeo com áudio respeita os três modos e o recorte de dez segundos', async () => {
   const input = await fixture('sound.mp4', ['-f', 'lavfi', '-i', 'sine=frequency=400',
     '-t', '12', '-c:v', 'libx264', '-c:a', 'aac'])

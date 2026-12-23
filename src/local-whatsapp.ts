@@ -583,7 +583,7 @@ export class LocalWhatsApp {
     const {inviteCode,referralCode}=await completeGroupFreeTrial(claim.codeHash,claim.phoneHash,phone)
     console.info('[resgate grátis] Figurinha encaminhada ao WhatsApp.')
     if(inviteCode||!process.env.DATABASE_URL){
-      const notice=generateWAMessageFromContent(recipient,freeVipInteractiveNotice(referralCode),
+      const notice=generateWAMessageFromContent(recipient,freeVipInteractiveNotice(true,inviteCode,referralCode),
         {userJid:sock.user!.id})
       const additionalNodes=[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'9',name:'mixed'}}]}]}]
       await this.sendWhileConnected(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes}))

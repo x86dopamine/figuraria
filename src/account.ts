@@ -307,6 +307,7 @@ const assets: Record<string, [string, string]> = {
   '/examples/aooo-potencia.jpg':['examples/aooo-potencia.jpg','image/jpeg'],
   '/examples/cachorro-panela.mp4':['examples/cachorro-panela.mp4','video/mp4'],
   '/examples/cachorro-panela.jpg':['examples/cachorro-panela.jpg','image/jpeg'],
+  '/catalogo': ['catalogo.html','text/html'], '/catalogo.css': ['catalogo.css','text/css'], '/catalogo.js': ['catalogo.js','application/javascript'],
   '/criador.html': ['criador.html','text/html'], '/app.css': ['app.css','text/css'], '/app.js': ['app.js','application/javascript'],
   '/plan-comparison.css': ['plan-comparison.css','text/css'],
   '/showcase.css': ['showcase.css','text/css'], '/showcase.js': ['showcase.js','application/javascript'],

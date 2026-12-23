@@ -542,7 +542,7 @@ export class LocalWhatsApp {
       const now=Date.now()
       if(now-this.groupMessageExpiryLastWarning>60_000){
         this.groupMessageExpiryLastWarning=now
-        console.warn('[resgate grátis] Não foi possível agendar a exclusão de mensagens após 5 minutos.')
+        console.warn('[resgate grátis] Não foi possível agendar a exclusão de mensagens após 30 minutos.')
       }
     })
   }

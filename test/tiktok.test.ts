@@ -100,7 +100,7 @@ test('editor importa um link do TikTok pelo endpoint JSON e devolve o vídeo pro
     assert.deepEqual(Buffer.from(await response.arrayBuffer()),video)
   }finally{
     globalThis.fetch=originalFetch
-    if(server)await new Promise<void>(resolve=>server.close(()=>resolve()))
+    if(server){const activeServer=server;await new Promise<void>(resolve=>activeServer.close(()=>resolve()))}
     await rm(directory,{recursive:true,force:true})
   }
 })

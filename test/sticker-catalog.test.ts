@@ -53,7 +53,7 @@ test('resgate de código com Pacote 10 entrega e consome um crédito',async()=>{
   assert.equal(f.sent.length,1)
   assert.deepEqual(f.reserved,['pack-reservation'])
   assert.deepEqual(f.finished,[{id:'pack-reservation',success:true}])
-  assert.match(f.texts.at(-1)!,/Restam \*9/)
+  assert.match(f.texts.at(-1)!,/9 figurinhas/)
 })
 
 test('falha de entrega libera a reserva do Pacote 10',async()=>{

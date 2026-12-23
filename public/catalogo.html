@@ -17,7 +17,7 @@
   </header>
   <main class="catalog-main">
     <section class="catalog-hero">
-      <p class="catalog-kicker">🔊 Biblioteca de figurinhas com áudio</p>
+      <p class="catalog-kicker">Biblioteca de figurinhas com áudio</p>
       <h1>Escolha uma reação.<br><em>Leve o som pro Zap.</em></h1>
       <p>Toque para ouvir a figurinha. Depois escolha o plano e resgate suas favoritas no privado do bot.</p>
     </section>
@@ -32,7 +32,7 @@
 
   <dialog class="catalog-dialog" id="catalog-dialog" aria-labelledby="dialog-title">
     <form method="dialog"><button class="dialog-close" aria-label="Fechar">×</button></form>
-    <p class="dialog-kicker">🎁 Figurinha pronta para o WhatsApp</p>
+    <p class="dialog-kicker">Figurinha pronta para o WhatsApp</p>
     <h2 id="dialog-title">Leve esta figurinha no Zap</h2>
     <p class="dialog-code-label">Código da figurinha</p>
     <div class="dialog-code-row"><code id="dialog-code"></code><button id="copy-code" type="button">Copiar comando</button></div>
@@ -40,8 +40,8 @@
     <p class="dialog-command"><code id="dialog-command"></code></p>
     <p class="dialog-note">No Pacote 10, cada figurinha do catálogo usa 1 crédito. O VIP vitalício permite resgates ilimitados.</p>
     <div class="dialog-plans">
-      <button class="plan-button vip-button" type="button" data-plan="vip_lifetime">Liberar VIP vitalício <span id="vip-price"></span></button>
-      <button class="plan-button pack-button" type="button" data-plan="pack_10">Liberar Pacote 10 <span id="pack-price"></span></button>
+      <button class="plan-button vip-button" type="button" data-plan="vip_lifetime" disabled>Liberar VIP vitalício <span id="vip-price"></span></button>
+      <button class="plan-button pack-button" type="button" data-plan="pack_10" disabled>Liberar Pacote 10 <span id="pack-price"></span></button>
     </div>
     <p class="dialog-status" id="dialog-status" role="status" aria-live="polite"></p>
   </dialog>

@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {convertMediaForSite} from '../src/conversion-service.ts'
+import {convertMediaRemotely} from '../src/conversion-service.ts'
 import {conversionServiceRoute} from '../src/conversion-service.ts'
 
-test('site forwards authenticated conversion parameters and rejects unauthenticated requests',async()=>{
+test('remote helper forwards authenticated conversion parameters and rejects unauthenticated requests',async()=>{
   const oldToken=process.env.CONVERSION_SERVICE_TOKEN
   const oldRemoteToken=process.env.REMOTE_CONVERSION_TOKEN
   const oldRemoteUrl=process.env.REMOTE_CONVERSION_URL
@@ -36,7 +36,7 @@ test('site forwards authenticated conversion parameters and rejects unauthentica
     })
     assert.equal(denied.status,404)
 
-    const outputs=await convertMediaForSite(Buffer.from([1,2,3,4,5]),'video/mp4','separate','source','cover',
+    const outputs=await convertMediaRemotely(Buffer.from([1,2,3,4,5]),'video/mp4','separate','source','cover',
       {bytes:Buffer.from([6,7]),mime:'audio/ogg'},1.5,2,{quick:true,effect:'normal'})
     assert.equal(outputs[0].type,'sticker')
     assert.equal(outputs[0].mime,'image/webp')

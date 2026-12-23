@@ -226,3 +226,18 @@ body.has-free-trial-recovery{padding-bottom:calc(175px + env(safe-area-inset-bot
 .tiktok-import-status[data-state=loading]{color:#b9c9bf}
 .tiktok-import-controls button:disabled{cursor:progress;opacity:.75}
 @media(max-width:680px){.tiktok-import{padding:12px}.tiktok-import-controls{grid-template-columns:minmax(0,1fr)}.tiktok-import-controls button{width:100%}}
+
+/* Guided free-trial redemption */
+.free-trial-guide{margin-top:20px;padding:20px;border:1px solid #39895a;border-radius:12px;background:linear-gradient(135deg,#1a3022,#17231c)}
+.free-trial-guide-heading{display:grid;gap:6px}
+.free-trial-guide-heading>span{color:#8debb2;font-size:11px;font-weight:800;letter-spacing:.09em}
+.free-trial-guide-heading>strong{font-size:17px;line-height:1.4}
+.free-trial-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;list-style:none;margin:16px 0 0;padding:0}
+.free-trial-steps li{display:flex;align-items:flex-start;gap:10px;min-width:0;padding:12px;border:1px solid #304b39;border-radius:9px;background:#14221a}
+.free-trial-steps li>span{display:grid;place-items:center;flex:0 0 25px;height:25px;border-radius:50%;background:var(--green);color:#0c2717;font-size:12px;font-weight:800}
+.free-trial-steps strong{display:block;font-size:12px;line-height:1.4}
+.free-trial-steps p{margin-top:4px;color:#b5c5bc;font-size:11px;line-height:1.5}
+#pending-redemption .free-trial-cta{display:flex;width:100%;min-height:62px;padding:15px 20px;border:1px solid #74f0a6;border-radius:10px;background:linear-gradient(100deg,#43e88b,#31d87c);box-shadow:0 8px 24px #39df8330;color:#092313;font-size:17px;font-weight:850;letter-spacing:-.2px;transition:transform .16s ease,box-shadow .16s ease,filter .16s ease}
+#pending-redemption .free-trial-cta:hover{transform:translateY(-2px);filter:brightness(1.06);box-shadow:0 12px 28px #39df8345}
+#pending-redemption .free-trial-cta .ui-icon{width:22px;height:22px;flex:0 0 auto}
+@media(max-width:680px){.free-trial-guide{padding:16px;margin-top:16px}.free-trial-guide-heading>strong{font-size:15px}.free-trial-steps{grid-template-columns:minmax(0,1fr);gap:9px;margin-top:13px}.free-trial-steps li{padding:11px}.free-trial-steps strong{font-size:13px}.free-trial-steps p{font-size:12px}#pending-redemption .free-trial-cta{min-height:60px;font-size:16px;padding-inline:14px}}

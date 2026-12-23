@@ -257,6 +257,7 @@ export class WhatsAppStickerCommands{
     if(!match)return false
     const command=match
     if(command==='cancelar')return false
+    if(command==='som'&&catalogOwner)this.catalogCandidate=undefined
     let reference=mediaReference(message,ownJids)
     if(!reference){
       const cached=this.recentMedia.get(key)

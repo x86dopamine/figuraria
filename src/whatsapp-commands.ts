@@ -193,8 +193,6 @@ export class WhatsAppStickerCommands{
     const unlimited=trustedNewsletterAdmin||catalogOwner||await this.dependencies.allowed(phone)
     const paidPackage=!unlimited&&Boolean(await this.dependencies.hasPackage?.(phone))
     const allowedNumber=unlimited||paidPackage
-    // Unpaid numbers receive only the one-time plan welcome in private chat.
-    if(!allowedNumber)return true
     const messageId=String(message?.key?.id||'')
     if(messageId&&this.processed.has(messageId))return true
     if(messageId){
@@ -221,6 +219,8 @@ export class WhatsAppStickerCommands{
       return true
     }
     if(catalogCode){await this.redeemCatalogSticker(jid,phone,catalogCode);return true}
+    // Preserve the existing quiet behavior for ordinary commands from unpaid numbers.
+    if(!allowedNumber)return true
     if(pending&&Date.now()>=pending.expires){
       clearTimeout(pending.timer);this.pending.delete(key)
       await this.releaseGroupSomUse(pending.groupUse)

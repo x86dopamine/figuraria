@@ -4,7 +4,15 @@ import {spawnSync} from 'node:child_process'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {FreeTrialModerationState,freeTrialModerationFloodLimit,freeTrialModerationFloodWindowMs,freeTrialModerationStrikeWindowMs,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit} from '../src/group-moderation.ts'
+import {FreeTrialModerationState,freeTrialModerationFloodLimit,freeTrialModerationFloodWindowMs,freeTrialModerationStrikeWindowMs,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,isWhatsAppGroupSystemEvent} from '../src/group-moderation.ts'
+
+test('ignora eventos de entrada e saída sem ignorar mensagens comuns',()=>{
+  assert.equal(isWhatsAppGroupSystemEvent({messageStubType:27,messageStubParameters:['user joined']}),true)
+  assert.equal(isWhatsAppGroupSystemEvent({messageStubType:32,messageStubParameters:['user left']}),true)
+  assert.equal(isWhatsAppGroupSystemEvent({message:{conversation:'olá'}}),false)
+  assert.equal(isWhatsAppGroupSystemEvent({message:{conversation:'mensagem paralela'}}),false)
+  assert.equal(isWhatsAppGroupSystemEvent(null),false)
+})
 
 test('detecta flood por participante sem contar eventos duplicados',()=>{
   const state=new FreeTrialModerationState()

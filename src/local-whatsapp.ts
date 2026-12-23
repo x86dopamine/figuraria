@@ -23,6 +23,9 @@ import {completeGroupSomUse,reserveGroupSomUse,releaseGroupSomUse} from './group
 import {completeFirstContactWelcome,reserveFirstContactWelcome,releaseFirstContactWelcome} from './whatsapp-welcome-store.ts'
 import { WhatsAppSendGuard } from './whatsapp-send-guard.ts'
 import {recordWhatsAppHealth,whatsappHealthSummary} from './whatsapp-health.ts'
+import {loadPendingGroupFreeTrialForPreparation} from './group-free-trial.ts'
+import {pool} from './db.ts'
+import type {PoolClient} from 'pg'
 import {delayAutomaticReply,claimPromotionNotice,AutomaticTextDedup,getAutomaticReplyDelayMs,
   setAutomaticReplyDelaySeconds,loadRemoteReplyDelay,saveRemoteReplyDelay,getSomOnly,setSomOnly,saveRemoteSomOnly,isPromotionNotice} from './whatsapp-notice-policy.ts'
 
@@ -359,6 +362,8 @@ export class LocalWhatsApp {
   private freeTrialGroupJid=''
   private groupStickerTasks=new Map<string,Promise<void>>()
   private pendingGroupRedemptions=new Set<string>()
+  private preparedGroupFreeTrials=new Map<string,{expiresAt:number,socket:Socket,promise:Promise<unknown>}>()
+  private activeGroupFreeTrialPrewarms=0
   private channelUpdates=new Map<string,{until:number}>()
   private channelUpdateTasks=new Map<string,Promise<void>>()
   private mirrorSourceChannels=new Map<string,string>()
@@ -532,6 +537,40 @@ export class LocalWhatsApp {
       .catch(()=>console.warn('[resgate grátis] Falha ao processar código.'))
       .finally(()=>this.pendingGroupRedemptions.delete(key))
   }
+  async prewarmGroupFreeTrial(codeHash:string){
+    if(!/^[a-f0-9]{64}$/.test(codeHash)||this.state.state!=='connected'||this.state.paused||!this.socket)return
+    const socket=this.socket,now=Date.now()
+    for(const [key,value] of this.preparedGroupFreeTrials)if(value.expiresAt<=now)this.preparedGroupFreeTrials.delete(key)
+    if(this.preparedGroupFreeTrials.has(codeHash)||this.preparedGroupFreeTrials.size>=48||this.activeGroupFreeTrialPrewarms>=2)return
+    this.activeGroupFreeTrialPrewarms++
+    const entry:{expiresAt:number,socket:Socket,promise:Promise<unknown>}={
+      expiresAt:now+25*60_000,socket,promise:Promise.resolve(undefined),
+    }
+    const promise=(async()=>{
+      const pending=await loadPendingGroupFreeTrialForPreparation(codeHash)
+      if(!pending||socket!==this.socket||this.state.state!=='connected'||this.state.paused)return undefined
+      entry.expiresAt=Math.min(pending.expiresAt,Date.now()+25*60_000)
+      const outputs=pending.outputs.filter(item=>item.type==='sticker'||item.type==='audio') as MediaOutput[]
+      if(!outputs.some(item=>item.type==='sticker'))return undefined
+      const started=Date.now()
+      const content=await retryGroupDelivery(()=>this.prepareCommand(outputs,pending.duration),
+        ()=>socket===this.socket&&this.state.state==='connected'&&!this.state.paused)
+      if(socket!==this.socket||this.state.state!=='connected')return undefined
+      console.info('[resgate grátis] Mídia preparada antes do resgate.',{ms:Date.now()-started})
+      return content
+    })()
+    entry.promise=promise
+    this.preparedGroupFreeTrials.set(codeHash,entry)
+    try{
+      if(!await promise&&this.preparedGroupFreeTrials.get(codeHash)===entry)this.preparedGroupFreeTrials.delete(codeHash)
+    }catch{
+      if(this.preparedGroupFreeTrials.get(codeHash)===entry)this.preparedGroupFreeTrials.delete(codeHash)
+      console.warn('[resgate grátis] A preparação antecipada falhou; a entrega normal continua disponível.')
+    }finally{this.activeGroupFreeTrialPrewarms=Math.max(0,this.activeGroupFreeTrialPrewarms-1)}
+  }
+  private clearPreparedGroupFreeTrials(socket?:Socket){
+    for(const [key,value] of this.preparedGroupFreeTrials)if(!socket||value.socket===socket)this.preparedGroupFreeTrials.delete(key)
+  }
   private async redeemGroupFreeTrial(sock:Socket,message:any,jid:string,code:string) {
     if(sock!==this.socket||this.state.paused||message.key?.fromMe)return
     if(!await this.freeTrialGroupMatches(sock,jid)){console.info('[resgate grátis] Código recebido em outro grupo.');return}
@@ -595,11 +634,15 @@ export class LocalWhatsApp {
       return
     }
     if(claim.state!=='claimed')return
-    let content
+    let content,usedPrewarm=false
     try{
       const outputs=claim.outputs.filter(item=>item.type==='sticker'||item.type==='audio') as MediaOutput[]
       const duration=Number(outputs.find(item=>item.type==='sticker')?.duration)||10
-      content=await retryGroupDelivery(()=>this.prepareCommand(outputs,duration),connected)
+      const prewarmed=this.preparedGroupFreeTrials.get(claim.codeHash)
+      if(prewarmed&&prewarmed.expiresAt>Date.now()&&prewarmed.socket===sock){
+        try{content=await prewarmed.promise;usedPrewarm=Boolean(content)}catch{}
+      }
+      if(!content)content=await retryGroupDelivery(()=>this.prepareCommand(outputs,duration),connected)
     }catch(error){
       if(!claim.resumed)await releaseGroupFreeTrial(claim.codeHash,claim.phoneHash)
       console.warn('[resgate grátis] Falha ao preparar a mídia para o WhatsApp.')
@@ -633,7 +676,8 @@ export class LocalWhatsApp {
     }
     const {inviteCode,referralCode}=await retryGroupDelivery(
       ()=>completeGroupFreeTrial(claim.codeHash,claim.phoneHash,phone),()=>true)
-    console.info('[resgate grátis] Figurinha encaminhada ao WhatsApp.')
+    this.preparedGroupFreeTrials.delete(claim.codeHash)
+    console.info('[resgate grátis] Figurinha encaminhada ao WhatsApp.',{prewarmed:usedPrewarm})
     if(inviteCode||!process.env.DATABASE_URL){
       const notice=generateWAMessageFromContent(recipient,freeVipInteractiveNotice(true,inviteCode,referralCode),
         {userJid:sock.user!.id})
@@ -1301,7 +1345,7 @@ export class LocalWhatsApp {
       }
       if(update.connection==='close'){
         recordWhatsAppHealth('disconnected')
-        clearTimeout(this.deadline);this.socket=null;this.freeTrialGroupJid='';this.resetChannelMirrorSession()
+        clearTimeout(this.deadline);this.clearPreparedGroupFreeTrials(sock);this.socket=null;this.freeTrialGroupJid='';this.resetChannelMirrorSession()
         const reason=(update.lastDisconnect?.error as any)?.output?.statusCode
         if([DisconnectReason.loggedOut,DisconnectReason.forbidden,DisconnectReason.connectionReplaced,DisconnectReason.badSession,429].includes(reason)){
           this.stopped=true
@@ -1473,7 +1517,7 @@ export class LocalWhatsApp {
   }
   async disconnect(){
     this.stopped=true;clearTimeout(this.retry);clearTimeout(this.deadline)
-    const sock=this.socket;this.socket=null;this.resetChannelMirrorSession()
+    const sock=this.socket;this.clearPreparedGroupFreeTrials();this.socket=null;this.resetChannelMirrorSession()
     try{if(sock&&this.state.state==='connected')await sock.logout();else sock?.end(undefined)}catch{}
     const auth=join(this.directory,'auth')
     if(process.env.LOCAL_WHATSAPP_REMOTE_ADMIN==='true'){
@@ -1487,6 +1531,49 @@ export class LocalWhatsApp {
 }
 
 let service:LocalWhatsApp|undefined
+function startGroupTrialPrewarmListener(bot:LocalWhatsApp){
+  if(!process.env.DATABASE_URL)return()=>undefined
+  let stopped=false,client:PoolClient|undefined,retryTimer:ReturnType<typeof setTimeout>|undefined
+  const schedule=()=>{
+    if(stopped||retryTimer)return
+    retryTimer=setTimeout(()=>{retryTimer=undefined;void connect()},5_000)
+    retryTimer.unref?.()
+  }
+  const connect=async()=>{
+    let current:PoolClient|undefined,released=false
+    const recover=()=>{
+      if(released)return
+      released=true
+      if(client===current)client=undefined
+      try{current?.release(true)}catch{}
+      schedule()
+    }
+    try{
+      current=await pool.connect()
+      if(stopped){current.release();return}
+      client=current
+      current.on('notification',notification=>{
+        if(notification.channel!=='figuraria_group_free_created'||!notification.payload)return
+        void bot.prewarmGroupFreeTrial(notification.payload).catch(()=>
+          console.warn('[resgate grátis] Não foi possível iniciar a preparação antecipada da mídia.'))
+      })
+      current.on('error',recover)
+      current.on('end',recover)
+      await current.query('LISTEN figuraria_group_free_created')
+      console.info('[resgate grátis] Preparação antecipada de mídia ativa.')
+    }catch{
+      recover()
+      if(!stopped)console.warn('[resgate grátis] Preparação antecipada indisponível; o envio normal continua ativo.')
+    }
+  }
+  void connect()
+  return()=>{
+    stopped=true
+    if(retryTimer)clearTimeout(retryTimer)
+    const current=client;client=undefined
+    try{current?.release()}catch{}
+  }
+}
 export const localWhatsApp=()=>service
 export const localWhatsAppEnabled=()=>process.env.LOCAL_WHATSAPP_ENABLED==='true'
 const remoteAdminEnabled=()=>process.env.LOCAL_WHATSAPP_REMOTE_ADMIN==='true'
@@ -1518,6 +1605,7 @@ export async function startLocalWhatsApp(){
     service.state={...service.state,state:'error',message:'Não foi possível restaurar a sessão salva. Confira o segredo do painel e o banco de dados.',code:''}
     console.error('Falha ao restaurar a sessão WhatsApp persistida.')
   }
+  if(remoteAdminEnabled())startGroupTrialPrewarmListener(service)
 }
 
 function json(res:ServerResponse,status:number,value:unknown){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value))}

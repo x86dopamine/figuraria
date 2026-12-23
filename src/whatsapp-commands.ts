@@ -2,7 +2,7 @@ import {creditNotice} from './cakto.ts'
 import { convertMedia, type MediaOutput } from './media.ts'
 import { normalizeMessageContent,jidNormalizedUser } from 'baileys'
 
-export type CommandMedia={bytes:Buffer,mime:string,kind:'image'|'video',size:number}
+export type CommandMedia={bytes:Buffer,mime:string,kind:'image'|'video',size:number,duration?:number}
 type StickerCommand='estatica'|'animada'|'som'
 type ParsedStickerCommand=StickerCommand|'catalogo'|'cancelar'
 const catalogOwnerPhone='5584921769767'
@@ -58,7 +58,12 @@ function descriptor(content:any):CommandMedia|null{
   const image=content?.imageMessage
   if(image)return {bytes:Buffer.alloc(0),mime:String(image.mimetype||'image/jpeg'),kind:'image',size:Number(image.fileLength?.toString?.()||image.fileLength)||0}
   const video=content?.videoMessage
-  if(video)return {bytes:Buffer.alloc(0),mime:String(video.mimetype||'video/mp4'),kind:'video',size:Number(video.fileLength?.toString?.()||video.fileLength)||0}
+  if(video){
+    const duration=Number(video.seconds)
+    return {bytes:Buffer.alloc(0),mime:String(video.mimetype||'video/mp4'),kind:'video',
+      size:Number(video.fileLength?.toString?.()||video.fileLength)||0,
+      ...(Number.isFinite(duration)&&duration>0?{duration}:{})}
+  }
   return null
 }
 function mediaReference(message:any,ownJids:string[]):{envelope:any,media:CommandMedia}|null{
@@ -248,10 +253,12 @@ export class WhatsAppStickerCommands{
       }
       if(this.pending.get(key)!==active)return true
       clearTimeout(active.timer);this.pending.delete(key)
+      // Clamp the requested clip to WhatsApp's duration metadata when the source is shorter.
+      const clipDuration=active.media.duration&&active.media.duration>0?Math.min(duration,active.media.duration):duration
       // A number can become unlimited while its free request is waiting for a duration.
       const becameUnlimited=allowedNumber&&!paidPackage
       if(becameUnlimited)await this.releaseGroupSomUse(active.groupUse)
-      await this.execute(jid,active.command,active.media,duration,becameUnlimited?undefined:active.groupUse,maxDuration,allowedNumber,phone)
+      await this.execute(jid,active.command,active.media,clipDuration,becameUnlimited?undefined:active.groupUse,maxDuration,allowedNumber,phone)
       return true
     }
     if(!match)return false

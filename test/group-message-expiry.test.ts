@@ -6,7 +6,8 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {groupMessageExpiryAt,groupMessageRetentionMs} from '../src/group-message-expiry.ts'
 
-test('mensagem de grupo vence 30 minutos depois do horário de envio',()=>{
+test('mensagem de grupo vence 5 minutos depois do horário de envio',()=>{
+  assert.equal(groupMessageRetentionMs,5*60_000)
   const sentAt=1_700_000_000_000
   assert.equal(groupMessageExpiryAt(sentAt),sentAt+groupMessageRetentionMs)
   assert.equal(groupMessageExpiryAt(sentAt/1000),sentAt+groupMessageRetentionMs)

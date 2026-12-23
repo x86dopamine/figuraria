@@ -2,7 +2,7 @@ import {mkdirSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
 import {pool,transaction} from './db.ts'
 
-export const groupMessageRetentionMs=5*60_000
+export const groupMessageRetentionMs=30*60_000
 export type GroupMessageKey={
   remoteJid:string
   id:string

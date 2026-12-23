@@ -19,6 +19,7 @@ import {convertMediaRemotely} from './conversion-service.ts'
 import {hasCommandUnlimitedAccess,listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
 import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
+import {getCatalogSticker,publishCatalogSticker} from './sticker-catalog.ts'
 import {downloadTikTokVideo,findTikTokUrl,ownTikTokRequest} from './tiktok.ts'
 import {completeGroupSomUse,reserveGroupSomUse,releaseGroupSomUse} from './group-som-store.ts'
 import {completeFirstContactWelcome,reserveFirstContactWelcome,releaseFirstContactWelcome} from './whatsapp-welcome-store.ts'
@@ -470,6 +471,8 @@ export class LocalWhatsApp {
       report:error=>console.warn('[comandos] Falha ao criar figurinha:',error instanceof Error?error.message:'erro desconhecido'),
       reserveGroupSom:phone=>reserveGroupSomUse(phone),
       claimPromotion:phone=>claimPromotionNotice(phone),
+      publishCatalog:(outputs,seconds)=>publishCatalogSticker(outputs,seconds),
+      getCatalogSticker:code=>getCatalogSticker(code),
       completeGroupSom:(phone,reservationId)=>completeGroupSomUse(phone,reservationId),
       releaseGroupSom:(phone,reservationId)=>releaseGroupSomUse(phone,reservationId)
     })

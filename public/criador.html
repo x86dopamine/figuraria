@@ -201,7 +201,15 @@
 
     <section class="results" id="results" hidden>
       <div class="result-heading"><div><h2>Pronta para a conversa.</h2><p>Confira o resultado e receba no WhatsApp.</p></div><button id="reset" class="reset-button" type="button">Criar outra</button></div>
-      <div id="pending-redemption" class="share-actions" hidden><a class="share-button" id="redeem-upsell" href="/upsell">Resgate agora <svg class="ui-icon ui-icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17L17 7M8 7h9v9"/></svg></a></div>
+      <div id="free-trial-guide" class="free-trial-guide" hidden>
+        <div class="free-trial-guide-heading"><span>RESGATE NO GRUPO</span><strong>Para receber sua figurinha, entre no grupo e envie o código.</strong></div>
+        <ol class="free-trial-steps">
+          <li><span>1</span><div><strong>Toque no botão verde</strong><p>O código será copiado e o grupo do WhatsApp abrirá.</p></div></li>
+          <li><span>2</span><div><strong>Cole e envie o código</strong><p>Na conversa do grupo que acabou de abrir.</p></div></li>
+          <li><span>3</span><div><strong>Receba sua figurinha</strong><p>O bot vai enviar a figurinha no próprio grupo.</p></div></li>
+        </ol>
+      </div>
+      <div id="pending-redemption" class="share-actions" hidden><a class="share-button" id="redeem-upsell" href="/upsell" aria-label="Copiar o código e abrir o grupo de resgate no WhatsApp"><span id="redeem-upsell-label">Resgate agora</span><svg class="ui-icon ui-icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17L17 7M8 7h9v9"/></svg></a></div>
       <div id="redemption" class="redemption" hidden>
         <strong id="redemption-title">Código de uso único</strong>
         <div class="code-row"><code id="redemption-code" tabindex="0" aria-label="Código de entrega"></code><button id="copy-code" class="download-button" type="button">Copiar código</button></div>

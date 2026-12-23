@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {spawnSync} from 'node:child_process'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {FreeTrialModerationState,freeTrialModerationFloodLimit,freeTrialModerationFloodWindowMs} from '../src/group-moderation.ts'
+
+test('detecta flood por participante sem contar eventos duplicados',()=>{
+  const state=new FreeTrialModerationState()
+  const group='120363000000000000@g.us',participant='5584123456789@s.whatsapp.net'
+  const now=1_700_000_000_000
+  for(let i=1;i<freeTrialModerationFloodLimit;i++)assert.equal(state.recordGroupMessage(group,participant,'MSG-'+i,now+i*100),false)
+  assert.equal(state.recordGroupMessage(group,participant,'MSG-5',now+500),false)
+  assert.equal(state.recordGroupMessage(group,participant,'MSG-6',now+600),true)
+  assert.equal(state.recordGroupMessage(group,participant,'MSG-6',now+700),false)
+  assert.equal(state.recordGroupMessage(group,'5584999999999@s.whatsapp.net','MSG-7',now+700),false)
+  assert.equal(state.recordGroupMessage(group,participant,'MSG-7',now+freeTrialModerationFloodWindowMs+1),false)
+  state.markBanned(group,participant)
+  assert.equal(state.isBanned(group,participant),true)
+  assert.equal(state.recordGroupMessage(group,participant,'MSG-8',now+freeTrialModerationFloodWindowMs+2),false)
+})
+
+test('persiste avis e reseta a janela de 24 horas',()=>{
+  const directory=mkdtempSync(join(tmpdir(),'figuraria-group-moderation-'))
+  const moduleUrl=new URL('../src/group-moderation.ts',import.meta.url).href
+  const script=`
+    import assert from 'node:assert/strict'
+    const m=await import(${JSON.stringify(moduleUrl)})
+    const group='120363000000000000@g.us',participant='5584123456789@s.whatsapp.net'
+    const now=1_700_000_000_000
+    for(let count=1;count<=3;count++){
+      const result=await m.registerFreeTrialOffTopicStrike(group,participant,now+count)
+      assert.equal(result.strikes,count)
+      assert.equal(result.shouldBan,false)
+    }
+    const fourth=await m.registerFreeTrialOffTopicStrike(group,participant,now+4)
+    assert.equal(fourth.strikes,4)
+    assert.equal(fourth.shouldBan,true)
+    const reset=await m.registerFreeTrialOffTopicStrike(group,participant,now+m.freeTrialModerationStrikeWindowMs+5)
+    assert.equal(reset.strikes,1)
+    assert.equal(reset.shouldBan,false)
+  `
+  try{
+    const result=spawnSync(process.execPath,['--input-type=module','-e',script],{
+      cwd:directory,encoding:'utf8',env:{...process.env,NODE_ENV:'test',DATABASE_URL:''}
+    })
+    assert.equal(result.status,0,result.stderr||result.error?.message)
+  }finally{rmSync(directory,{recursive:true,force:true})}
+})

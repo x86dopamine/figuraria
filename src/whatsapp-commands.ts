@@ -289,9 +289,6 @@ export class WhatsAppStickerCommands{
       if(selected==='estatica'){
         await this.execute(jid,selected,media,1,groupUse,10,allowedNumber,phone);return true
       }
-      if(catalogOwner&&selected==='som'){
-        await this.execute(jid,selected,media,10,groupUse,20,true,phone);return true
-      }
       if(this.pending.size>=8&&!this.pending.has(key))throw Error('Há muitas edições aguardando resposta. Tente novamente em alguns minutos.')
       const pending:Pending={command:selected,media,groupUse,expires:Date.now()+120_000,timer:setTimeout(()=>{
         if(this.pending.get(key)===pending){

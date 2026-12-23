@@ -384,8 +384,10 @@ test('site ajusta cenas escuras ao limite sem cortar imagem, áudio ou duração
     if(legacy.toString('ascii',offset,offset+4)==='ANMF')legacy[offset+23]=2
     offset+=8+size+(size&1)
   }
-  assert.throws(()=>checkStickerDeliverySize(legacy),/500 KB/)
-  const repaired=await prepareSoundStickerImage(legacy,audio.bytes,8,animatedStickerMaxBytes)
+  const oversized=Buffer.alloc(animatedStickerMaxBytes+1)
+  legacy.copy(oversized)
+  assert.throws(()=>checkStickerDeliverySize(oversized),/900 KB/)
+  const repaired=await prepareSoundStickerImage(legacy,audio.bytes,8,300_000)
   assert.ok(repaired.compressed)
   checkStickerDeliverySize(repaired.bytes,true)
   assert.ok(checkAnimation(repaired.bytes,8_100,32,animatedStickerMaxBytes)>=7_900)

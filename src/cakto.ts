@@ -7,6 +7,7 @@ import {clientAddress} from './client-address.ts'
 import {pool,transaction} from './db.ts'
 import {commandPhoneHash,commandPhoneHashVariants} from './whatsapp-command-access.ts'
 import {recordReferral,referralCodeFromRequest} from './referrals.ts'
+import {animatedStickerMaxBytes} from './media.ts'
 
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
 const channelAutomationWallet=hash('figuraria:channel-automation')
@@ -25,7 +26,7 @@ function channelAutomationContent(request:ChannelAutomationRequest){
   const generationReceipt=`automation:${request.source}:${hash(request.eventId)}`
   const sticker=request.source!=='channel-promo'&&request.sticker?Buffer.from(request.sticker):null
   const stickerLimit=request.source==='channel-mirror'?16*1024*1024:
-    (sticker?.includes(Buffer.from('ANMF'))?500_000:100_000)
+    (sticker?.includes(Buffer.from('ANMF'))?animatedStickerMaxBytes:100_000)
   const audio=request.source==='channel-mirror'&&request.audio?Buffer.from(request.audio):null
   const audioDuration=request.source==='channel-mirror'&&Number.isFinite(request.duration)?Math.max(0,Math.min(600,Math.round(Number(request.duration)))):0
   const text=request.source==='channel-promo'&&typeof request.text==='string'?request.text.trim():null

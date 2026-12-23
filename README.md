@@ -65,7 +65,7 @@ As rotas do checkout usam Checkout hospedado da Stripe. Configure `STRIPE_SECRET
 | Recurso | Disponibilidade |
 | --- | --- |
 | Figurinha estática no privado | **Suportada** em WebP 512 × 512, até 100 KB. |
-| Figurinha animada no privado | **Suportada** em WebP 512 × 512, até 500 KB sem áudio e até 900 KB com áudio no teste atual. O conversor limita a animação a 10 s e preserva a proporção com margens transparentes. |
+| Figurinha animada no privado | **Suportada** em WebP 512 × 512, até 900 KB com ou sem áudio no teste atual. O conversor limita a animação a 10 s e preserva a proporção com margens transparentes. |
 | Figurinha com áudio embutido | **Indisponível na Cloud API.** Para uma origem com som, o serviço oferece áudio em outra mensagem ou vídeo MP4 curto com som. |
 | Envio a grupos | **Condicionado** à Groups API em uma conta OBA, grupo criado pela integração, autorização para a conta, participação verificada, teste aprovado e janela de atendimento do grupo. Vem desligado. |
 | Grupos pessoais ou em comunidades | **Indisponíveis na integração documentada.** O usuário pode encaminhar manualmente a figurinha recebida no privado. |

@@ -1133,7 +1133,7 @@ export class LocalWhatsApp {
   async publishStickerToChannel(sticker:Buffer,jid:string,messageId:string,audio?:Buffer,audioDuration=0){
     if(audio)sticker=bindStickerAudio(sticker,audio)
     const isAnimated=sticker.includes(Buffer.from('ANMF'))
-    const stickerLimit=audio?16*1024*1024:(isAnimated?500_000:100_000)
+    const stickerLimit=audio?16*1024*1024:(isAnimated?animatedStickerMaxBytes:100_000)
     if(!sticker.length||sticker.length>stickerLimit)throw Error('Figurinha inválida para o Canal.')
     if(!audio){
       await this.publishChannelMessage(jid,{sticker,mimetype:'image/webp',isAnimated},messageId)

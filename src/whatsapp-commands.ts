@@ -188,11 +188,7 @@ export class WhatsAppStickerCommands{
     const catalogCode=privateChat?catalogStickerCode(text):null
     const key=jid+'\0'+(trustedNewsletterAdmin?'channel-admin':phone),pending=this.pending.get(key)
     if(!match&&!catalogCode&&!pending)return false
-    const ownAccount=!groupSomChat&&!trustedNewsletterAdmin&&isOwnAccountMessage(message,phone,ownJids)
     const catalogOwner=phone===catalogOwnerPhone
-    const unlimited=trustedNewsletterAdmin||catalogOwner||await this.dependencies.allowed(phone)
-    const paidPackage=!unlimited&&Boolean(await this.dependencies.hasPackage?.(phone))
-    const allowedNumber=unlimited||paidPackage
     const messageId=String(message?.key?.id||'')
     if(messageId&&this.processed.has(messageId))return true
     if(messageId){
@@ -219,6 +215,10 @@ export class WhatsAppStickerCommands{
       return true
     }
     if(catalogCode){await this.redeemCatalogSticker(jid,phone,catalogCode);return true}
+    const ownAccount=!groupSomChat&&!trustedNewsletterAdmin&&isOwnAccountMessage(message,phone,ownJids)
+    const unlimited=trustedNewsletterAdmin||catalogOwner||await this.dependencies.allowed(phone)
+    const paidPackage=!unlimited&&Boolean(await this.dependencies.hasPackage?.(phone))
+    const allowedNumber=unlimited||paidPackage
     // Preserve the existing quiet behavior for ordinary commands from unpaid numbers.
     if(!allowedNumber)return true
     if(pending&&Date.now()>=pending.expires){

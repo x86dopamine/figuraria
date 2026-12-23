@@ -39,8 +39,8 @@ export async function getCatalogSticker(code:string){
   const row=result.rows[0]
   if(!row)return null
   return {code:row.code,seconds:Number(row.duration),outputs:[
-    {type:'sticker',bytes:Buffer.from(row.sticker)},
-    {type:'audio',bytes:Buffer.from(row.audio)}
+    {type:'sticker',mime:'image/webp',bytes:Buffer.from(row.sticker)},
+    {type:'audio',mime:'audio/ogg',bytes:Buffer.from(row.audio)}
   ] as MediaOutput[]}
 }
 

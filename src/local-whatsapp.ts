@@ -671,6 +671,8 @@ export class LocalWhatsApp {
     const warning=strikeCount<=freeTrialModerationGraceLimit
       ?`⚠️ @${participant.split('@')[0]} ${text}`
       :`⚠️ @${participant.split('@')[0]} ${text} Aviso ${strikeCount-freeTrialModerationGraceLimit}/${freeTrialModerationWarningLimit}. Após ${freeTrialModerationWarningLimit} avisos, novas mensagens fora das regras podem resultar na remoção do grupo.`
+    // Count every infraction while limiting public group reminders to one every 30 seconds.
+    if(!this.sends.claimNotice('free-group-off-topic:'+jid,30_000))return
     void this.sendAutomaticText(sock,()=>sock.sendMessage(jid,{text:warning,mentions:[participant]}))
       .catch(()=>console.warn('[resgate grátis] Não foi possível enviar o aviso de uso do grupo.'))
   }

@@ -1,3 +1,5 @@
+import {setTimeout as waitForGroupDelivery} from 'node:timers/promises'
+import {retryGroupDelivery,waitForGroupDeliveryAck} from './group-delivery-retry.ts'
 import {freeTrialGroupInvite,normalizeGroupTrialCode,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
 import {freeVipInteractiveNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
@@ -356,6 +358,7 @@ export class LocalWhatsApp {
   private firstContactWelcomeTasks=new Map<string,Promise<void>>()
   private freeTrialGroupJid=''
   private groupStickerTasks=new Map<string,Promise<void>>()
+  private pendingGroupRedemptions=new Set<string>()
   private channelUpdates=new Map<string,{until:number}>()
   private channelUpdateTasks=new Map<string,Promise<void>>()
   private mirrorSourceChannels=new Map<string,string>()
@@ -521,6 +524,14 @@ export class LocalWhatsApp {
     }
     await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{quoted:message}))
   }
+  private queueGroupRedemption(sock:Socket,message:any,jid:string,code:string){
+    const key=jid+'\0'+code
+    if(this.pendingGroupRedemptions.has(key))return
+    this.pendingGroupRedemptions.add(key)
+    void this.redeemGroupFreeTrial(sock,message,jid,code)
+      .catch(()=>console.warn('[resgate grátis] Falha ao processar código.'))
+      .finally(()=>this.pendingGroupRedemptions.delete(key))
+  }
   private async redeemGroupFreeTrial(sock:Socket,message:any,jid:string,code:string) {
     if(sock!==this.socket||this.state.paused||message.key?.fromMe)return
     if(!await this.freeTrialGroupMatches(sock,jid)){console.info('[resgate grátis] Código recebido em outro grupo.');return}
@@ -539,8 +550,17 @@ export class LocalWhatsApp {
       try{await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text},{quoted:message}))}
       catch{console.warn('[resgate grátis] Não foi possível enviar o aviso de erro.')}
     }
+    const connected=()=>sock===this.socket&&this.state.state==='connected'&&!this.state.paused
     let claim
-    try{claim=await claimGroupFreeTrial(code,phone)}
+    try{
+      claim=await retryGroupDelivery(()=>claimGroupFreeTrial(code,phone),connected)
+      if(claim.state==='busy'&&claim.retryInMs!==null){
+        console.info('[resgate grátis] Retomada automática agendada.')
+        await waitForGroupDelivery(claim.retryInMs+100)
+        if(!connected())return
+        claim=await retryGroupDelivery(()=>claimGroupFreeTrial(code,phone),connected)
+      }
+    }
     catch{
       console.warn('[resgate grátis] Banco indisponível ao consultar o código.')
       await replyFailure('Não consegui consultar seu código agora. Envie o mesmo código novamente em alguns instantes.')
@@ -552,9 +572,10 @@ export class LocalWhatsApp {
       return
     }
     if(claim.state==='busy'){
-      console.info('[resgate grátis] Entrega em andamento.')
-      if(this.sends.claimNotice('free-busy:'+phone,60_000)){
-        await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text:'Sua entrega está em andamento. Se a figurinha não chegar, envie o mesmo código novamente após 90 segundos.'}))
+      if(claim.retryInMs===null){
+        await replyFailure('Existe outro código com entrega pendente para seu número. Se a figurinha não chegou, envie aquele código para eu retomar.')
+      }else{
+        await replyFailure('Este código ainda está ocupado por outra tentativa. Se a figurinha não chegar, envie o mesmo código novamente.')
       }
       return
     }
@@ -578,12 +599,12 @@ export class LocalWhatsApp {
     try{
       const outputs=claim.outputs.filter(item=>item.type==='sticker'||item.type==='audio') as MediaOutput[]
       const duration=Number(outputs.find(item=>item.type==='sticker')?.duration)||10
-      content=await this.prepareCommand(outputs,duration)
+      content=await retryGroupDelivery(()=>this.prepareCommand(outputs,duration),connected)
     }catch(error){
       if(!claim.resumed)await releaseGroupFreeTrial(claim.codeHash,claim.phoneHash)
       console.warn('[resgate grátis] Falha ao preparar a mídia para o WhatsApp.')
       await replyFailure(claim.resumed
-        ?'Não consegui reenviar a figurinha. Tente o mesmo código novamente em 90 segundos.'
+        ?'Não consegui reenviar a figurinha. Tente o mesmo código novamente se a figurinha não chegar.'
         :'Não consegui preparar a figurinha. Tente o mesmo código novamente em alguns instantes.')
       return
     }
@@ -591,19 +612,27 @@ export class LocalWhatsApp {
     this.stickerCommands.trackOutgoing(id)
     let attempted=false
     try{
-      await this.sendWhileConnected(sock,()=>{
-        attempted=true
-        return sock.relayMessage(recipient,content as any,{messageId:id})
-      })
+      await retryGroupDelivery(async()=>{
+        let ack:ReturnType<typeof waitForGroupDeliveryAck>|undefined
+        try{
+          await this.sendWhileConnected(sock,()=>{
+            ack=waitForGroupDeliveryAck(sock.ws,recipient,id)
+            attempted=true
+            return sock.relayMessage(recipient,content as any,{messageId:id})
+          })
+          await ack!.result
+        }finally{ack?.cancel()}
+      },connected)
     }catch(error){
       if(!attempted&&!claim.resumed)await releaseGroupFreeTrial(claim.codeHash,claim.phoneHash)
       console.warn('[resgate grátis] Falha no envio da figurinha.',{attempted})
       await replyFailure(attempted||claim.resumed
-        ?'O WhatsApp não confirmou o envio. Se a figurinha não chegar, tente o mesmo código novamente em 90 segundos.'
+        ?'O WhatsApp não confirmou o envio. Se a figurinha não chegar, envie o mesmo código para eu retomar.'
         :'Não consegui iniciar o envio. Tente o mesmo código novamente em alguns instantes.')
       return
     }
-    const {inviteCode,referralCode}=await completeGroupFreeTrial(claim.codeHash,claim.phoneHash,phone)
+    const {inviteCode,referralCode}=await retryGroupDelivery(
+      ()=>completeGroupFreeTrial(claim.codeHash,claim.phoneHash,phone),()=>true)
     console.info('[resgate grátis] Figurinha encaminhada ao WhatsApp.')
     if(inviteCode||!process.env.DATABASE_URL){
       const notice=generateWAMessageFromContent(recipient,freeVipInteractiveNotice(true,inviteCode,referralCode),
@@ -1181,14 +1210,15 @@ export class LocalWhatsApp {
     if(audio&&stickerBytes.length>animatedStickerMaxBytes)
       stickerBytes=(await prepareSoundStickerImage(stickerBytes,audio.bytes,sticker.duration??seconds)).bytes
     checkStickerDeliverySize(stickerBytes)
-    const content=await prepareWAMessageMedia({sticker:stickerBytes,mimetype:'image/webp',
-      isAnimated:sticker.bytes.includes(Buffer.from('ANMF'))},
-      {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
+    const upload={upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000}
+    const [content,preparedAudio]=await Promise.all([
+      prepareWAMessageMedia({sticker:stickerBytes,mimetype:'image/webp',
+        isAnimated:stickerBytes.includes(Buffer.from('ANMF'))},upload),
+      audio?prepareWAMessageMedia({audio:Buffer.from(audio.bytes),mimetype:'audio/ogg; codecs=opus',
+        ptt:false,seconds:Math.ceil(sticker.duration??seconds)},upload):undefined,
+    ])
     Object.assign(content.stickerMessage!,{width:512,height:512,stickerSentTs:Date.now()})
-    if(!audio)return content
-    const preparedAudio=await prepareWAMessageMedia({audio:Buffer.from(audio.bytes),mimetype:'audio/ogg; codecs=opus',
-      ptt:false,seconds:Math.ceil(sticker.duration??seconds)},
-      {upload:sock.waUploadToServer,logger,mediaUploadTimeoutMs:25_000})
+    if(!audio||!preparedAudio)return content
     preparedAudio.audioMessage!.streamingSidecar=await createAudioStreamingSidecar(Buffer.from(audio.bytes),preparedAudio.audioMessage)
     const stickerMessage={...content.stickerMessage,audioMessage:preparedAudio.audioMessage}
     return {stickerMessage,[soundStickerWrapperBytes]:buildSoundStickerWrapper(stickerMessage,preparedAudio.audioMessage)}
@@ -1355,8 +1385,7 @@ export class LocalWhatsApp {
           const liveFreeCode=(event.type==='notify'&&(!Number.isFinite(sentAt)||sentAt>=ownCommandsSince-5000&&sentAt<=Date.now()+300000))
             ||(event.type==='append'&&Number.isFinite(sentAt)&&sentAt>=ownCommandsSince-5000&&sentAt<=Date.now()+300000)
           if(freeCode&&!message.key.fromMe&&liveFreeCode&&!this.stickerCommands.isOutgoing(message.key.id)){
-            void this.redeemGroupFreeTrial(sock,message,jid,freeCode)
-              .catch(()=>console.warn('[resgate grátis] Falha ao processar código.'))
+            this.queueGroupRedemption(sock,message,jid,freeCode)
             continue
           }
           if(!this.stickerCommands.isOutgoing(message.key.id)){

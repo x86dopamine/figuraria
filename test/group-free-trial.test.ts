@@ -57,6 +57,23 @@ test('resgate grátis limita duração, código e número',()=>{
     assert.equal(mobileAgain.state,'claimed')
     await m.completeGroupFreeTrial(mobileAgain.codeHash,mobileAgain.phoneHash)
     assert.equal((await m.claimGroupFreeTrial((await m.createGroupFreeTrial(outputs,4)).code,'558498765432')).state,'used')
+    const expiredPhone='5584990002211'
+    const expired=await m.createGroupFreeTrial(outputs,4)
+    const oldClaim=await m.claimGroupFreeTrial(expired.code,expiredPhone)
+    assert.equal(oldClaim.state,'claimed')
+    const busy=await m.claimGroupFreeTrial(expired.code,expiredPhone)
+    assert.equal(busy.state,'busy')
+    assert.ok(busy.retryInMs>0&&busy.retryInMs<=90_000)
+    Date.now=()=>realNow()+31*60_000
+    const newCode=await m.createGroupFreeTrial(outputs,4)
+    const afterExpiration=await m.claimGroupFreeTrial(newCode.code,expiredPhone)
+    assert.equal(afterExpiration.state,'claimed')
+    assert.equal(afterExpiration.resumed,false)
+    assert.equal((await m.claimGroupFreeTrial(expired.code,expiredPhone)).state,'invalid')
+    await m.completeGroupFreeTrial(afterExpiration.codeHash,afterExpiration.phoneHash,expiredPhone)
+    const afterSent=await m.createGroupFreeTrial(outputs,4)
+    assert.equal((await m.claimGroupFreeTrial(afterSent.code,expiredPhone)).state,'used')
+    Date.now=realNow
     const validKey=process.env.CAKTO_DELIVERY_ENCRYPTION_KEY
     process.env.CAKTO_DELIVERY_ENCRYPTION_KEY='chave-do-site-para-teste'
     const blocked=await m.createGroupFreeTrial(outputs,4)

@@ -75,6 +75,7 @@ test('remote operator panel requires login and protects state-changing requests'
     await route(request('POST','/operator/api/reply-delay',{seconds:12},
       {origin,cookie,'content-type':'application/json'}),delay,new URL(origin+'/operator/api/reply-delay'))
     assert.equal(delay.statusCode,200)
+    assert.equal(JSON.parse(delay.body).replyDelaySeconds,12)
     assert.equal(bot.orders.db.prepare("SELECT value FROM settings WHERE key='reply-delay'").get()?.value,'12')
     const invalidDelay=response()
     await route(request('POST','/operator/api/reply-delay',{seconds:61},
@@ -120,5 +121,32 @@ test('remote operator login throttles repeated failures',async()=>{
     assert.equal(last.statusCode,429)
   }finally{
     bot.orders.close();rmSync(directory,{recursive:true,force:true})
+  }
+})
+
+test('o texto automático no grupo usa o atraso salvo e aceita zero',async()=>{
+  const directory=mkdtempSync(join(tmpdir(),'figuraria-delay-'))
+  const bot=new LocalWhatsApp(directory)
+  const sender=(bot as any)
+  const socket={sendMessage:async()=>true}
+  sender.socket=socket
+  sender.freeTrialGroupJid='test@g.us'
+  bot.state.state='connected'
+  try{
+    await bot.setReplyDelay(1)
+    const start=performance.now()
+    await bot.sendReferralProgress('primeira resposta','test-1')
+    assert.ok(performance.now()-start>=950)
+    await bot.setReplyDelay(0)
+    // A new bot send guard avoids measuring the separate WhatsApp rate limit.
+    const {WhatsAppSendGuard}=await import('../src/whatsapp-send-guard.ts')
+    sender.sends=new WhatsAppSendGuard()
+    const next=performance.now()
+    await bot.sendReferralProgress('segunda resposta','test-2')
+    assert.ok(performance.now()-next<900)
+  }finally{
+    await bot.setReplyDelay(5)
+    bot.orders.close()
+    rmSync(directory,{recursive:true,force:true})
   }
 })

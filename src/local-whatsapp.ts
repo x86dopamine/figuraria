@@ -1,6 +1,6 @@
 import {setTimeout as waitForGroupDelivery} from 'node:timers/promises'
 import {retryGroupDelivery,waitForGroupDeliveryAck} from './group-delivery-retry.ts'
-import {freeTrialGroupInvite,normalizeGroupTrialCode,isAllowedFreeTrialGroupMessage,isModeratableFreeTrialGroupMessage,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
+import {freeTrialGroupInvite,normalizeGroupTrialCode,isAllowedFreeTrialGroupMessage,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
 import {freeVipInteractiveNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
 import {referralProgress,referralProgressMessage} from './referrals.ts'
@@ -1482,8 +1482,7 @@ export class LocalWhatsApp {
           }
           if(!message.key.fromMe&&!this.stickerCommands.isOutgoing(message.key.id)&&liveFreeCode&&
             !isAllowedFreeTrialGroupMessage(groupText,plainText.trim().toLowerCase()==='.indicar')){
-            if(isModeratableFreeTrialGroupMessage(message,content))
-              this.routeGroupMessage(sock,message,jid,event.type,self,ownCommandsSince)
+            this.routeGroupMessage(sock,message,jid,event.type,self,ownCommandsSince)
             continue
           }
           if(!this.stickerCommands.isOutgoing(message.key.id)){

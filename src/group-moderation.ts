@@ -8,6 +8,12 @@ export const freeTrialModerationStrikeWindowMs=24*60*60_000
 export const freeTrialModerationFloodLimit=6
 export const freeTrialModerationFloodWindowMs=15_000
 
+export function isWhatsAppGroupSystemEvent(message:unknown){
+  if(!message||typeof message!=='object')return false
+  const stubType=(message as Record<string,unknown>).messageStubType
+  return stubType!==undefined&&stubType!==null
+}
+
 export type FreeTrialModerationStrike={strikes:number,shouldBan:boolean}
 const postgres=()=>Boolean(process.env.DATABASE_URL||process.env.NODE_ENV==='production')
 let database:DatabaseSync|undefined

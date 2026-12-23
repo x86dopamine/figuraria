@@ -22,6 +22,18 @@ async function creator(send:(items:unknown[])=>Promise<unknown>,state=()=> 'pend
   return {elements,openShare:context.openShare as (items:unknown[])=>Promise<void>,watchRedemption:context.watchRedemption as (code:string)=>Promise<void>,copyFreeTrialCodeAndOpenGroup:context.copyFreeTrialCodeAndOpenGroup as (event:any)=>Promise<boolean>}
 }
 
+test('resgate grátis deixa claro que é preciso entrar no grupo, colar o código e enviar',async()=>{
+  const html=await readFile(new URL('../public/criador.html',import.meta.url),'utf8')
+  const app=await readFile(new URL('../public/app.js',import.meta.url),'utf8')
+  const css=await readFile(new URL('../public/app.css',import.meta.url),'utf8')
+  assert.match(html,/id="free-trial-guide"/)
+  assert.match(html,/Para receber sua figurinha, entre no grupo e envie o código\./)
+  assert.match(html,/Cole e envie o código/)
+  assert.match(html,/O bot vai enviar a figurinha no próprio grupo\./)
+  assert.match(app,/Copiar código e abrir grupo/)
+  assert.match(css,/#pending-redemption \.free-trial-cta/)
+})
+
 test('aviso de código único só muda para figurinha já resgatada após confirmação',async()=>{
   let state='processing'
   const app=await creator(async()=>({url:'https://wa.me/5585999999999?text=FIG-ABCD-2345',code:'FIG-ABCD-2345'}),()=>state)
@@ -83,6 +95,7 @@ test('o botão de resgate grátis copia o código e abre o convite sem bloquear 
   assert.deepEqual(copied,['FGN-ABCD123456789012345678'])
   assert.equal(app.elements.get('copy-status').hidden,false)
   assert.match(app.elements.get('copy-status').textContent,/Código copiado/)
+  assert.match(app.elements.get('copy-status').textContent,/grupo.*cole.*envie/i)
   assert.equal(link.target,'_blank')
   assert.equal(prevented,false)
 })

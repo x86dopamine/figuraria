@@ -656,16 +656,16 @@ export class LocalWhatsApp {
       }
       return
     }
-    let strikeCount=1
+    let strikeCount=this.freeTrialModerationState.recordOffTopic(jid,participant)
     try{
       const strike=await registerFreeTrialOffTopicStrike(jid,participant)
-      strikeCount=strike.strikes
-      if(strike.shouldBan){
-        await this.banFreeTrialParticipant(sock,jid,participant,'avisos')
-        return
-      }
+      strikeCount=Math.max(strikeCount,strike.strikes)
     }catch(error){
       console.warn('[resgate grátis] Não foi possível salvar o aviso de moderação.',error instanceof Error?error.message:'erro desconhecido')
+    }
+    if(strikeCount>3){
+      await this.banFreeTrialParticipant(sock,jid,participant,'avisos')
+      return
     }
     const text='Este grupo é exclusivo para resgatar a figurinha grátis. Envie apenas seu código de resgate. O bot apagará automaticamente mensagens que não sejam códigos de resgate, exceto o comando .indicar, que continua disponível para acompanhar seus convites.'
     const warning=`⚠️ @${participant.split('@')[0]} ${text} Aviso ${strikeCount}/3. Uma nova mensagem fora das regras resultará na remoção do grupo.`

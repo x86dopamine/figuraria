@@ -30,14 +30,14 @@ function makeCard(item){
   const play=document.createElement('button');
   play.type='button';
   play.className='catalog-play';
-  play.textContent='▶ Ouvir áudio';
+  play.textContent='Ouvir áudio';
   play.setAttribute('aria-label','Ouvir áudio da figurinha '+item.code);
   play.addEventListener('click',async()=>{
     let audio=audioPlayers.get(item.code);
     if(!audio){audio=new Audio(item.audioUrl);audio.preload='none';audioPlayers.set(item.code,audio)}
-    if(!audio.paused){audio.pause();play.textContent='▶ Ouvir áudio';return}
-    for(const [code,other] of audioPlayers){if(code!==item.code){other.pause();other.currentTime=0;const otherButton=grid.querySelector('[data-audio-code="'+code+'"]');if(otherButton)otherButton.textContent='▶ Ouvir áudio'}}
-    try{await audio.play();play.textContent='Ⅱ Pausar áudio';audio.onended=()=>{play.textContent='▶ Ouvir áudio'}}
+    if(!audio.paused){audio.pause();play.textContent='Ouvir áudio';return}
+    for(const [code,other] of audioPlayers){if(code!==item.code){other.pause();other.currentTime=0;const otherButton=grid.querySelector('[data-audio-code="'+code+'"]');if(otherButton)otherButton.textContent='Ouvir áudio'}}
+    try{await audio.play();play.textContent='Pausar áudio';audio.onended=()=>{play.textContent='Ouvir áudio'}}
     catch{status.textContent='Não foi possível reproduzir este áudio no aparelho.'}
   });
   play.dataset.audioCode=item.code;

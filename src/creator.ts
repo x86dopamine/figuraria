@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { convertMediaForSite } from './conversion-service.ts'
+import { convertMediaRemotely } from './conversion-service.ts'
 import type {CropRegion} from './media.ts'
 import type { AudioMode } from './media.ts'
 import { transferRoute } from './transfers.ts'
@@ -252,13 +252,13 @@ export async function creatorRoute(req:IncomingMessage,res:ServerResponse,url:UR
       const onProgress=(stage:string)=>{if(job)job.stage=stage}
       let outputs
       if(preview){
-        outputs=await convertMediaForSite(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,look,quick:true,preview:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+        outputs=await convertMediaRemotely(bytes,mediaMime,mode==='sound'?'video':'silent','source',framing,audio,start,duration,{effect,look,quick:true,preview:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
       }else if(mode==='sound') {
-        const sticker=await convertMediaForSite(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,look,quick:true,requireAudio:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+        const sticker=await convertMediaRemotely(bytes,mediaMime,'separate','source',framing,audio,start,duration,{effect,look,quick:true,requireAudio:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
         outputs=sticker
         if(!outputs.some(item=>item.type==='audio')) throw Error('Não encontramos som no vídeo. Escolha uma faixa de áudio para continuar.')
       } else {
-        outputs=await convertMediaForSite(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,look,quick:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
+        outputs=await convertMediaRemotely(bytes,mediaMime,'silent',mode==='static'?'static':'source',framing,undefined,start,duration,{effect,look,quick:true,maxDurationSeconds:maxClip,crop,deadlineAt:conversionDeadline,onProgress})
       }
       const outputDuration=(outputs.find(item=>item.type==='sticker')?.duration??Number(duration))||5
       const qualityAdjusted=outputs.some(item=>item.qualityAdjusted)

@@ -628,7 +628,7 @@ export class LocalWhatsApp {
       return
     }
     if(this.sends.claimNotice('free-group-off-topic:'+jid,30_000)){
-      void this.sendAutomaticText(sock,()=>sock.sendMessage(jid,{text:'Este grupo é exclusivo para resgatar a figurinha grátis. Envie apenas seu código de resgate. O comando .indicar continua disponível para acompanhar seus convites.'}))
+      void this.sendAutomaticText(sock,()=>sock.sendMessage(jid,{text:'Este grupo é exclusivo para resgatar a figurinha grátis. Envie apenas seu código de resgate. O bot apagará automaticamente mensagens que não sejam códigos de resgate, exceto o comando .indicar, que continua disponível para acompanhar seus convites.'}))
         .catch(()=>console.warn('[resgate grátis] Não foi possível enviar o aviso de uso do grupo.'))
     }
   }

@@ -101,7 +101,7 @@ async function readResponse(response:Response){
   return Buffer.concat(chunks,size).toString('utf8')
 }
 
-export async function convertMediaForSite(...args:ConvertArgs):Promise<MediaOutput[]>{
+export async function convertMediaRemotely(...args:ConvertArgs):Promise<MediaOutput[]>{
   const endpoint=process.env.REMOTE_CONVERSION_URL?.trim()
   const token=process.env.REMOTE_CONVERSION_TOKEN||''
   if(!endpoint||token.length<32)return convertMedia(...args)
@@ -153,3 +153,6 @@ export async function convertMediaForSite(...args:ConvertArgs):Promise<MediaOutp
   })
 }
 
+
+
+export const convertMediaForSite=convertMediaRemotely

@@ -2,8 +2,8 @@
 
 Vídeos e capas usados na seção “Exemplos”.
 
-- `sirene-cachorro.mp4` — cachorro com sirene na cabeça.
-- `aooo-potencia.mp4` — meme “Aooo, potência”.
-- `cachorro-panela.mp4` — cachorro batendo na panela.
+- `sirene-cachorro.mp4` — reação de surpresa.
+- `aooo-potencia.mp4` — turma reagindo em coro.
+- `cachorro-panela.mp4` — meme da sopa de letrinhas.
 
-Os vídeos usam H.264/AAC. As capas JPEG foram extraídas dos próprios clipes. Metadados de origem foram removidos ao preparar os arquivos para publicação.
+Os vídeos enviados foram preservados em MP4 com suas faixas de áudio. As capas PNG foram extraídas dos próprios clipes.

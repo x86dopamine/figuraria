@@ -48,7 +48,7 @@ export async function stickerCatalogRoute(req:IncomingMessage,res:ServerResponse
   if(url.pathname==='/api/sticker-catalog'){
     if(req.method!=='GET'){json(res,405,{error:'Método inválido.'});return true}
     try{
-      const result=await pool.query<{code:string,duration:number,created_at:number|string}>('SELECT code,duration,(extract(epoch FROM created_at)*1000)::bigint AS created_at FROM figuraria_sticker_catalog ORDER BY created_at DESC LIMIT 120')
+      const result=await pool.query<{code:string,duration:number,created_at:number|string}>('SELECT code,duration,(extract(epoch FROM created_at)*1000)::bigint AS created_at FROM figuraria_sticker_catalog ORDER BY created_at DESC')
       const plans=catalog.plans.filter(plan=>plan.available).map(plan=>({
         id:plan.id,name:plan.name,priceCents:plan.priceCents,lifetime:plan.lifetime,credits:plan.credits
       }))

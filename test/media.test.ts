@@ -5,7 +5,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { animatedStickerMaxBytes, bindStickerAudio, checkStickerDeliverySize, convertMedia, prepareSoundStickerImage } from '../src/media.ts'
+import { animatedStickerMaxBytes, bindStickerAudio, checkStickerDeliverySize, convertMedia, prepareSoundStickerImage, soundStickerMaxBytes } from '../src/media.ts'
 
 const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg'
 const ffprobe = process.env.FFPROBE_PATH || 'ffprobe'
@@ -75,7 +75,7 @@ test('modo rápido mantém quadros completos e o áudio sem recompor pixels anti
     '-t','1.4','-c:v','libx264','-c:a','aac'])
   const [sticker,audio]=await convertMedia(input,'video/mp4','separate','source','contain',
     undefined,0,1.4,{quick:true})
-  assert.ok(checkAnimation(sticker.bytes,1500,13)>=1300)
+  assert.ok(checkAnimation(sticker.bytes,1500,13,soundStickerMaxBytes)>=1300)
   for(let pos=12;pos+8<=sticker.bytes.length;){
     const size=sticker.bytes.readUInt32LE(pos+4),frame=pos+8
     if(sticker.bytes.toString('ascii',pos,pos+4)==='ANMF'){
@@ -97,7 +97,7 @@ test('site e bot mantêm 20 FPS em uma figurinha com som quando cabe no limite',
   const input=await readFile(file)
   for(const options of [{quick:true},{fast:true}]){
     const [sticker,audio]=await convertMedia(input,'video/mp4','separate','source','contain',undefined,0,2,options)
-    assert.ok(checkAnimation(sticker.bytes,2_050,39,animatedStickerMaxBytes)>=1_950)
+    assert.ok(checkAnimation(sticker.bytes,2_050,39,soundStickerMaxBytes)>=1_950)
     assert.ok(sticker.bytes.length>=470_000, String(sticker.bytes.length))
     assert.equal(sticker.qualityAdjusted,false)
     assert.equal(audio.bytes.toString('ascii',0,4),'OggS')
@@ -114,7 +114,7 @@ test('vídeo com áudio respeita os três modos e o recorte de dez segundos', as
     assert.deepEqual(outputs.map(o => o.type), types[mode])
     for (const output of outputs) {
       if (output.type === 'sticker') {
-        assert.ok(checkAnimation(output.bytes) >= 9000)
+        assert.ok(checkAnimation(output.bytes,10_000,2,mode==='separate'?soundStickerMaxBytes:animatedStickerMaxBytes) >= 9000)
         if(mode==='separate'){
           const audio=outputs.find(item=>item.type==='audio')!
           const hash=createHash('sha256').update(audio.bytes).digest('base64')
@@ -236,8 +236,8 @@ test('som VIP preserva os 20 s e o perfil em uma única figurinha com áudio', a
     const [sticker, audio] = outputs
     const hash=createHash('sha256').update(audio.bytes).digest('base64')
     assert.ok(sticker.bytes.includes(Buffer.from(`\"sound-sha256\":\"${hash}\"`)))
-    checkStickerDeliverySize(sticker.bytes)
-    const videoMs = checkAnimation(sticker.bytes, 20_100, complex ? 135 : 2, animatedStickerMaxBytes, complex ? 145 : undefined)
+    checkStickerDeliverySize(sticker.bytes,true)
+    const videoMs = checkAnimation(sticker.bytes, 20_100, complex ? 135 : 2, soundStickerMaxBytes, complex ? 145 : undefined)
     const audioFile = join(dir, 'vip.ogg')
     await writeFile(audioFile, audio.bytes)
     const { streams, format } = JSON.parse(execFileSync(ffprobe, ['-v', 'error', '-show_format', '-show_streams',
@@ -356,7 +356,7 @@ test('perfil do site mantém áudio e duração quando o movimento aumenta no fi
   const [sticker,audio]=await convertMedia(await readFile(file),'video/mp4','separate','source','contain',
     undefined,0,10,{quick:true,requireAudio:true,deadlineAt:Date.now()+75_000})
   assert.equal(sticker.duration,10)
-  assert.ok(checkAnimation(sticker.bytes,10_050,25)>=9_900)
+  assert.ok(checkAnimation(sticker.bytes,10_050,25,soundStickerMaxBytes)>=9_900)
   assert.equal(audio.bytes.toString('ascii',0,4),'OggS')
   assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
 })
@@ -370,8 +370,8 @@ test('site ajusta cenas escuras ao limite sem cortar imagem, áudio ou duração
     {windowsHide:true})
   const [sticker,audio]=await convertMedia(await readFile(file),'video/mp4','separate','source','contain',
     undefined,0,8,{quick:true,requireAudio:true})
-  assert.ok(checkAnimation(sticker.bytes,8_100,56,animatedStickerMaxBytes)>=7_900)
-  assert.ok(sticker.bytes.length>=animatedStickerMaxBytes*0.55)
+  assert.ok(checkAnimation(sticker.bytes,8_100,56,soundStickerMaxBytes)>=7_900)
+  assert.ok(sticker.bytes.length>=soundStickerMaxBytes*0.9,String(sticker.bytes.length))
   assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
   assert.equal(audio.duration,8)
 
@@ -385,9 +385,9 @@ test('site ajusta cenas escuras ao limite sem cortar imagem, áudio ou duração
     offset+=8+size+(size&1)
   }
   assert.throws(()=>checkStickerDeliverySize(legacy),/500 KB/)
-  const repaired=await prepareSoundStickerImage(legacy,audio.bytes,8)
+  const repaired=await prepareSoundStickerImage(legacy,audio.bytes,8,animatedStickerMaxBytes)
   assert.ok(repaired.compressed)
-  checkStickerDeliverySize(repaired.bytes)
+  checkStickerDeliverySize(repaired.bytes,true)
   assert.ok(checkAnimation(repaired.bytes,8_100,32,animatedStickerMaxBytes)>=7_900)
   assert.deepEqual(bindStickerAudio(repaired.bytes,audio.bytes),repaired.bytes)
 })
@@ -404,7 +404,7 @@ test('cortes e transições substituem o quadro inteiro sem misturar cenas',asyn
     '-pix_fmt','yuv420p','-c:a','aac',source],{windowsHide:true})
   const [sticker,audio]=await convertMedia(await readFile(source),'video/mp4','separate','source','contain',
     undefined,0,8.4,{quick:true,requireAudio:true})
-  assert.ok(checkAnimation(sticker.bytes,8_550,92,animatedStickerMaxBytes,95)>=8_250)
+  assert.ok(checkAnimation(sticker.bytes,8_550,92,soundStickerMaxBytes,95)>=8_250)
   assert.equal(audio.duration,8.4)
   assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
 

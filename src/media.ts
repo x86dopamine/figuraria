@@ -13,6 +13,7 @@ const maxSide = 12_000
 const maxVideo = 8_000_000
 const maxAudio = 1_000_000
 export const animatedStickerMaxBytes = 500_000
+export const soundStickerMaxBytes = 900_000
 export const staticStickerMaxBytes = 100_000
 
 export type AudioMode = 'silent' | 'separate' | 'video'
@@ -413,14 +414,14 @@ function fitIndependentSoundFrames(input:Buffer,limit:number,minFps=4):Buffer|un
   }
 }
 
-export function checkStickerDeliverySize(bytes:Buffer){
+export function checkStickerDeliverySize(bytes:Buffer,hasAudio=false){
   const animated=bytes.includes(Buffer.from('ANMF'))
-  const max=animated?animatedStickerMaxBytes:staticStickerMaxBytes
+  const max=animated?(hasAudio?soundStickerMaxBytes:animatedStickerMaxBytes):staticStickerMaxBytes
   if(bytes.length>max)throw new MediaError(`A figurinha ultrapassa o limite de ${max/1000} KB. Gere novamente com um trecho menor.`)
 }
 
 export async function prepareSoundStickerImage(
-  input:Buffer,audio:Buffer,duration:number,maxAnimatedBytes=animatedStickerMaxBytes,
+  input:Buffer,audio:Buffer,duration:number,maxAnimatedBytes=soundStickerMaxBytes,
 ):Promise<{bytes:Buffer,compressed:boolean,metadataRepaired:boolean}>{
   if(!Buffer.isBuffer(input)||!input.length||input.length>16*1024*1024)
     throw new MediaError('A imagem da figurinha sonora excede 16 MiB.')
@@ -462,7 +463,7 @@ export async function prepareSoundStickerImage(
       if(withMetadata.length<=limit)
         return {bytes:withMetadata,compressed:true,metadataRepaired:true}
     }
-    throw new MediaError('Não foi possível reduzir a animação abaixo de 500 KB mantendo o áudio original.')
+    throw new MediaError(`Não foi possível reduzir a animação abaixo de ${maxAnimatedBytes/1000} KB mantendo o áudio original.`)
   }catch(error){
     if(error instanceof MediaError)throw error
     if((error as NodeJS.ErrnoException).code==='ENOENT')
@@ -659,7 +660,8 @@ async function convertMediaImpl(
 
     const file = join(directory, 'sticker.webp')
     const animatedSticker = format.animated && stickerMode === 'source'
-    const limit = animatedSticker ? animatedStickerMaxBytes : staticStickerMaxBytes
+    const hasSoundOutput=hasAudio&&audioMode==='separate'
+    const limit = animatedSticker ? (hasSoundOutput?soundStickerMaxBytes:animatedStickerMaxBytes) : staticStickerMaxBytes
     const rate=(cap:number)=>Math.max(1,Math.min(targetFrameRate,cap))
     const stickerFilter = (fps: number, detail: number, clean=false) => {
       const scaleFlags=quickProfile&&detail<512&&!clean?'bilinear':'lanczos'
@@ -688,7 +690,7 @@ async function convertMediaImpl(
       return { ...(await artifact(audioFile, 'audio', 'audio/ogg', maxAudio)), duration }
     }
     if(animatedSticker){
-      const audio=hasAudio&&audioMode==='separate'?await encodeAudio(clipStart,renderedDuration):undefined
+      const audio=hasSoundOutput?await encodeAudio(clipStart,renderedDuration):undefined
       const fullFrames=Boolean(audio)||renderedDuration<=2
       // Reserve more of the byte budget for motion on heavy clips while
       // keeping the 512px canvas and reducing the detail of each frame.
@@ -847,9 +849,9 @@ async function convertMediaImpl(
       const sticker=best?.bytes
       if(!sticker){
         if(timedOut)throw new MediaError('A conversão demorou mais do que o servidor permite. Tente um trecho menor.')
-        throw new MediaError('Não foi possível ajustar a figurinha ao limite de 500 KB. Tente um trecho menor.')
+        throw new MediaError(`Não foi possível ajustar a figurinha ao limite de ${limit/1000} KB. Tente um trecho menor.`)
       }
-      checkStickerDeliverySize(sticker)
+      checkStickerDeliverySize(sticker,Boolean(audio))
       const output:MediaOutput={type:'sticker',mime:'image/webp',bytes:sticker,duration:renderedDuration,
         qualityAdjusted:best?.profile!==0||(best?.quality??0)<profiles[0].quality}
       return audio?[output,audio]:[output]

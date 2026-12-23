@@ -5,13 +5,13 @@ import { pool } from './db.ts'
 import { localWhatsApp,localWhatsAppEnabled } from './local-whatsapp.ts'
 import { clientAddress } from './client-address.ts'
 import {consumePending} from './pending-redemption.ts'
-import {animatedStickerMaxBytes,staticStickerMaxBytes} from './media.ts'
+import {animatedStickerMaxBytes,soundStickerMaxBytes,staticStickerMaxBytes} from './media.ts'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const recentTransfers = new Map<string, number[]>()
 const statusChecks = new Map<string,{start:number,count:number}>()
 const formats = {
-  sticker: { mime: 'image/webp', max: animatedStickerMaxBytes },
+  sticker: { mime: 'image/webp', max: soundStickerMaxBytes },
   audio: { mime: 'audio/ogg', max: 1_000_000 },
   video: { mime: 'video/mp4', max: 8_000_000 },
 } as const
@@ -55,8 +55,11 @@ export function parseTransferOutputs(value: unknown,acceptLegacySound=false): { 
   if (!sticker) throw Error('A figurinha não foi encontrada. Crie novamente antes de enviar.')
   const animated = sticker.bytes.includes(Buffer.from('ANIM')) || sticker.bytes.includes(Buffer.from('ANMF'))
   if (!animated && sticker.bytes.length > staticStickerMaxBytes) throw Error('A figurinha estática ultrapassa o limite de 100 KB do WhatsApp.')
-  if(sticker.bytes.length>animatedStickerMaxBytes&&!(acceptLegacySound&&seen.has('audio')))
-    throw Error('A figurinha animada ultrapassa o limite de 500 KB do WhatsApp.')
+  if(animated){
+    const max=seen.has('audio')?soundStickerMaxBytes:animatedStickerMaxBytes
+    if(sticker.bytes.length>max&&!(acceptLegacySound&&seen.has('audio')))
+      throw Error(`A figurinha animada ultrapassa o limite de ${max/1000} KB do WhatsApp.`)
+  }
   return { outputs, animated }
 }
 

@@ -53,7 +53,7 @@ let clipVersion=0;
 let timelineVersion=0;
 
 const names={sticker:'Figurinha WebP',audio:'Áudio separado',video:'Vídeo com som'};
-const sizes={sticker:'512 × 512 · até 500 KB animada ou 100 KB estática',audio:'Arquivo OGG separado',video:'Arquivo MP4 curto com som'};
+const sizes={sticker:'512 × 512 · até 900 KB animada com áudio, 500 KB sem áudio ou 100 KB estática',audio:'Arquivo OGG separado',video:'Arquivo MP4 curto com som'};
 
 function message(text,state='') {
   feedback.textContent=text;

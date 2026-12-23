@@ -57,6 +57,21 @@ test('resgate grátis limita duração, código e número',()=>{
     assert.equal(mobileAgain.state,'claimed')
     await m.completeGroupFreeTrial(mobileAgain.codeHash,mobileAgain.phoneHash)
     assert.equal((await m.claimGroupFreeTrial((await m.createGroupFreeTrial(outputs,4)).code,'558498765432')).state,'used')
+    const validKey=process.env.CAKTO_DELIVERY_ENCRYPTION_KEY
+    process.env.CAKTO_DELIVERY_ENCRYPTION_KEY='chave-do-site-para-teste'
+    const blocked=await m.createGroupFreeTrial(outputs,4)
+    const recoverPhone='5584990001122'
+    process.env.CAKTO_DELIVERY_ENCRYPTION_KEY='chave-diferente-no-bot'
+    assert.equal((await m.claimGroupFreeTrial(blocked.code,recoverPhone)).state,'unavailable')
+    assert.equal((await m.claimGroupFreeTrial(blocked.code,recoverPhone)).state,'unavailable')
+    process.env.CAKTO_DELIVERY_ENCRYPTION_KEY='chave-do-site-para-teste'
+    const recovered=await m.claimGroupFreeTrial(blocked.code,recoverPhone)
+    assert.equal(recovered.state,'claimed')
+    assert.equal(recovered.resumed,false)
+    assert.deepEqual(recovered.outputs[0].bytes,outputs[0].bytes)
+    await m.completeGroupFreeTrial(recovered.codeHash,recovered.phoneHash,recoverPhone)
+    if(validKey===undefined)delete process.env.CAKTO_DELIVERY_ENCRYPTION_KEY
+    else process.env.CAKTO_DELIVERY_ENCRYPTION_KEY=validKey
     const {DatabaseSync}=await import('node:sqlite')
     const {freeTrialPhoneHash}=await import(${JSON.stringify(moduleUrl.replace('group-free-trial.ts','free-trial-store.ts'))})
     const old=new DatabaseSync('.local-billing/free-trials.sqlite')
@@ -73,7 +88,7 @@ test('resgate grátis limita duração, código e número',()=>{
   `
   try{
     const result=spawnSync(process.execPath,['--input-type=module','-e',script],{
-      cwd:directory,encoding:'utf8',env:{...process.env,NODE_ENV:'test',DATABASE_URL:''}
+      cwd:directory,encoding:'utf8',env:{...process.env,NODE_ENV:'test',DATABASE_URL:'',LOCAL_WHATSAPP_ADMIN_SECRET:'test-group-admin-secret-stable'}
     })
     assert.equal(result.status,0,result.stderr||result.error?.message)
   }finally{rmSync(directory,{recursive:true,force:true})}

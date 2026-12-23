@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { downloadTikTokVideo, findTikTokUrl,ownTikTokRequest } from '../src/tiktok.ts'
+import { createServer } from 'node:http'
+import { downloadTikTokVideo, findTikTokUrl,ownTikTokRequest,tiktokRoute } from '../src/tiktok.ts'
 
 test('links enviados pela conta conectada funcionam no próprio chat e em outras conversas',()=>{
   const now=Date.now(),url='https://www.tiktok.com/@autor/video/12345'
@@ -54,5 +55,52 @@ test('resolve link curto e tenta outra versão quando a primeira falha, inclusiv
   } finally {
     globalThis.fetch = originalFetch
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('editor importa um link do TikTok pelo endpoint JSON e devolve o vídeo pronto',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'figuraria-tiktok-route-test-'))
+  const originalFetch=globalThis.fetch
+  const file=join(directory,'editor-video.mp4')
+  let server:import('node:http').Server|undefined
+  try{
+    execFileSync(process.env.FFMPEG_PATH||'ffmpeg',[
+      '-v','error','-f','lavfi','-i','color=c=black:s=32x32:r=8','-t','2','-c:v','mpeg4','-y',file,
+    ])
+    const video=await readFile(file)
+    const httpServer=createServer((req,res)=>{
+      void tiktokRoute(req,res,new URL(req.url||'/','http://'+req.headers.host)).then(handled=>{
+        if(!handled){res.writeHead(404);res.end()}
+      }).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end()})
+    })
+    server=httpServer
+    await new Promise<void>((resolve,reject)=>{
+      httpServer.once('error',reject)
+      httpServer.listen(0,'127.0.0.1',resolve)
+    })
+    const address=httpServer.address()
+    assert.ok(address&&typeof address!=='string')
+    const origin='http://127.0.0.1:'+address.port
+    globalThis.fetch=(async(input:string|URL|Request,init?:RequestInit)=>{
+      const target=String(input)
+      if(target.startsWith('https://www.tikwm.com/api/'))
+        return Response.json({code:0,data:{duration:2,play:'https://cdn.tikwm.com/editor-video'}})
+      if(target==='https://cdn.tikwm.com/editor-video')
+        return new Response(video,{headers:{'content-type':'video/mp4'}})
+      return originalFetch(input,init)
+    }) as typeof fetch
+    const response=await originalFetch(origin+'/api/tiktok/import',{
+      method:'POST',
+      headers:{origin,'content-type':'application/json'},
+      body:JSON.stringify({url:'https://www.tiktok.com/@autor/video/12345'}),
+    })
+    assert.equal(response.status,200)
+    assert.match(response.headers.get('content-type')||'',/video\/mp4/)
+    assert.ok(Number(response.headers.get('x-video-duration'))>=1)
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),video)
+  }finally{
+    globalThis.fetch=originalFetch
+    if(server)await new Promise<void>(resolve=>server.close(()=>resolve()))
+    await rm(directory,{recursive:true,force:true})
   }
 })

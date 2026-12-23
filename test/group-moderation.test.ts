@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {FreeTrialModerationState,freeTrialModerationFloodLimit,freeTrialModerationFloodWindowMs} from '../src/group-moderation.ts'
+import {FreeTrialModerationState,freeTrialModerationFloodLimit,freeTrialModerationFloodWindowMs,freeTrialModerationStrikeWindowMs} from '../src/group-moderation.ts'
 
 test('detecta flood por participante sem contar eventos duplicados',()=>{
   const state=new FreeTrialModerationState()
@@ -19,6 +19,17 @@ test('detecta flood por participante sem contar eventos duplicados',()=>{
   state.markBanned(group,participant)
   assert.equal(state.isBanned(group,participant),true)
   assert.equal(state.recordGroupMessage(group,participant,'MSG-8',now+freeTrialModerationFloodWindowMs+2),false)
+})
+
+test('mantém escalada de avisos em memória e reinicia após 24 horas',()=>{
+  const state=new FreeTrialModerationState()
+  const group='120363000000000000@g.us',participant='5584123456789@s.whatsapp.net'
+  const now=1_700_000_000_000
+  assert.equal(state.recordOffTopic(group,participant,now),1)
+  assert.equal(state.recordOffTopic(group,participant,now+1),2)
+  assert.equal(state.recordOffTopic(group,participant,now+2),3)
+  assert.equal(state.recordOffTopic(group,participant,now+3),4)
+  assert.equal(state.recordOffTopic(group,participant,now+freeTrialModerationStrikeWindowMs+1),1)
 })
 
 test('persiste avis e reseta a janela de 24 horas',()=>{

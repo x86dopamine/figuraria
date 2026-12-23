@@ -60,8 +60,22 @@ export async function registerFreeTrialOffTopicStrike(groupJid:string,participan
 }
 
 type FloodWindow={timestamps:number[],seen:Map<string,number>,banned:boolean}
+type OffTopicWindow={strikes:number,windowStarted:number}
 export class FreeTrialModerationState{
   private senders=new Map<string,FloodWindow>()
+  private offTopic=new Map<string,OffTopicWindow>()
+  recordOffTopic(groupJid:string,participantJid:string,now=Date.now()){
+    if(!groupJid.endsWith('@g.us')||!participantJid||!Number.isFinite(now))return 0
+    const key=groupJid+'\\0'+participantJid
+    let state=this.offTopic.get(key)
+    if(!state||now-state.windowStarted>=freeTrialModerationStrikeWindowMs||now<state.windowStarted){
+      if(!state&&this.offTopic.size>=5000)this.offTopic.delete(this.offTopic.keys().next().value as string)
+      state={strikes:0,windowStarted:now}
+      this.offTopic.set(key,state)
+    }
+    state.strikes++
+    return state.strikes
+  }
   recordGroupMessage(groupJid:string,participantJid:string,messageId:string,now=Date.now()){
     if(!groupJid.endsWith('@g.us')||!participantJid||!messageId||!Number.isFinite(now))return false
     const key=groupJid+'\\0'+participantJid

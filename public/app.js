@@ -6,6 +6,9 @@ function setPlaybackButton(button,paused){
 }
 
 const mediaInput=document.getElementById('media');
+const tiktokUrlInput=document.getElementById('tiktok-url');
+const tiktokImportButton=document.getElementById('tiktok-import-button');
+const tiktokImportStatus=document.getElementById('tiktok-import-status');
 const dropzone=document.getElementById('dropzone');
 const editor=document.getElementById('editor');
 const createButton=document.getElementById('create');
@@ -493,6 +496,62 @@ function setFile(file) {
   updateStep(2);
   editor.scrollIntoView({behavior:'smooth',block:'start'});
 }
+
+function setTikTokImportStatus(text,state='') {
+  tiktokImportStatus.textContent=text;
+  tiktokImportStatus.dataset.state=state;
+  tiktokImportStatus.hidden=!text;
+}
+
+async function importTikTokVideo() {
+  const url=tiktokUrlInput.value.trim();
+  if(!url) {
+    setTikTokImportStatus('Cole um link de vídeo do TikTok para importar.','error');
+    tiktokUrlInput.focus();
+    return;
+  }
+  tiktokImportButton.disabled=true;
+  tiktokUrlInput.disabled=true;
+  tiktokImportButton.setAttribute('aria-busy','true');
+  tiktokImportButton.textContent='Importando…';
+  setTikTokImportStatus('Buscando o vídeo público do TikTok…','loading');
+  try {
+    const response=await fetch('/api/tiktok/import',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({url})
+    });
+    if(!response.ok) {
+      let error='Não foi possível importar este vídeo. Tente novamente ou escolha o arquivo da galeria.';
+      try {
+        const data=await response.json();
+        if(typeof data?.error==='string')error=data.error;
+      } catch {}
+      throw Error(error);
+    }
+    const blob=await response.blob();
+    if(!blob.size)throw Error('O TikTok retornou um vídeo vazio. Tente outro link.');
+    const mime=(blob.type||response.headers.get('content-type')||'video/mp4').split(';')[0].trim().toLowerCase();
+    if(!mime.startsWith('video/'))throw Error('A resposta do TikTok não contém um vídeo compatível.');
+    const file=new File([blob],'video-do-tiktok.mp4',{type:mime});
+    setFile(file);
+    tiktokUrlInput.value='';
+    setTikTokImportStatus('Vídeo importado. Agora escolha o trecho no editor.','success');
+  } catch(error) {
+    setTikTokImportStatus(error instanceof Error?error.message:'Não foi possível importar este vídeo.','error');
+  } finally {
+    tiktokImportButton.disabled=false;
+    tiktokUrlInput.disabled=false;
+    tiktokImportButton.removeAttribute('aria-busy');
+    tiktokImportButton.textContent='Importar vídeo';
+  }
+}
+
+tiktokImportButton.addEventListener('click',importTikTokVideo);
+tiktokUrlInput.addEventListener('keydown',event=>{
+  if(event.key==='Enter'){event.preventDefault();importTikTokVideo();}
+});
+tiktokUrlInput.addEventListener('input',()=>{if(tiktokImportStatus.dataset.state==='error')setTikTokImportStatus('');});
 
 audioInput.addEventListener('change',()=>{
   const file=audioInput.files?.[0];

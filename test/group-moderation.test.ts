@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {FreeTrialModerationState,freeTrialModerationFloodLimit,freeTrialModerationFloodWindowMs,freeTrialModerationStrikeWindowMs} from '../src/group-moderation.ts'
+import {FreeTrialModerationState,freeTrialModerationFloodLimit,freeTrialModerationFloodWindowMs,freeTrialModerationStrikeWindowMs,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit} from '../src/group-moderation.ts'
 
 test('detecta flood por participante sem contar eventos duplicados',()=>{
   const state=new FreeTrialModerationState()
@@ -28,7 +28,8 @@ test('mantém escalada de avisos em memória e reinicia após 24 horas',()=>{
   assert.equal(state.recordOffTopic(group,participant,now),1)
   assert.equal(state.recordOffTopic(group,participant,now+1),2)
   assert.equal(state.recordOffTopic(group,participant,now+2),3)
-  assert.equal(state.recordOffTopic(group,participant,now+3),4)
+  for(let count=4;count<=freeTrialModerationGraceLimit+freeTrialModerationWarningLimit;count++)
+    assert.equal(state.recordOffTopic(group,participant,now+count),count)
   assert.equal(state.recordOffTopic(group,participant,now+freeTrialModerationStrikeWindowMs+1),1)
 })
 
@@ -40,14 +41,17 @@ test('persiste avis e reseta a janela de 24 horas',()=>{
     const m=await import(${JSON.stringify(moduleUrl)})
     const group='120363000000000000@g.us',participant='5584123456789@s.whatsapp.net'
     const now=1_700_000_000_000
-    for(let count=1;count<=3;count++){
+    for(let count=1;count<m.freeTrialModerationGraceLimit+m.freeTrialModerationWarningLimit;count++){
       const result=await m.registerFreeTrialOffTopicStrike(group,participant,now+count)
       assert.equal(result.strikes,count)
       assert.equal(result.shouldBan,false)
     }
-    const fourth=await m.registerFreeTrialOffTopicStrike(group,participant,now+4)
-    assert.equal(fourth.strikes,4)
-    assert.equal(fourth.shouldBan,true)
+    const beforeRemoval=await m.registerFreeTrialOffTopicStrike(group,participant,now+m.freeTrialModerationGraceLimit+m.freeTrialModerationWarningLimit)
+    assert.equal(beforeRemoval.strikes,m.freeTrialModerationGraceLimit+m.freeTrialModerationWarningLimit)
+    assert.equal(beforeRemoval.shouldBan,false)
+    const next=await m.registerFreeTrialOffTopicStrike(group,participant,now+m.freeTrialModerationGraceLimit+m.freeTrialModerationWarningLimit+1)
+    assert.equal(next.strikes,m.freeTrialModerationGraceLimit+m.freeTrialModerationWarningLimit+1)
+    assert.equal(next.shouldBan,true)
     const reset=await m.registerFreeTrialOffTopicStrike(group,participant,now+m.freeTrialModerationStrikeWindowMs+5)
     assert.equal(reset.strikes,1)
     assert.equal(reset.shouldBan,false)

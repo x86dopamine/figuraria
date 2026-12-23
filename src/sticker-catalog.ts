@@ -15,7 +15,7 @@ const json=(res:ServerResponse,status:number,data:unknown)=>{
 export async function publishCatalogSticker(outputs:MediaOutput[],seconds:number){
   const sticker=outputs.find(output=>output.type==='sticker')?.bytes
   const audio=outputs.find(output=>output.type==='audio')?.bytes
-  if(!sticker?.length||sticker.length>900*1024||!audio?.length||audio.length>1_500_000)
+  if(!sticker?.length||sticker.length>900*1024||!audio?.length||audio.length>1_000_000)
     throw Error('A figurinha precisa conter imagem e áudio dentro dos limites do catálogo.')
   if(!Number.isFinite(seconds)||seconds<1||seconds>20)throw Error('A duração da figurinha do catálogo é inválida.')
   for(let attempt=0;attempt<5;attempt++){

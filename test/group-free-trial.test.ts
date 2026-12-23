@@ -19,6 +19,7 @@ test('grupo grátis só permite códigos de resgate e o comando .indicar',()=>{
 test('moderação do grupo ignora entradas, saídas e notificações do WhatsApp',()=>{
   const text={conversation:'bom dia'}
   assert.equal(isModeratableFreeTrialGroupMessage({messageStubType:undefined},text),true)
+  assert.equal(isModeratableFreeTrialGroupMessage({messageStubType:0},text),true)
   assert.equal(isModeratableFreeTrialGroupMessage({messageStubType:6},text),false)
   assert.equal(isModeratableFreeTrialGroupMessage({messageStubType:9},text),false)
   assert.equal(isModeratableFreeTrialGroupMessage({},null),false)

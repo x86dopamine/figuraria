@@ -24,7 +24,7 @@ export function isAllowedFreeTrialGroupMessage(value:unknown,allowReferralComman
 export function isModeratableFreeTrialGroupMessage(message:unknown,content:unknown){
   if(!message||typeof message!=='object'||!content||typeof content!=='object')return false
   const event=message as {messageStubType?:unknown}
-  if(event.messageStubType!==undefined&&event.messageStubType!==null)return false
+  if(typeof event.messageStubType==='number'&&event.messageStubType!==0)return false
   const normalized=content as Record<string,unknown>
   return Object.keys(normalized).length>0&&!('protocolMessage' in normalized)&&!('groupStatusMessage' in normalized)&&
     !('senderKeyDistributionMessage' in normalized)

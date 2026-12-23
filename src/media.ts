@@ -12,8 +12,8 @@ const maxPixels = 24_000_000
 const maxSide = 12_000
 const maxVideo = 8_000_000
 const maxAudio = 1_000_000
-export const animatedStickerMaxBytes = 500_000
-export const soundStickerMaxBytes = 900_000
+export const animatedStickerMaxBytes = 900_000
+export const soundStickerMaxBytes = animatedStickerMaxBytes
 export const staticStickerMaxBytes = 100_000
 
 export type AudioMode = 'silent' | 'separate' | 'video'

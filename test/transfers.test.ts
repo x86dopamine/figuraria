@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { normalizeTransferCode, parseTransferOutputs, transferCodeHash } from '../src/transfers.ts'
+import {animatedStickerMaxBytes,soundStickerMaxBytes} from '../src/media.ts'
 
 function webp(...chunks: string[]) {
   const bytes = Buffer.alloc(12 + chunks.join('').length)
@@ -40,12 +41,19 @@ test('normalizes one-time codes and hashes only their canonical form', () => {
   assert.equal(normalizeTransferCode('FIG-ABCI-2345'), null)
 })
 
-test('rejeita figurinha animada acima de 500 KB mesmo com áudio separado',()=>{
-  const bytes=Buffer.alloc(500_001)
+test('aceita até 900 KB em figurinha animada com áudio e mantém 500 KB sem áudio',()=>{
+  const bytes=Buffer.alloc(soundStickerMaxBytes)
   webp('ANIM','ANMF').copy(bytes)
   const sticker={type:'sticker',mime:'image/webp',bytes:bytes.toString('base64')}
   const audio={type:'audio',mime:'audio/ogg',bytes:Buffer.from('OggSdata').toString('base64')}
-  assert.throws(()=>parseTransferOutputs([sticker,audio]),/limite/i)
-  const compatible={...sticker,bytes:bytes.subarray(0,500_000).toString('base64')}
-  assert.equal(parseTransferOutputs([compatible,audio]).outputs[0].bytes.length,500_000)
+  assert.equal(parseTransferOutputs([sticker,audio]).outputs[0].bytes.length,soundStickerMaxBytes)
+  assert.throws(()=>parseTransferOutputs([sticker]),/500 KB/i)
+  const tooLargeBytes=Buffer.alloc(soundStickerMaxBytes+1)
+  webp('ANIM','ANMF').copy(tooLargeBytes)
+  const tooLarge={...sticker,bytes:tooLargeBytes.toString('base64')}
+  assert.throws(()=>parseTransferOutputs([tooLarge,audio]),/900 KB|limite/i)
+  const standardTooLargeBytes=Buffer.alloc(animatedStickerMaxBytes+1)
+  webp('ANIM','ANMF').copy(standardTooLargeBytes)
+  const standardTooLarge={...sticker,bytes:standardTooLargeBytes.toString('base64')}
+  assert.throws(()=>parseTransferOutputs([standardTooLarge]),/500 KB/)
 })

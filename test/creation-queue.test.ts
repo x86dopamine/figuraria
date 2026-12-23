@@ -79,7 +79,7 @@ test('enfileira uploads na ordem e reconecta pelo mesmo identificador',async()=>
     if(claim.state==='claimed'){
       const image=claim.outputs.find(output=>output.type==='sticker')
       assert.ok(image)
-      checkStickerDeliverySize(image.bytes)
+      checkStickerDeliverySize(image.bytes,true)
       assert.ok(claim.outputs.some(output=>output.type==='audio'))
     }
     assert.equal((await submit(lastId)).data.freeTrial.code,completedLast.data.freeTrial.code)

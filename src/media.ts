@@ -15,6 +15,7 @@ const maxAudio = 1_000_000
 export const animatedStickerMaxBytes = 900_000
 export const soundStickerMaxBytes = animatedStickerMaxBytes
 export const staticStickerMaxBytes = 100_000
+const stickerPublisher='✨ produzida por 𝗚𝗵𝗼𝘀𝘁 𝗕𝗼𝘁 - 𝗙𝗶𝗴𝘂𝗿𝗮𝗿𝗶𝗮 👻💚 · https://figuraria.onrender.com'
 
 export type AudioMode = 'silent' | 'separate' | 'video'
 export type MediaOutput = { type: 'sticker' | 'audio' | 'video', mime: string, bytes: Buffer, duration?: number, qualityAdjusted?: boolean }
@@ -248,7 +249,7 @@ function withSoundHash(input:Buffer,audioHash:string,sourceMeta?:SoundStickerMet
   if(typeof meta['sticker-pack-id']!=='string'||!meta['sticker-pack-id'])
     meta['sticker-pack-id']=[idHex.slice(0,8),idHex.slice(8,12),idHex.slice(12,16),idHex.slice(16,20),idHex.slice(20)].join('-')
   if(typeof meta['sticker-pack-name']!=='string')meta['sticker-pack-name']='👻 Figuraria ✨'
-  if(typeof meta['sticker-pack-publisher']!=='string')meta['sticker-pack-publisher']='✨ produzida por 𝗚𝗵𝗼𝘀𝘁 𝗕𝗼𝘁 - 𝗙𝗶𝗴𝘂𝗿𝗮𝗿𝗶𝗮 👻💚'
+  meta['sticker-pack-publisher']=stickerPublisher
   meta.emojis=['🔊','👻','✨']
   meta['sound-sha256']=audioHash
 
@@ -301,7 +302,7 @@ export function prepareStickerAttribution(input:Buffer):Buffer{
   const id=packIdBytes.toString('hex')
   meta['sticker-pack-id']=[id.slice(0,8),id.slice(8,12),id.slice(12,16),id.slice(16,20),id.slice(20)].join('-')
   meta['sticker-pack-name']='👻 Figuraria ✨'
-  meta['sticker-pack-publisher']='✨ produzida por 𝗚𝗵𝗼𝘀𝘁 𝗕𝗼𝘁 - 𝗙𝗶𝗴𝘂𝗿𝗮𝗿𝗶𝗮 👻💚'
+  meta['sticker-pack-publisher']=stickerPublisher
   meta.emojis=['👻','✨']
   const oldVp8x=chunks.find(chunk=>chunk.fourcc==='VP8X')
   const animated=chunks.some(chunk=>chunk.fourcc==='ANIM')&&chunks.some(chunk=>chunk.fourcc==='ANMF')

@@ -5,6 +5,16 @@ import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {freeVipNotice} from '../src/free-vip-notice.ts'
+import {isAllowedFreeTrialGroupMessage} from '../src/group-free-trial.ts'
+
+test('grupo grátis só permite códigos de resgate e o comando .indicar',()=>{
+  assert.equal(isAllowedFreeTrialGroupMessage('FGN-0123456789ABCDEF01234567'),true)
+  assert.equal(isAllowedFreeTrialGroupMessage('Código: fgn-0123456789abcdef01234567'),true)
+  assert.equal(isAllowedFreeTrialGroupMessage('.indicar'),false)
+  assert.equal(isAllowedFreeTrialGroupMessage('.indicar',true),true)
+  assert.equal(isAllowedFreeTrialGroupMessage('bom dia'),false)
+  assert.equal(isAllowedFreeTrialGroupMessage(''),false)
+})
 
 test('resgate grátis limita duração, código e número',()=>{
   const directory=mkdtempSync(join(tmpdir(),'figuraria-free-test-'))

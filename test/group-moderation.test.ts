@@ -15,7 +15,7 @@ test('detecta flood por participante sem contar eventos duplicados',()=>{
   assert.equal(state.recordGroupMessage(group,participant,'MSG-6',now+600),true)
   assert.equal(state.recordGroupMessage(group,participant,'MSG-6',now+700),false)
   assert.equal(state.recordGroupMessage(group,'5584999999999@s.whatsapp.net','MSG-7',now+700),false)
-  assert.equal(state.recordGroupMessage(group,participant,'MSG-7',now+freeTrialModerationFloodWindowMs+1),false)
+  assert.equal(state.recordGroupMessage(group,participant,'MSG-7',now+freeTrialModerationFloodWindowMs+601),false)
   state.markBanned(group,participant)
   assert.equal(state.isBanned(group,participant),true)
   assert.equal(state.recordGroupMessage(group,participant,'MSG-8',now+freeTrialModerationFloodWindowMs+2),false)

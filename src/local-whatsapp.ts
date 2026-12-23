@@ -14,7 +14,8 @@ import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type
 import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
-import {animatedStickerMaxBytes,bindStickerAudio,checkStickerDeliverySize,convertMedia,prepareSoundStickerImage,soundStickerMaxBytes,type MediaOutput} from './media.ts'
+import {animatedStickerMaxBytes,bindStickerAudio,checkStickerDeliverySize,prepareSoundStickerImage,soundStickerMaxBytes,type MediaOutput} from './media.ts'
+import {convertMediaRemotely} from './conversion-service.ts'
 import {hasCommandUnlimitedAccess,listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
 import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
@@ -411,6 +412,7 @@ export class LocalWhatsApp {
     },policy)
     soundProtocol()
     this.stickerCommands=new WhatsAppStickerCommands({
+      convert:convertMediaRemotely,
       somOnly:getSomOnly,
       allowed:async phone=>hasCommandUnlimitedAccess(phone,await this.getCommandPhones())||await caktoStore().hasLifetimeForPhone(phone),
       hasPackage:phone=>Promise.resolve(caktoStore().hasPackageForPhone(phone)),

@@ -4,6 +4,8 @@ import { normalizeMessageContent,jidNormalizedUser } from 'baileys'
 
 export type CommandMedia={bytes:Buffer,mime:string,kind:'image'|'video',size:number}
 type StickerCommand='estatica'|'animada'|'som'
+type ParsedStickerCommand=StickerCommand|'catalogo'|'cancelar'
+const catalogOwnerPhone='5584921769767'
 type GroupSomUse={phone:string,reservationId:string,paid?:boolean}
 type Pending={command:Exclude<StickerCommand,'estatica'>,media:CommandMedia,expires:number,timer:ReturnType<typeof setTimeout>,groupUse?:GroupSomUse}
 type RecentMedia={envelope:any,media:CommandMedia,expires:number}
@@ -23,14 +25,20 @@ type Dependencies={
   hasPackage?(phone:string):Promise<boolean>
   reservePaid?(phone:string):Promise<string>
   finishPaid?(id:string,success:boolean):Promise<number|null>
+  publishCatalog?(outputs:MediaOutput[],seconds:number):Promise<string>
+  getCatalogSticker?(code:string):Promise<{outputs:MediaOutput[],seconds:number}|null>
 }
 const maxInput=16*1024*1024
 const vipDurationHint='\n\n✅ *Até 10 segundos* é a opção mais segura para enviar.\n⚠️ *De 11 a 20 segundos*, o envio pode depender do tamanho do vídeo e do aparelho. Acima de 20 segundos, o bot não aceita.'
 // Accept common command prefixes and punctuation while keeping ordinary sentences inert.
-export function stickerCommand(text:string):StickerCommand|'cancelar'|null{
+export function stickerCommand(text:string):ParsedStickerCommand|null{
   const normalized=text.trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
-  const match=/^(?:[.!/\\]+\s*|barra\s+)?(estatica|animada|som|cancelar)[.!?]?$/.exec(normalized)
-  return match?match[1] as StickerCommand|'cancelar':null
+  const match=/^(?:[.!/\\]+\s*|barra\s+)?(estatica|animada|som|catalogo|cancelar)[.!?]?$/.exec(normalized)
+  return match?match[1] as ParsedStickerCommand:null
+}
+export function catalogStickerCode(text:string):string|null{
+  const match=/^(?:[.!/\\]+\s*|barra\s+)?catalogo\s+(FIG-[A-F0-9]{6})[.!?]?$/i.exec(text.trim())
+  return match?.[1]?.toUpperCase()||null
 }
 export function stickerDuration(text:string):number|null{
   const match=/^(\d+)\s*(?:s|seg|segs|segundo|segundos)?\.?$/i.exec(text.trim())
@@ -115,6 +123,7 @@ export function liveNewsletterStickerCommandEvent(message:any,eventType:string,c
 
 export class WhatsAppStickerCommands{
   private pending=new Map<string,Pending>()
+  private catalogCandidate?:{outputs:MediaOutput[],seconds:number,expires:number}
   private recentMedia=new Map<string,RecentMedia>()
   private processed=new Map<string,number>()
   private outgoing=new Map<string,number>()
@@ -157,24 +166,31 @@ export class WhatsAppStickerCommands{
     const groupSomChat=allowGroupSom&&jid.endsWith('@g.us')
     if(!live||!privateChat&&!ownChannel&&!groupSomChat)return false
     if(this.isOutgoing(String(message?.key?.id||'')))return false
-    const text=messageText(message),command=stickerCommand(text)
+    const text=messageText(message)
+    let command=stickerCommand(text)
+    if(command==='catalogo'&&!privateChat)command=null
+    const catalogCode=privateChat?catalogStickerCode(text):null
     const pending=groupSomChat
       ?this.pending.has(jid+'\0'+phone)
       :[...this.pending.keys()].some(key=>key.startsWith(jid+'\0'))
     if(groupSomChat&&!command&&!pending)return false
     // In our own conversations, ordinary sent text is never an answer from a customer.
     if(message?.key?.fromMe&&!command&&stickerDuration(text)===null)return false
-    return Boolean(command||pending)
+    return Boolean(command||catalogCode||pending)
   }
   async handle(message:any,jid:string,phone:string,live:boolean,ownJids:string[],allowNewsletter=false,allowGroupSom=false):Promise<boolean>{
     const trustedNewsletterAdmin=allowNewsletter&&jid.endsWith('@newsletter')
     const groupSomChat=allowGroupSom&&jid.endsWith('@g.us')
     if(!this.shouldInspect(message,jid,live,allowNewsletter,groupSomChat,phone)||!phone&&!trustedNewsletterAdmin)return false
-    const text=messageText(message),match=stickerCommand(text)
+    const text=messageText(message),privateChat=jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid')
+    let match=stickerCommand(text)
+    if(match==='catalogo'&&!privateChat)match=null
+    const catalogCode=privateChat?catalogStickerCode(text):null
     const key=jid+'\0'+(trustedNewsletterAdmin?'channel-admin':phone),pending=this.pending.get(key)
-    if(!match&&!pending)return false
+    if(!match&&!catalogCode&&!pending)return false
     const ownAccount=!groupSomChat&&!trustedNewsletterAdmin&&isOwnAccountMessage(message,phone,ownJids)
-    const unlimited=trustedNewsletterAdmin||await this.dependencies.allowed(phone)
+    const catalogOwner=phone===catalogOwnerPhone
+    const unlimited=trustedNewsletterAdmin||catalogOwner||await this.dependencies.allowed(phone)
     const paidPackage=!unlimited&&Boolean(await this.dependencies.hasPackage?.(phone))
     const allowedNumber=unlimited||paidPackage
     // Unpaid numbers receive only the one-time plan welcome in private chat.
@@ -185,6 +201,26 @@ export class WhatsAppStickerCommands{
       if(this.processed.size>2000){const cutoff=Date.now()-120_000;for(const [id,time] of this.processed)if(time<cutoff)this.processed.delete(id)}
       this.processed.set(messageId,Date.now())
     }
+    if(match==='catalogo'){
+      if(!catalogOwner){await this.safeText(jid,'Para resgatar uma figurinha do catálogo, envie .catalogo seguido do código recebido no site.');return true}
+      const candidate=this.catalogCandidate
+      if(!candidate||candidate.expires<Date.now()){
+        this.catalogCandidate=undefined
+        await this.safeText(jid,'Envie um vídeo com .som, escolha o tempo e, depois que a figurinha chegar, envie .catalogo para publicar.')
+        return true
+      }
+      if(!this.dependencies.publishCatalog){await this.safeText(jid,'A publicação do catálogo está temporariamente indisponível.');return true}
+      try{
+        const code=await this.dependencies.publishCatalog(candidate.outputs,candidate.seconds)
+        this.catalogCandidate=undefined
+        await this.safeText(jid,`✅ Figurinha adicionada ao catálogo do site. Código de resgate: *${code}*\nNo site, ela aparecerá com as opções VIP vitalício e Pacote 10.`)
+      }catch(error){
+        this.dependencies.report(error)
+        await this.safeText(jid,'Não consegui publicar a figurinha no catálogo. Tente .catalogo novamente.')
+      }
+      return true
+    }
+    if(catalogCode){await this.redeemCatalogSticker(jid,phone,catalogCode);return true}
     if(pending&&Date.now()>=pending.expires){
       clearTimeout(pending.timer);this.pending.delete(key)
       await this.releaseGroupSomUse(pending.groupUse)
@@ -301,7 +337,11 @@ export class WhatsAppStickerCommands{
         resolve()
       },run:async()=>{
         const created=await this.create(jid,command,media,seconds,maxDuration)
-          if(groupUse){
+        if(created&&command==='som'&&phone===catalogOwnerPhone){
+          this.catalogCandidate={outputs:created,seconds,expires:Date.now()+30*60_000}
+          await this.safeText(jid,'✅ Figurinha pronta. Envie .catalogo para publicar no catálogo do site.')
+        }
+        if(groupUse){
             if(created){
               try{
                 if(groupUse.paid){
@@ -338,7 +378,36 @@ export class WhatsAppStickerCommands{
       }
     }finally{this.running=false}
   }
-  private async create(jid:string,command:StickerCommand,media:CommandMedia,seconds:number,maxDuration:number):Promise<boolean>{
+  private async redeemCatalogSticker(jid:string,phone:string,code:string){
+    let reservation:string|undefined
+    try{
+      if(!this.dependencies.getCatalogSticker){await this.safeText(jid,'O catálogo está temporariamente indisponível.');return}
+      const item=await this.dependencies.getCatalogSticker(code)
+      if(!item){await this.safeText(jid,'Esse código de figurinha do catálogo não existe mais. Confira o código no site.');return}
+      const entitled=phone===catalogOwnerPhone||await this.dependencies.allowed(phone)
+      const packageActive=!entitled&&Boolean(await this.dependencies.hasPackage?.(phone))
+      if(!entitled&&!packageActive){
+        await this.safeText(jid,'Para resgatar esta figurinha, ative o VIP vitalício ou tenha créditos do Pacote 10 no número deste WhatsApp.')
+        return
+      }
+      if(packageActive){
+        if(!this.dependencies.reservePaid)throw Error('Não consegui consultar seu pacote agora.')
+        reservation=await this.dependencies.reservePaid(phone)
+      }
+      await this.dependencies.send(jid,item.outputs,item.seconds)
+      if(reservation){
+        const completed=await this.dependencies.finishPaid?.(reservation,true)
+        reservation=undefined
+        const balance=typeof completed==='number'?creditNotice(completed):''
+        await this.safeText(jid,`✅ Figurinha do catálogo enviada. ${balance}`.trim())
+      }else await this.safeText(jid,'✅ Figurinha do catálogo enviada no privado.')
+    }catch(error){
+      if(reservation)try{await this.dependencies.finishPaid?.(reservation,false)}catch(releaseError){this.dependencies.report(releaseError)}
+      this.dependencies.report(error)
+      await this.safeText(jid,error instanceof Error&&/créditos|pacote|número do WhatsApp/i.test(error.message)?error.message:'Não consegui enviar essa figurinha agora. Tente novamente em instantes.')
+    }
+  }
+  private async create(jid:string,command:StickerCommand,media:CommandMedia,seconds:number,maxDuration:number):Promise<MediaOutput[]|null>{
     try{
       const label=command==='som'?'figurinha com som':command==='animada'?'figurinha animada':'figurinha estática'
       await this.safeText(jid, `👻 *FIGURARIA · 𝙂𝙝𝙤𝙨𝙩 𝘽𝙤𝙩* ✨\n\n⏳ _Produzindo sua ${label}..._\n🎨 Ajustando o recorte e preparando o arquivo.\n💚 Já te envio!`)
@@ -351,11 +420,11 @@ export class WhatsAppStickerCommands{
       if(!outputs.some(output=>output.type==='sticker'))throw Error('Não foi possível produzir a figurinha.')
       if(command==='som'&&!outputs.some(output=>output.type==='audio'))throw Error('O vídeo não tem faixa de áudio. Use .animada ou envie outro vídeo.')
       await this.dependencies.send(jid,outputs,seconds)
-      return true
+      return outputs
     }catch(error){
       this.dependencies.report(error)
       await this.safeText(jid,safeError(error),command==='som')
-      return false
+      return null
     }
   }
   private async safeText(jid:string,text:string,commandReply=false){

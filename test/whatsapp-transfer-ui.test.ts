@@ -106,6 +106,10 @@ test('exemplos suportam a leitura parcial de vídeo usada pelo Safari e recusam 
   try{
     const {port}=server.address() as {port:number}
     const url=`http://127.0.0.1:${port}/examples/sirene-cachorro.mp4`
+    const poster=await fetch(`http://127.0.0.1:${port}/examples/sirene-cachorro.png`)
+    assert.equal(poster.status,200)
+    assert.equal(poster.headers.get('content-type'),'image/png')
+    assert.ok((await poster.arrayBuffer()).byteLength>0)
     const partial=await fetch(url,{headers:{Range:'bytes=0-1'}})
     assert.equal(partial.status,206)
     assert.match(partial.headers.get('content-range')||'',/^bytes 0-1\/\d+$/)

@@ -41,7 +41,7 @@ for (const [ext, mime] of [['png', 'image/png'], ['jpg', 'image/jpeg'], ['webp',
   })
 }
 
-function checkAnimation(bytes: Buffer, maxDurationMs = 10000, minFrames = 2, maxBytes = 500 * 1024) {
+function checkAnimation(bytes: Buffer, maxDurationMs = 10000, minFrames = 2, maxBytes = 500 * 1024, maxFrameMs?: number) {
   assert.ok(bytes.length <= maxBytes)
   assert.equal(bytes.toString('ascii', 8, 12), 'WEBP')
   const durations: number[] = []
@@ -55,6 +55,7 @@ function checkAnimation(bytes: Buffer, maxDurationMs = 10000, minFrames = 2, max
     pos += 8 + size + size % 2
   }
   assert.ok(durations.length >= minFrames, String(durations.length))
+  if(maxFrameMs!==undefined)assert.ok(Math.max(...durations.slice(0,-1))<=maxFrameMs, String(Math.max(...durations)))
   const duration = durations.reduce((sum, ms) => sum + ms, 0)
   assert.ok(duration > 0 && duration <= maxDurationMs, String(duration))
   return duration
@@ -236,7 +237,7 @@ test('som VIP preserva os 20 s e o perfil em uma única figurinha com áudio', a
     const hash=createHash('sha256').update(audio.bytes).digest('base64')
     assert.ok(sticker.bytes.includes(Buffer.from(`\"sound-sha256\":\"${hash}\"`)))
     checkStickerDeliverySize(sticker.bytes)
-    const videoMs = checkAnimation(sticker.bytes, 20_100, complex ? 80 : 2, animatedStickerMaxBytes)
+    const videoMs = checkAnimation(sticker.bytes, 20_100, complex ? 135 : 2, animatedStickerMaxBytes, complex ? 145 : undefined)
     const audioFile = join(dir, 'vip.ogg')
     await writeFile(audioFile, audio.bytes)
     const { streams, format } = JSON.parse(execFileSync(ffprobe, ['-v', 'error', '-show_format', '-show_streams',
@@ -403,7 +404,7 @@ test('cortes e transições substituem o quadro inteiro sem misturar cenas',asyn
     '-pix_fmt','yuv420p','-c:a','aac',source],{windowsHide:true})
   const [sticker,audio]=await convertMedia(await readFile(source),'video/mp4','separate','source','contain',
     undefined,0,8.4,{quick:true,requireAudio:true})
-  assert.ok(checkAnimation(sticker.bytes,8_550,55,animatedStickerMaxBytes)>=8_250)
+  assert.ok(checkAnimation(sticker.bytes,8_550,92,animatedStickerMaxBytes,95)>=8_250)
   assert.equal(audio.duration,8.4)
   assert.deepEqual(bindStickerAudio(sticker.bytes,audio.bytes),sticker.bytes)
 

@@ -215,7 +215,7 @@ body.has-free-trial-recovery{padding-bottom:calc(175px + env(safe-area-inset-bot
 .tiktok-import{margin-top:14px;padding:14px;border:1px solid var(--line);border-radius:10px;background:#141f19}
 .tiktok-import h3{font-size:14px;letter-spacing:0;margin:0 0 3px}
 .tiktok-import>p{font-size:12px;color:var(--muted);line-height:1.5}
-.tiktok-import-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:10px}
+.tiktok-import-label{display:block;margin-top:9px;font-size:12px;color:var(--muted);font-weight:650}.tiktok-import-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:5px}
 .tiktok-import-controls input{width:100%;min-width:0;min-height:44px;padding:9px 12px;border:1px solid #405347;border-radius:8px;background:#0f1712;color:var(--ink);font-size:13px}
 .tiktok-import-controls input::placeholder{color:#83958a;opacity:1}
 .tiktok-import-controls button{min-height:44px;padding:9px 14px;border:1px solid #4f8c68;border-radius:8px;background:#1d3728;color:#a0f3bf;font-size:13px;font-weight:750;white-space:nowrap}

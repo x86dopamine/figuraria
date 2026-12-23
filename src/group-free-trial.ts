@@ -112,12 +112,22 @@ export async function renewGroupFreeTrial(phone:string) {
   }catch(error){db.exec('ROLLBACK');throw error}
 }
 
+function openGroupTrialOutputs(payload:string,codeHash:string):Output[]|undefined{
+  try{
+    const saved=decryptDelivery<{outputs:SavedOutput[]}>(payload,'group-free:'+codeHash)
+    if(!Array.isArray(saved.outputs)||!saved.outputs.some(item=>item.type==='sticker'))return
+    return saved.outputs.map(item=>({...item,bytes:Buffer.from(item.bytes,'base64')}))
+  }catch{
+    return
+  }
+}
+
 export async function claimGroupFreeTrial(input:string,phone:string) {
   const code=normalizeGroupTrialCode(input)
   if(!code||!/^[1-9]\d{7,14}$/.test(phone))return {state:'invalid'} as const
   const {hashes,identity,phoneHash:initialHash}=phoneIdentity(phone)
   const codeHash=hash(code),now=Date.now(),retryAfter=90_000
-  let phoneHash=initialHash,payload:string|undefined,resumed=false
+  let phoneHash=initialHash,outputs:Output[]|undefined,resumed=false
   if(postgres()){
     const result=await transaction(async client=>{
       await lockPhone(client,identity)
@@ -129,22 +139,26 @@ export async function claimGroupFreeTrial(input:string,phone:string) {
       if(row.state==='claimed'){
         const use=uses.find(u=>u.code_hash===codeHash&&u.state==='claimed')
         if(!use)return {state:'invalid'} as const
+        const decoded=openGroupTrialOutputs(row.payload,codeHash)
+        if(!decoded)return {state:'unavailable'} as const
         if(now-Number(use.created)<retryAfter)return {state:'busy'} as const
         await client.query('UPDATE group_free_uses SET created=$1 WHERE phone_hash=$2',[now,use.phone_hash])
-        return {state:'claimed',payload:row.payload,resumed:true,phoneHash:use.phone_hash} as const
+        return {state:'claimed',outputs:decoded,resumed:true,phoneHash:use.phone_hash} as const
       }
       if(uses.length)return {state:uses.some(u=>u.state==='claimed')?'busy':'used'} as const
       const grant=(await client.query<{claimed_code_hash:string|null}>(
         'SELECT claimed_code_hash FROM group_free_renewals WHERE phone_hash=$1 FOR UPDATE',[identity])).rows[0]
       const old=await client.query("SELECT 1 FROM figuraria_free_trials WHERE phone_hash=ANY($1) AND state='spent' LIMIT 1",[hashes])
       if(old.rowCount&&(!grant||grant.claimed_code_hash))return {state:'used'} as const
+      const decoded=openGroupTrialOutputs(row.payload,codeHash)
+      if(!decoded)return {state:'unavailable'} as const
       await client.query("INSERT INTO group_free_uses(phone_hash,code_hash,state,created) VALUES($1,$2,'claimed',$3)",[initialHash,codeHash,now])
       if(grant&&!grant.claimed_code_hash)await client.query('UPDATE group_free_renewals SET claimed_code_hash=$1 WHERE phone_hash=$2',[codeHash,identity])
       await client.query("UPDATE group_free_codes SET state='claimed' WHERE code_hash=$1",[codeHash])
-      return {state:'claimed',payload:row.payload,resumed:false,phoneHash:initialHash} as const
+      return {state:'claimed',outputs:decoded,resumed:false,phoneHash:initialHash} as const
     })
     if(result.state!=='claimed')return result
-    payload=result.payload;resumed=result.resumed;phoneHash=result.phoneHash
+    outputs=result.outputs;resumed=result.resumed;phoneHash=result.phoneHash
   }else{
     const db=local(),slots=hashes.map(()=>'?').join(',')
     db.exec('BEGIN IMMEDIATE')
@@ -155,6 +169,8 @@ export async function claimGroupFreeTrial(input:string,phone:string) {
       if(row.state==='claimed'){
         const use=uses.find(u=>u.code_hash===codeHash&&u.state==='claimed')
         if(!use){db.exec('COMMIT');return {state:'invalid'} as const}
+        outputs=openGroupTrialOutputs(String(row.payload),codeHash)
+        if(!outputs){db.exec('COMMIT');return {state:'unavailable'} as const}
         if(now-Number(use.created)<retryAfter){db.exec('COMMIT');return {state:'busy'} as const}
         db.prepare('UPDATE group_free_uses SET created=? WHERE phone_hash=?').run(now,String(use.phone_hash))
         resumed=true;phoneHash=String(use.phone_hash)
@@ -162,15 +178,16 @@ export async function claimGroupFreeTrial(input:string,phone:string) {
         if(uses.length){db.exec('COMMIT');return {state:uses.some(u=>u.state==='claimed')?'busy':'used'} as const}
         const grant=db.prepare('SELECT claimed_code_hash FROM group_free_renewals WHERE phone_hash=?').get(identity) as any
         if(legacyLocalUsed(hashes)&&(!grant||grant.claimed_code_hash)){db.exec('COMMIT');return {state:'used'} as const}
+        outputs=openGroupTrialOutputs(String(row.payload),codeHash)
+        if(!outputs){db.exec('COMMIT');return {state:'unavailable'} as const}
         db.prepare("INSERT INTO group_free_uses(phone_hash,code_hash,state,created) VALUES(?,?,'claimed',?)").run(initialHash,codeHash,now)
         if(grant&&!grant.claimed_code_hash)db.prepare('UPDATE group_free_renewals SET claimed_code_hash=? WHERE phone_hash=?').run(codeHash,identity)
         db.prepare("UPDATE group_free_codes SET state='claimed' WHERE code_hash=?").run(codeHash)
       }
-      payload=String(row.payload);db.exec('COMMIT')
+      db.exec('COMMIT')
     }catch(error){db.exec('ROLLBACK');throw error}
   }
-  const saved=decryptDelivery<{outputs:SavedOutput[],duration:number}>(payload!,'group-free:'+codeHash)
-  return {state:'claimed',codeHash,phoneHash,resumed,outputs:saved.outputs.map(x=>({...x,bytes:Buffer.from(x.bytes,'base64')}))} as const
+  return {state:'claimed',codeHash,phoneHash,resumed,outputs:outputs!} as const
 }
 
 export async function releaseGroupFreeTrial(codeHash:string,phoneHash:string) {

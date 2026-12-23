@@ -533,8 +533,24 @@ export class LocalWhatsApp {
       }
       return
     }
-    const claim=await claimGroupFreeTrial(code,phone)
     const recipient=jid
+    const replyFailure=async(text:string)=>{
+      if(!this.sends.claimNotice('free-error:'+phone,15_000))return
+      try{await this.sendWhileConnected(sock,()=>sock.sendMessage(recipient,{text},{quoted:message}))}
+      catch{console.warn('[resgate grátis] Não foi possível enviar o aviso de erro.')}
+    }
+    let claim
+    try{claim=await claimGroupFreeTrial(code,phone)}
+    catch{
+      console.warn('[resgate grátis] Banco indisponível ao consultar o código.')
+      await replyFailure('Não consegui consultar seu código agora. Envie o mesmo código novamente em alguns instantes.')
+      return
+    }
+    if(claim.state==='unavailable'){
+      console.warn('[resgate grátis] O bot não conseguiu abrir o arquivo salvo pelo site.')
+      await replyFailure('A figurinha está temporariamente indisponível. Guarde este código para tentar de novo.')
+      return
+    }
     if(claim.state==='busy'){
       console.info('[resgate grátis] Entrega em andamento.')
       if(this.sends.claimNotice('free-busy:'+phone,60_000)){
@@ -565,7 +581,11 @@ export class LocalWhatsApp {
       content=await this.prepareCommand(outputs,duration)
     }catch(error){
       if(!claim.resumed)await releaseGroupFreeTrial(claim.codeHash,claim.phoneHash)
-      throw error
+      console.warn('[resgate grátis] Falha ao preparar a mídia para o WhatsApp.')
+      await replyFailure(claim.resumed
+        ?'Não consegui reenviar a figurinha. Tente o mesmo código novamente em 90 segundos.'
+        :'Não consegui preparar a figurinha. Tente o mesmo código novamente em alguns instantes.')
+      return
     }
     const id='3EB0'+createHash('sha256').update('group-free:'+claim.codeHash).digest('hex').toUpperCase().slice(0,18)
     this.stickerCommands.trackOutgoing(id)
@@ -578,7 +598,10 @@ export class LocalWhatsApp {
     }catch(error){
       if(!attempted&&!claim.resumed)await releaseGroupFreeTrial(claim.codeHash,claim.phoneHash)
       console.warn('[resgate grátis] Falha no envio da figurinha.',{attempted})
-      throw error
+      await replyFailure(attempted||claim.resumed
+        ?'O WhatsApp não confirmou o envio. Se a figurinha não chegar, tente o mesmo código novamente em 90 segundos.'
+        :'Não consegui iniciar o envio. Tente o mesmo código novamente em alguns instantes.')
+      return
     }
     const {inviteCode,referralCode}=await completeGroupFreeTrial(claim.codeHash,claim.phoneHash,phone)
     console.info('[resgate grátis] Figurinha encaminhada ao WhatsApp.')

@@ -459,8 +459,9 @@ export class LocalWhatsApp {
           return
         }
         const content=await this.prepareCommand(outputs,seconds)
+        const target=await this.privateCommandTarget(sock,jid)
         try{
-          await this.sendWhileConnected(sock,()=>sock.relayMessage(jid,content as any,{messageId}))
+          await this.sendWhileConnected(sock,()=>sock.relayMessage(target,content as any,{messageId}))
           const now=Date.now()
           for(const [id,at] of this.healthCommandSends)if(now-at>600_000)this.healthCommandSends.delete(id)
           if(this.healthCommandSends.size>=2000)this.healthCommandSends.delete(this.healthCommandSends.keys().next().value!)
@@ -490,10 +491,19 @@ export class LocalWhatsApp {
           console.info('[som] Resposta na fila.',{prompt:text.startsWith('Digite um tempo')})
         }
         try{
-          await this.sendWhileConnected(sock,()=>{
-            if(tracked)console.info('[som] Enviando resposta pelo WhatsApp.')
-            return sock.sendMessage(jid,{text},{messageId})
-          })
+          if(tracked){
+            const target=await this.privateCommandTarget(sock,jid)
+            const message=generateWAMessageFromContent(target,{extendedTextMessage:{text}},{userJid:sock.user!.id,messageId})
+            await this.sendWhileConnected(sock,async()=>{
+              console.info('[som] Enviando resposta pelo WhatsApp.',{address:target.endsWith('@lid')?'lid':'phone'})
+              if(text.startsWith('Digite um tempo')){
+                await sock.getUSyncDevices([target],false,false)
+                console.info('[som] Aparelhos do destinatário atualizados.')
+              }
+              await sock.relayMessage(target,message.message!,{messageId})
+              console.info('[som] Resposta transmitida ao WhatsApp.')
+            })
+          }else await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
         }catch(error){
           if(replyTimer)clearTimeout(replyTimer)
           this.commandReplyAcks.delete(messageId)
@@ -509,6 +519,14 @@ export class LocalWhatsApp {
       completeGroupSom:(phone,reservationId)=>completeGroupSomUse(phone,reservationId),
       releaseGroupSom:(phone,reservationId)=>releaseGroupSomUse(phone,reservationId)
     })
+  }
+  private async privateCommandTarget(sock:Socket,jid:string){
+    if(!jid.endsWith('@lid'))return jid
+    try{
+      const mapped=await sock.signalRepository.lidMapping.getPNForLID(jidNormalizedUser(jid))
+      if(mapped?.endsWith('@s.whatsapp.net'))return jidNormalizedUser(mapped)
+    }catch{}
+    return jid
   }
   private async senderPhone(jid:string,alternate=''){
     const candidates=[alternate,jid].sort((a,b)=>Number(b.endsWith('@s.whatsapp.net'))-Number(a.endsWith('@s.whatsapp.net')))
@@ -1737,6 +1755,16 @@ export class LocalWhatsApp {
         void (firstContact||Promise.resolve('')).then(()=>this.flow.incoming(jid,text,ref))
           .catch(()=>{this.state.message='Um pedido não foi processado. Consulte o painel; a mensagem não será reenviada automaticamente.'})
       }
+    })
+    sock.ws.on('CB:ack,class:message',(node:{attrs?:{id?:string,error?:string}})=>{
+      if(sock!==this.socket||!node.attrs?.id)return
+      const timer=this.commandReplyAcks.get(node.attrs.id)
+      if(!timer)return
+      clearTimeout(timer)
+      this.commandReplyAcks.delete(node.attrs.id)
+      const errorCode=Number(node.attrs.error)||0
+      if(errorCode)console.warn('[som] WhatsApp recusou a resposta.',{errorCode})
+      else console.info('[som] WhatsApp aceitou a resposta.')
     })
     sock.ev.on('messages.update',updates=>{
       if(sock!==this.socket)return

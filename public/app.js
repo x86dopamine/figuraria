@@ -1225,7 +1225,7 @@ createButton.addEventListener('click',async()=>{
       document.getElementById('redemption-title').textContent='Seu código grátis';
       document.getElementById('redemption-status').textContent='Válido por 30 minutos. Cole e envie o código no grupo para receber a figurinha lá. O som depende de uma versão compatível do WhatsApp.'+(data.qualityAdjusted?' A mídia foi ajustada ao limite de tamanho do WhatsApp.':'');
       const link=document.getElementById('redeem-upsell');
-      link.href='https://chat.whatsapp.com/JBPZEf5eTdr4DKIV0HEsX3';
+      link.href='https://chat.whatsapp.com/HXtYKGa5vtU8nEnpFJdmCI?s=cl&p=i&iam=2';
       link.target='_blank';link.rel='noopener noreferrer';
       link.dataset.freeTrial='true';
       document.getElementById('redeem-upsell-label').textContent='Copiar código e abrir grupo';

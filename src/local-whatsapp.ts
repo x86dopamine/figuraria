@@ -352,7 +352,6 @@ export class LocalWhatsApp {
   private sends = new WhatsAppSendGuard()
   private automaticTexts=new AutomaticTextDedup()
   private healthCommandSends=new Map<string,number>()
-  private commandReplyAcks=new Map<string,ReturnType<typeof setTimeout>>()
   private stopped=true
   private reconnects=0
   private requested=false
@@ -459,13 +458,17 @@ export class LocalWhatsApp {
           return
         }
         const content=await this.prepareCommand(outputs,seconds)
-        const target=await this.privateCommandTarget(sock,jid)
         try{
-          await this.sendWhileConnected(sock,()=>sock.relayMessage(target,content as any,{messageId}))
+          const sentId=jid.endsWith('@lid')||jid.endsWith('@s.whatsapp.net')
+            ?await this.sendPrivateStickerCommandMessage(sock,jid,content as any,messageId)
+            :await this.sendWhileConnected(sock,async()=>{
+              await sock.relayMessage(jid,content as any,{messageId})
+              return messageId
+            })
           const now=Date.now()
           for(const [id,at] of this.healthCommandSends)if(now-at>600_000)this.healthCommandSends.delete(id)
           if(this.healthCommandSends.size>=2000)this.healthCommandSends.delete(this.healthCommandSends.keys().next().value!)
-          this.healthCommandSends.set(messageId,now)
+          this.healthCommandSends.set(sentId,now)
         }catch(error){recordWhatsAppHealth('send_failed',messageId);throw error}
       },
       sendText:async(jid,text,commandReply)=>{
@@ -479,40 +482,12 @@ export class LocalWhatsApp {
           await this.publishTextToChannel(text,jid,messageId)
           return
         }
-        const tracked=Boolean(commandReply&&(jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid')))
-        let replyTimer:ReturnType<typeof setTimeout>|undefined
-        if(tracked){
-          replyTimer=setTimeout(()=>{
-            this.commandReplyAcks.delete(messageId)
-            console.warn('[som] WhatsApp não confirmou a resposta em 20 segundos.')
-          },20_000)
-          replyTimer.unref?.()
-          this.commandReplyAcks.set(messageId,replyTimer)
-          console.info('[som] Resposta na fila.',{prompt:text.startsWith('Digite um tempo')})
-        }
-        try{
-          if(tracked){
-            const target=await this.privateCommandTarget(sock,jid)
-            const message=generateWAMessageFromContent(target,{extendedTextMessage:{text}},{userJid:sock.user!.id,messageId})
-            await this.sendWhileConnected(sock,async()=>{
-              console.info('[som] Enviando resposta pelo WhatsApp.',{address:target.endsWith('@lid')?'lid':'phone'})
-              if(text.startsWith('Digite um tempo')){
-                try{
-                  const devices=await sock.getUSyncDevices([target],false,false)
-                  console.info('[som] Aparelhos do destinatário atualizados.',{count:devices.length})
-                }catch{
-                  console.warn('[som] Não foi possível atualizar os aparelhos. Enviando pelo endereço conhecido.')
-                }
-              }
-              await sock.relayMessage(target,message.message!,{messageId})
-              console.info('[som] Resposta transmitida ao WhatsApp.')
-            })
-          }else await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
-        }catch(error){
-          if(replyTimer)clearTimeout(replyTimer)
-          this.commandReplyAcks.delete(messageId)
-          throw error
-        }
+        if(commandReply&&(jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid'))){
+          const prompt=text.startsWith('Digite um tempo')
+          console.info('[som] Resposta na fila.',{prompt})
+          const message=generateWAMessageFromContent(jid,{extendedTextMessage:{text}},{userJid:sock.user!.id,messageId})
+          await this.sendPrivateStickerCommandMessage(sock,jid,message.message!,messageId,prompt)
+        }else await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
         }catch(error){this.automaticTexts.release(jid,text);throw error}
       },
       report:error=>console.warn('[comandos] Falha ao criar figurinha:',error instanceof Error?error.message:'erro desconhecido'),
@@ -524,13 +499,40 @@ export class LocalWhatsApp {
       releaseGroupSom:(phone,reservationId)=>releaseGroupSomUse(phone,reservationId)
     })
   }
-  private async privateCommandTarget(sock:Socket,jid:string){
-    if(!jid.endsWith('@lid'))return jid
-    try{
-      const mapped=await sock.signalRepository.lidMapping.getPNForLID(jidNormalizedUser(jid))
-      if(mapped?.endsWith('@s.whatsapp.net'))return jidNormalizedUser(mapped)
-    }catch{}
-    return jid
+  private async sendPrivateStickerCommandMessage(sock:Socket,jid:string,content:proto.IMessage,messageId:string,refreshDevices=false){
+    const send=async(target:string,id:string)=>{
+      let ack:ReturnType<typeof waitForGroupDeliveryAck>|undefined
+      try{
+        await this.sendWhileConnected(sock,async()=>{
+          if(refreshDevices){
+            try{await sock.getUSyncDevices([target],false,false)}
+            catch{console.warn('[som] Não foi possível atualizar os aparelhos do destinatário.')}
+          }
+          console.info('[som] Enviando ao WhatsApp.',{address:target.endsWith('@lid')?'lid':'phone'})
+          ack=waitForGroupDeliveryAck(sock.ws,null,id)
+          await sock.relayMessage(target,content,{messageId:id})
+        })
+        await ack!.result
+        console.info('[som] WhatsApp aceitou o envio.')
+        return id
+      }finally{ack?.cancel()}
+    }
+    const primary=jidNormalizedUser(jid)
+    try{return await send(primary,messageId)}
+    catch(error){
+      const status=(error as {statusCode?:number}|undefined)?.statusCode
+      console.warn('[som] Envio privado sem confirmação.',{status:status??null})
+      // 479 rejects the address or device information. Try the other verified
+      // address once. Timeouts and account restrictions must not be retried.
+      if(status!==479||sock!==this.socket)throw error
+      const mapping=sock.signalRepository.lidMapping
+      const alternate=primary.endsWith('@lid')?await mapping.getPNForLID(primary):await mapping.getLIDForPN(primary)
+      const verified=alternate&&jidNormalizedUser(alternate)
+      if(!verified||verified===primary||!verified.endsWith(primary.endsWith('@lid')?'@s.whatsapp.net':'@lid'))throw error
+      const retryId=generateMessageIDV2(sock.user?.id)
+      this.stickerCommands.trackOutgoing(retryId)
+      return send(verified,retryId)
+    }
   }
   private async senderPhone(jid:string,alternate=''){
     const candidates=[alternate,jid].sort((a,b)=>Number(b.endsWith('@s.whatsapp.net'))-Number(a.endsWith('@s.whatsapp.net')))
@@ -1760,25 +1762,9 @@ export class LocalWhatsApp {
           .catch(()=>{this.state.message='Um pedido não foi processado. Consulte o painel; a mensagem não será reenviada automaticamente.'})
       }
     })
-    sock.ws.on('CB:ack,class:message',(node:{attrs?:{id?:string,error?:string}})=>{
-      if(sock!==this.socket||!node.attrs?.id)return
-      const timer=this.commandReplyAcks.get(node.attrs.id)
-      if(!timer)return
-      clearTimeout(timer)
-      this.commandReplyAcks.delete(node.attrs.id)
-      const errorCode=Number(node.attrs.error)||0
-      if(errorCode)console.warn('[som] WhatsApp recusou a resposta.',{errorCode})
-      else console.info('[som] WhatsApp aceitou a resposta.')
-    })
     sock.ev.on('messages.update',updates=>{
       if(sock!==this.socket)return
       for(const entry of updates)if(entry.key.id&&typeof entry.update.status==='number'){
-        const timer=this.commandReplyAcks.get(entry.key.id)
-        if(timer&&(entry.update.status===0||entry.update.status>=2)){
-          clearTimeout(timer)
-          this.commandReplyAcks.delete(entry.key.id)
-          console.info('[som] Resultado da resposta no WhatsApp.',{status:entry.update.status})
-        }
         const order=this.orders.byId(entry.key.id)
         if(this.healthCommandSends.has(entry.key.id)){
           if(entry.update.status===0||[3,4,5].includes(entry.update.status)){

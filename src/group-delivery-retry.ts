@@ -27,7 +27,7 @@ export async function retryGroupDelivery<T>(
   }
 }
 
-export function waitForGroupDeliveryAck(events:Pick<EventEmitter,'on'|'off'>,jid:string,id:string,timeoutMs=12_000){
+export function waitForGroupDeliveryAck(events:Pick<EventEmitter,'on'|'off'>,jid:string|null,id:string,timeoutMs=12_000){
   const event='CB:ack,class:message'
   let settle:(error?:Error)=>void
   const result=new Promise<void>((resolve,reject)=>{
@@ -36,7 +36,7 @@ export function waitForGroupDeliveryAck(events:Pick<EventEmitter,'on'|'off'>,jid
   void result.catch(()=>{})
   const onAck=(node:{attrs?:{id?:string;from?:string;error?:string}})=>{
     const attrs=node.attrs
-    if(attrs?.id!==id||(attrs.from&&attrs.from!==jid))return
+    if(attrs?.id!==id||(jid&&attrs.from&&attrs.from!==jid))return
     if(attrs.error&&attrs.error!=='0'){
       finish(Object.assign(Error('O WhatsApp recusou o envio da figurinha.'),{statusCode:Number(attrs.error)}))
     }else finish()

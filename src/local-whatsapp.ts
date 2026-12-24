@@ -1666,7 +1666,7 @@ export class LocalWhatsApp {
         }
         // A link sent by the connected account targets the conversation where it was sent.
         // Accept fresh linked-device append events as well as notify events.
-        if(!this.slot&&message.key.fromMe&&!this.stickerCommands.isOutgoing(message.key.id)){
+        if(this.slot!==1&&message.key.fromMe&&!this.stickerCommands.isOutgoing(message.key.id)){
           const ownUrl=ownTikTokRequest({...message,message:content},event.type,ownCommandsSince)
           if(ownUrl&&this.claimTikTokRequest(jid,message.key.id)){
             void this.senderPhone(...stickerCommandAuthorJids(message,self)).then(phone=>this.handleTikTokLink(sock,jid,phone,ownUrl,true))
@@ -1760,7 +1760,7 @@ export class LocalWhatsApp {
           :undefined
         const incomingText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||content?.videoMessage?.caption||''
         const tiktokUrl=findTikTokUrl(String(incomingText))
-        if(!this.slot&&tiktokUrl&&privateIncoming){
+        if(this.slot!==1&&tiktokUrl&&privateIncoming){
           if(this.claimTikTokRequest(jid,message.key.id)){
             void (firstContact||this.senderPhone(jid,message.key.remoteJidAlt||'')).then(phone=>this.handleTikTokLink(sock,jid,phone,tiktokUrl))
               .catch(error=>console.warn('[TikTok] Não foi possível identificar o remetente do link:',error instanceof Error?error.message:'erro desconhecido'))

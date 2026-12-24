@@ -2,6 +2,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 
 const sendIntervalMs = 1_500
 const maxWaiting = 16
+const maxNormalBeforeCleanup=4
 type SendPriority='normal'|'background'
 type QueuedSend={priority:SendPriority,operation:()=>Promise<unknown>,resolve:(value:unknown)=>void,reject:(reason?:unknown)=>void}
 
@@ -10,6 +11,7 @@ export class WhatsAppSendGuard {
   private running=false
   private waiting=0
   private nextSend=0
+  private normalSinceCleanup=0
   private lastNotice=new Map<string,number>()
 
   claimNotice(key:string,intervalMs:number){
@@ -44,8 +46,14 @@ export class WhatsAppSendGuard {
       while(this.queue.length){
         const delay=this.nextSend-Date.now()
         if(delay>0)await wait(delay)
-        const task=this.queue.shift()
+        let index=0
+        if(this.normalSinceCleanup>=maxNormalBeforeCleanup){
+          const afterNormal=this.queue.findIndex(item=>item.priority==='background')
+          if(afterNormal>=0)index=afterNormal
+        }
+        const [task]=this.queue.splice(index,1)
         if(!task)continue
+        this.normalSinceCleanup=task.priority==='background'?0:Math.min(maxNormalBeforeCleanup,this.normalSinceCleanup+1)
         this.nextSend=Date.now()+sendIntervalMs
         try{task.resolve(await task.operation())}
         catch(error){

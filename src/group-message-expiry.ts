@@ -3,6 +3,9 @@ import {DatabaseSync} from 'node:sqlite'
 import {pool,transaction} from './db.ts'
 
 export const groupMessageRetentionMs=30*60_000
+const maxCleanupLatenessMs=2*60*60_000
+const maxCleanupAttempts=10
+const maxEventAgeMs=5*60_000
 export type GroupMessageKey={
   remoteJid:string
   id:string
@@ -56,6 +59,23 @@ function timestampMs(value:unknown,now:number){
 export function groupMessageExpiryAt(sentAt:unknown,now=Date.now()){
   return timestampMs(sentAt,now)+groupMessageRetentionMs
 }
+export function isFreshGroupCleanupEvent(sentAt:unknown,now=Date.now()){
+  const timestamp=timestampMs(sentAt,0)
+  return timestamp>=now-maxEventAgeMs&&timestamp<=now+maxEventAgeMs
+}
+
+export async function discardStalledGroupMessageExpirations(now=Date.now()){
+  const cutoff=now-maxCleanupLatenessMs
+  if(postgres()){
+    const result=await pool.query(`DELETE FROM group_message_expirations WHERE lease_until<=$1
+      AND (expires_at<=$2 OR (attempts>=$3 AND retry_at<=$1))`,[now,cutoff,maxCleanupAttempts])
+    return result.rowCount??0
+  }
+  const result=local().prepare(`DELETE FROM group_message_expirations WHERE lease_until<=?
+    AND (expires_at<=? OR (attempts>=? AND retry_at<=?))`).run(now,cutoff,maxCleanupAttempts,now)
+  return Number(result.changes)
+}
+
 export async function scheduleGroupMessageExpiry(value:unknown,sentAt:unknown=Date.now()){
   const key=normalizedKey(value)
   if(!key)throw Error('Chave de mensagem de grupo inválida.')

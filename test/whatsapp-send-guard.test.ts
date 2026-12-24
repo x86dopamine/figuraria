@@ -32,3 +32,12 @@ test('notice intervals apply only to the same conversation and type of notice', 
   assert.equal(guard.claimNotice('offer:one', 600_000), true)
   assert.equal(guard.claimNotice('group:one', 900_000), false)
 })
+
+test('a limpeza progride quando há respostas normais esperando',async()=>{
+  const guard=new WhatsAppSendGuard()
+  const started:string[]=[]
+  const send=(value:string,priority:'normal'|'background'='normal')=>guard.send(async()=>{started.push(value)},priority)
+  const work=[send('normal-1'),send('cleanup','background'),...Array.from({length:5},(_,n)=>send('normal-'+(n+2)))]
+  await Promise.all(work)
+  assert.deepEqual(started,['normal-1','normal-2','normal-3','normal-4','cleanup','normal-5','normal-6'])
+})

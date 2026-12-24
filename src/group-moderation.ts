@@ -14,6 +14,13 @@ export function isWhatsAppGroupSystemEvent(message:unknown){
   return stubType!==undefined&&stubType!==null
 }
 
+export function isGroupControlContent(content:unknown){
+  if(!content||typeof content!=='object')return true
+  const fields=content as Record<string,unknown>
+  if(fields.protocolMessage||fields.reactionMessage||fields.encReactionMessage)return true
+  return !Object.keys(fields).some(key=>key!=='senderKeyDistributionMessage'&&key!=='messageContextInfo'&&fields[key]!=null)
+}
+
 export type FreeTrialModerationStrike={strikes:number,shouldBan:boolean}
 const postgres=()=>Boolean(process.env.DATABASE_URL||process.env.NODE_ENV==='production')
 let database:DatabaseSync|undefined

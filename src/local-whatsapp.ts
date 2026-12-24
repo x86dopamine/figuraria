@@ -1,7 +1,7 @@
 import {setTimeout as waitForGroupDelivery} from 'node:timers/promises'
 import {retryGroupDelivery,waitForGroupDeliveryAck} from './group-delivery-retry.ts'
-import {scheduleGroupMessageExpiry,claimExpiredGroupMessageExpirations,completeGroupMessageExpiry,retryGroupMessageExpiry,type GroupMessageKey} from './group-message-expiry.ts'
-import {FreeTrialModerationState,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,isWhatsAppGroupSystemEvent,registerFreeTrialOffTopicStrike} from './group-moderation.ts'
+import {scheduleGroupMessageExpiry,claimExpiredGroupMessageExpirations,completeGroupMessageExpiry,retryGroupMessageExpiry,discardStalledGroupMessageExpirations,isFreshGroupCleanupEvent,type GroupMessageKey} from './group-message-expiry.ts'
+import {FreeTrialModerationState,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,isWhatsAppGroupSystemEvent,isGroupControlContent,registerFreeTrialOffTopicStrike} from './group-moderation.ts'
 import {freeTrialGroupInvite,normalizeGroupTrialCode,isAllowedFreeTrialGroupMessage,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
 import {freeVipInteractiveNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
@@ -560,8 +560,16 @@ export class LocalWhatsApp {
     if(!sock||this.state.state!=='connected'||!jid)
       throw Error('A sessão do WhatsApp ou o grupo de resgate não está disponível.')
     if(key.remoteJid!==jid)return false
-    await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:key}),true,'background')
-    return true
+    const messageId=generateMessageIDV2(sock.user?.id)
+    let ack:ReturnType<typeof waitForGroupDeliveryAck>|undefined
+    try{
+      await this.sendWhileConnected(sock,()=>{
+        ack=waitForGroupDeliveryAck(sock.ws,jid,messageId,8_000)
+        return sock.sendMessage(jid,{delete:key},{messageId})
+      },true,'background')
+      await ack!.result
+      return true
+    }finally{ack?.cancel()}
   }
   private startGroupMessageExpiryWorker(){
     if(this.groupMessageExpiryTimer)return
@@ -583,22 +591,25 @@ export class LocalWhatsApp {
     if(this.groupMessageExpiryRunning||!sock||this.state.state!=='connected'||!groupJid)return
     this.groupMessageExpiryRunning=true
     try{
-      const jobs=await claimExpiredGroupMessageExpirations(Date.now(),20)
-      const connected=()=>sock===this.socket&&this.state.state==='connected'
-      for(const job of jobs){
-        if(job.chatJid!==groupJid){await completeGroupMessageExpiry(job.chatJid,job.messageId);continue}
-        try{
-          await retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(groupJid,{delete:job.key}),true,'background'),connected)
-          await completeGroupMessageExpiry(job.chatJid,job.messageId)
-        }catch(error){
-          await retryGroupMessageExpiry(job.chatJid,job.messageId,job.attempts)
-          const now=Date.now()
-          if(now-this.groupMessageExpiryLastWarning>60_000){
-            this.groupMessageExpiryLastWarning=now
-            console.warn('[resgate grátis] O WhatsApp ainda não confirmou a exclusão de uma mensagem vencida.',
-              error instanceof Error?error.message:'erro desconhecido')
+      const discarded=await discardStalledGroupMessageExpirations()
+      if(discarded)console.warn('[resgate grátis] Exclusões encerradas sem confirmação após atingir o limite de espera ou tentativas.',{count:discarded})
+      for(let batch=0;batch<8&&sock===this.socket&&this.state.state==='connected';batch++){
+        const jobs=await claimExpiredGroupMessageExpirations(Date.now(),4)
+        if(!jobs.length)break
+        await Promise.all(jobs.map(async job=>{
+          try{
+            await this.deleteExpiredGroupMessage(job.key)
+            await completeGroupMessageExpiry(job.chatJid,job.messageId)
+          }catch(error){
+            await retryGroupMessageExpiry(job.chatJid,job.messageId,job.attempts)
+            const now=Date.now()
+            if(now-this.groupMessageExpiryLastWarning>60_000){
+              this.groupMessageExpiryLastWarning=now
+              console.warn('[resgate grátis] O WhatsApp ainda não confirmou a exclusão de uma mensagem vencida.',
+                error instanceof Error?error.message:'erro desconhecido')
+            }
           }
-        }
+        }))
       }
     }finally{this.groupMessageExpiryRunning=false}
   }
@@ -612,14 +623,14 @@ export class LocalWhatsApp {
     })
   }
   private queueFreeTrialGroupMessageExpiry(sock:Socket,message:any,jid:string,plainText:string,content:any){
-    if(sock!==this.socket||jid!==this.freeTrialGroupJid||!message.key?.id)return
+    if(sock!==this.socket||jid!==this.freeTrialGroupJid||!message.key?.id||isGroupControlContent(content))return
     const groupText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||
       content?.videoMessage?.caption||content?.documentMessage?.caption||plainText
     if(!message.key.fromMe&&!normalizeGroupTrialCode(groupText)&&plainText.trim().toLowerCase()!=='.indicar')return
     const raw=message.messageTimestamp as any
     const seconds=typeof raw?.toNumber==='function'?raw.toNumber():Number(raw)
-    const sentAt=Number.isFinite(seconds)&&seconds>0?seconds*1000:Date.now()
-    this.trackFreeTrialGroupMessageExpiry(message.key,sentAt)
+    if(!isFreshGroupCleanupEvent(seconds))return
+    this.trackFreeTrialGroupMessageExpiry(message.key,seconds*1000)
   }
   private async initializeFreeTrialGroup(sock:Socket) {
     const info=await this.sendWhileConnected(sock,()=>sock.groupGetInviteInfo(freeTrialGroupInvite))
@@ -1607,6 +1618,7 @@ export class LocalWhatsApp {
         // Baileys participant joins and leaves arrive as group notification stubs, not user messages.
         if(jid.endsWith('@g.us')&&isWhatsAppGroupSystemEvent(message))continue
         const content=normalizeMessageContent(message.message)
+        if(groupChat&&isGroupControlContent(content))continue
         const nativeReply=content?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson
         let buttonReply=''
         if(typeof nativeReply==='string')try{const params=JSON.parse(nativeReply);if(typeof params?.id==='string')buttonReply=params.id}catch{}

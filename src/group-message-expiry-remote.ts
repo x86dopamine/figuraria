@@ -72,8 +72,8 @@ async function processRemoteGroupExpirations(){
     const url=(process.env.GROUP_MESSAGE_EXPIRY_DELIVERY_URL||defaultDeliveryUrl).trim()
     const token=process.env.LOCAL_WHATSAPP_ADMIN_SECRET||''
     if(token.length<32){warnWorker('[resgate grátis VPS] Segredo do despachante ausente ou inválido.');return}
-    const jobs=await claimExpiredGroupMessageExpirations(Date.now(),4)
-    for(const job of jobs){
+    const jobs=await claimExpiredGroupMessageExpirations(Date.now(),8)
+    await Promise.all(jobs.map(async job=>{
       try{
         const response=await fetch(url,{method:'POST',
           headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},
@@ -84,7 +84,7 @@ async function processRemoteGroupExpirations(){
         await retryGroupMessageExpiry(job.chatJid,job.messageId,job.attempts)
         warnWorker('[resgate grátis VPS] O Render não confirmou a exclusão; a tarefa será repetida.',error)
       }
-    }
+    }))
   }catch(error){
     warnWorker('[resgate grátis VPS] Não foi possível consultar a fila de exclusões.',error)
   }finally{workerRunning=false}

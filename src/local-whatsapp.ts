@@ -635,7 +635,14 @@ export class LocalWhatsApp {
     this.trackFreeTrialGroupMessageExpiry(message.key,seconds*1000)
   }
   private async initializeFreeTrialGroup(sock:Socket) {
-    const groups=await this.sendWhileConnected(sock,()=>sock.groupFetchAllParticipating())
+    let groups:Record<string,any>={}
+    try{
+      groups=await this.sendWhileConnected(sock,()=>sock.groupFetchAllParticipating())
+    }catch(error){
+      const status=Number((error as any)?.output?.statusCode??(error as any)?.statusCode??(error as any)?.status)
+      console.warn('[resgate grátis] A listagem de grupos falhou; tentando validar o acesso pelo convite.',
+        {name:error instanceof Error?error.name:'unknown',status:Number.isFinite(status)?status:undefined})
+    }
     const existing=Object.entries(groups).find(([jid,group])=>{
       const subject=String(group.subject||'').normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'')
         .replace(/ª/g,'a').toLowerCase().replace(/[^a-z0-9]+/g,' ')
@@ -644,7 +651,15 @@ export class LocalWhatsApp {
     let jid=existing
     if(!jid){
       const info=await this.sendWhileConnected(sock,()=>sock.groupGetInviteInfo(freeTrialGroupInvite))
-      jid=groups[info.id]?info.id:await this.sendWhileConnected(sock,()=>sock.groupAcceptInvite(freeTrialGroupInvite))
+      if(groups[info.id])jid=info.id
+      else{
+        try{
+          await this.sendWhileConnected(sock,()=>sock.groupMetadata(info.id))
+          jid=info.id
+        }catch{
+          jid=await this.sendWhileConnected(sock,()=>sock.groupAcceptInvite(freeTrialGroupInvite))
+        }
+      }
     }
     if(!jid?.endsWith('@g.us'))throw Error('A participação no grupo ainda não foi confirmada.')
     if(sock===this.socket){

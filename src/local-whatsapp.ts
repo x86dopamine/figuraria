@@ -1,6 +1,6 @@
 import {setTimeout as waitForGroupDelivery} from 'node:timers/promises'
 import {retryGroupDelivery,waitForGroupDeliveryAck} from './group-delivery-retry.ts'
-import {scheduleGroupMessageExpiry,claimExpiredGroupMessageExpirations,completeGroupMessageExpiry,retryGroupMessageExpiry,discardStalledGroupMessageExpirations,isFreshGroupCleanupEvent,type GroupMessageKey} from './group-message-expiry.ts'
+import {scheduleGroupMessageExpiry,claimExpiredGroupMessageExpirations,completeGroupMessageExpiry,retryGroupMessageExpiry,discardStalledGroupMessageExpirations,isFreshGroupCleanupEvent,groupMessageRetentionMs,type GroupMessageKey} from './group-message-expiry.ts'
 import {FreeTrialModerationState,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,classifyGroupMessage,isGroupControlContent,registerFreeTrialOffTopicStrike} from './group-moderation.ts'
 import {freeTrialGroupInvite,normalizeGroupTrialCode,isAllowedFreeTrialGroupMessage,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
 import {freeVipInteractiveNotice} from './free-vip-notice.ts'
@@ -367,6 +367,7 @@ export class LocalWhatsApp {
   private groupMessageExpiryRunning=false
   private groupMessageExpiryLastWarning=0
   private groupDeleteMetadata=new Map<string,{expiresAt:number,promise:Promise<any>}>()
+  private groupRetryMessages=new Map<string,{expiresAt:number,message:proto.IMessage}>()
   private groupStickerTasks=new Map<string,Promise<void>>()
   private pendingGroupRedemptions=new Set<string>()
   private freeTrialModerationTails=new Map<string,Promise<void>>()
@@ -597,14 +598,41 @@ export class LocalWhatsApp {
     await this.sendGroupDeletion(sock,jid,key,'background')
     return true
   }
+  private rememberGroupMessage(jid:string,id:string,message:proto.IMessage){
+    if(jid!==this.freeTrialGroupJid)return
+    const now=Date.now()
+    const key=jid+'\0'+id
+    // Baileys 7.0.2 discards its own cached copy after the first retry request.
+    // Keep the payload available for other devices for the lifetime of the message.
+    this.groupRetryMessages.delete(key)
+    for(const [oldKey,entry] of this.groupRetryMessages){
+      if(entry.expiresAt>now&&this.groupRetryMessages.size<1024)break
+      this.groupRetryMessages.delete(oldKey)
+    }
+    this.groupRetryMessages.set(key,{expiresAt:now+groupMessageRetentionMs,message})
+  }
+  private groupMessageForRetry(key:proto.IMessageKey){
+    if(!key.fromMe||!key.remoteJid||!key.id)return undefined
+    const cacheKey=key.remoteJid+'\0'+key.id
+    const entry=this.groupRetryMessages.get(cacheKey)
+    if(!entry)return undefined
+    if(entry.expiresAt<=Date.now()){
+      this.groupRetryMessages.delete(cacheKey)
+      return undefined
+    }
+    if(this.sends.claimNotice('free-group-device-retry:'+key.remoteJid,30_000))
+      console.info('[resgate grátis] Um aparelho pediu o reenvio de uma mensagem do grupo.')
+    return entry.message
+  }
   private async sendGroupDeletion(sock:Socket,jid:string,key:GroupMessageKey,priority:'normal'|'background'='normal'){
     const deleteKey=await this.resolveGroupMessageDeleteKey(sock,key,jid)
     const messageId=generateMessageIDV2(sock.user?.id)
     let ack:ReturnType<typeof waitForGroupDeliveryAck>|undefined
     try{
-      await this.sendWhileConnected(sock,()=>{
+      await this.sendWhileConnected(sock,async()=>{
         ack=waitForGroupDeliveryAck(sock.ws,jid,messageId,8_000)
-        return sock.sendMessage(jid,{delete:deleteKey},{messageId})
+        const sent=await sock.sendMessage(jid,{delete:deleteKey},{messageId})
+        if(sent?.message)this.rememberGroupMessage(jid,messageId,sent.message)
       },true,priority)
       await ack!.result
     }finally{ack?.cancel()}
@@ -792,7 +820,7 @@ export class LocalWhatsApp {
       !await this.freeTrialGroupMatches(sock,jid))return
     try{
       await this.sendGroupDeletion(sock,jid,key)
-      console.info('[resgate grátis] WhatsApp confirmou a remoção de uma mensagem fora das regras.')
+      console.info('[resgate grátis] WhatsApp aceitou o pedido de exclusão de uma mensagem fora das regras.')
     }catch(error){
       this.trackFreeTrialGroupMessageExpiry(key)
       const status=(error as {statusCode?:number}|undefined)?.statusCode
@@ -929,7 +957,10 @@ export class LocalWhatsApp {
       const notice=generateWAMessageFromContent(recipient,freeVipInteractiveNotice(false,inviteCode),
         {userJid:sock.user!.id})
       const additionalNodes=[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'9',name:'mixed'}}]}]}]
-      await this.sendAutomaticText(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes}))
+      await this.sendAutomaticText(sock,()=>{
+        this.rememberGroupMessage(recipient,notice.key.id!,notice.message!)
+        return sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes})
+      })
       this.trackFreeTrialGroupMessageExpiry(notice.key)
       return
     }
@@ -961,6 +992,7 @@ export class LocalWhatsApp {
           await this.sendWhileConnected(sock,()=>{
             ack=waitForGroupDeliveryAck(sock.ws,recipient,id)
             attempted=true
+            this.rememberGroupMessage(recipient,id,content as proto.IMessage)
             return sock.relayMessage(recipient,content as any,{messageId:id})
           })
           await ack!.result
@@ -983,7 +1015,10 @@ export class LocalWhatsApp {
       const notice=generateWAMessageFromContent(recipient,freeVipInteractiveNotice(true,inviteCode,referralCode),
         {userJid:sock.user!.id})
       const additionalNodes=[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'9',name:'mixed'}}]}]}]
-      await this.sendAutomaticText(sock,()=>sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes}))
+      await this.sendAutomaticText(sock,()=>{
+        this.rememberGroupMessage(recipient,notice.key.id!,notice.message!)
+        return sock.relayMessage(recipient,notice.message!,{messageId:notice.key.id!,additionalNodes})
+      })
       this.trackFreeTrialGroupMessageExpiry(notice.key)
     }
   }
@@ -1112,8 +1147,12 @@ export class LocalWhatsApp {
   private async sendAutomaticText<T>(sock:Socket,send:()=>Promise<T>,allowPaused=false){
     await delayAutomaticReply()
     const result=await this.sendWhileConnected(sock,send,allowPaused)
-    const key=(result as any)?.key
-    if(key?.remoteJid===this.freeTrialGroupJid&&key?.id)this.trackFreeTrialGroupMessageExpiry(key)
+    const sent=result as proto.IWebMessageInfo|undefined
+    const key=sent?.key
+    if(key?.remoteJid===this.freeTrialGroupJid&&key?.id){
+      if(sent?.message)this.rememberGroupMessage(key.remoteJid,key.id,sent.message)
+      this.trackFreeTrialGroupMessageExpiry(key)
+    }
     return result
   }
   private sendWhileConnected<T>(sock:Socket,send:()=>Promise<T>,allowPaused=false,priority:'normal'|'background'='normal'){
@@ -1626,7 +1665,7 @@ export class LocalWhatsApp {
     if(this.stopped)return
     const sock=makeWASocket({auth:state,logger,browser:Browsers.ubuntu('Chrome'),markOnlineOnConnect:false,
       syncFullHistory:false,shouldSyncHistoryMessage:()=>false,generateHighQualityLinkPreview:false,
-      getMessage:async()=>undefined,connectTimeoutMs:25_000,defaultQueryTimeoutMs:25_000})
+      getMessage:async key=>this.groupMessageForRetry(key),connectTimeoutMs:25_000,defaultQueryTimeoutMs:25_000})
     this.groupDeleteMetadata.clear()
     this.socket=sock;this.requested=false
     this.resetChannelMirrorSession()
@@ -1886,6 +1925,7 @@ export class LocalWhatsApp {
   }
   async disconnect(){
     this.stopped=true;clearTimeout(this.retry);clearTimeout(this.deadline)
+    this.groupRetryMessages.clear()
     if(this.groupMessageExpiryTimer)clearInterval(this.groupMessageExpiryTimer)
     this.groupMessageExpiryTimer=undefined
     const sock=this.socket;this.clearPreparedGroupFreeTrials();this.socket=null;this.resetChannelMirrorSession()

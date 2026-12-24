@@ -619,7 +619,11 @@ export class LocalWhatsApp {
       .finally(()=>this.pendingGroupRedemptions.delete(key))
   }
   private queueFreeTrialGroupModeration(sock:Socket,message:any,jid:string){
-    const messageKey=jid+'\0'+String(message.key.id||'')
+    const participant=String(message.key?.participant||message.key?.participantAlt||'')
+    const id=String(message.key?.id||'')
+    if(!participant||!id||isWhatsAppGroupSystemEvent(message)||
+      !this.freeTrialModerationState.claimOffTopicMessage(jid,participant,id))return
+    const messageKey=jid+'\\0'+id
     if(this.pendingFreeTrialModeration.has(messageKey))return
     this.pendingFreeTrialModeration.add(messageKey)
     const key={...message.key,remoteJid:jid}
@@ -648,7 +652,8 @@ export class LocalWhatsApp {
     }finally{this.pendingFreeTrialBans.delete(banKey)}
   }
   private async moderateFreeTrialGroupMessage(sock:Socket,key:any,jid:string){
-    if(sock!==this.socket||this.state.state!=='connected'||key?.fromMe||
+    const participant=String(key?.participant||key?.participantAlt||'')
+    if(sock!==this.socket||this.state.state!=='connected'||key?.fromMe||!participant||
       !await this.freeTrialGroupMatches(sock,jid))return
     const connected=()=>sock===this.socket&&this.state.state==='connected'
     try{
@@ -659,17 +664,7 @@ export class LocalWhatsApp {
         error instanceof Error?error.message:'erro desconhecido')
       return
     }
-    const participant=typeof key.participant==='string'&&key.participant?key.participant:
-      typeof key.participantAlt==='string'?key.participantAlt:''
-    if(participant&&this.freeTrialModerationState.isBanned(jid,participant))return
-    if(!participant){
-      console.warn('[resgate grátis] Não foi possível identificar o autor para contar os avisos.')
-      if(this.sends.claimNotice('free-group-off-topic:'+jid,30_000)){
-        void this.sendAutomaticText(sock,()=>sock.sendMessage(jid,{text:'Este grupo é exclusivo para resgatar a figurinha grátis. Envie apenas seu código de resgate. O bot apagará automaticamente mensagens que não sejam códigos de resgate, exceto o comando .indicar, que continua disponível para acompanhar seus convites.'}),true)
-          .catch(()=>console.warn('[resgate grátis] Não foi possível enviar o aviso de uso do grupo.'))
-      }
-      return
-    }
+    if(this.freeTrialModerationState.isBanned(jid,participant))return
     let strikeCount=this.freeTrialModerationState.recordOffTopic(jid,participant)
     try{
       const strike=await registerFreeTrialOffTopicStrike(jid,participant)
@@ -685,7 +680,6 @@ export class LocalWhatsApp {
     const warning=strikeCount<=freeTrialModerationGraceLimit
       ?`⚠️ ${text}`
       :`⚠️ ${text} Aviso ${strikeCount-freeTrialModerationGraceLimit}/${freeTrialModerationWarningLimit}. Após ${freeTrialModerationWarningLimit} avisos, novas mensagens fora das regras podem resultar na remoção do grupo.`
-    // Count every infraction while limiting public group reminders to one every 30 seconds.
     if(!this.sends.claimNotice('free-group-off-topic:'+jid,30_000))return
     void this.sendAutomaticText(sock,()=>sock.sendMessage(jid,{text:warning}),true)
       .catch(()=>console.warn('[resgate grátis] Não foi possível enviar o aviso de uso do grupo.'))
@@ -1556,21 +1550,20 @@ export class LocalWhatsApp {
         }
         if(jid===this.freeTrialGroupJid&&!message.key.fromMe){
           const participant=typeof message.key.participant==='string'&&message.key.participant?message.key.participant:
-            typeof message.key.participantAlt==='string'?message.key.participantAlt:''
-          if(participant&&this.freeTrialModerationState.recordGroupMessage(jid,participant,String(message.key.id))){
+            typeof message.key.participantAlt==='string'&&message.key.participantAlt?message.key.participantAlt:''
+          const groupText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||
+            content?.videoMessage?.caption||content?.documentMessage?.caption||plainText
+          const offTopic=!isAllowedFreeTrialGroupMessage(groupText,plainText.trim().toLowerCase()==='.indicar')
+          if(participant&&offTopic&&this.freeTrialModerationState.recordGroupMessage(jid,participant,String(message.key.id))){
             this.queueFreeTrialGroupMessageExpiry(sock,message,jid,plainText,content)
-            const groupText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||
-              content?.videoMessage?.caption||content?.documentMessage?.caption||plainText
-            if(!isAllowedFreeTrialGroupMessage(groupText,plainText.trim().toLowerCase()==='.indicar')){
-              const connected=()=>sock===this.socket&&this.state.state==='connected'&&!this.state.paused
-              void retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:{...message.key,remoteJid:jid}}),true),
-                ()=>sock===this.socket&&this.state.state==='connected')
-                .catch(error=>{
-                  this.trackFreeTrialGroupMessageExpiry({...message.key,remoteJid:jid})
-                  console.warn('[resgate grátis] Não foi possível remover a mensagem de flood; ela continuará na fila de 30 minutos.',
-                    error instanceof Error?error.message:'erro desconhecido')
-                })
-            }
+            const connected=()=>sock===this.socket&&this.state.state==='connected'&&!this.state.paused
+            void retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:{...message.key,remoteJid:jid}}),true),
+              ()=>sock===this.socket&&this.state.state==='connected')
+              .catch(error=>{
+                this.trackFreeTrialGroupMessageExpiry({...message.key,remoteJid:jid})
+                console.warn('[resgate grátis] Não foi possível remover a mensagem de flood; ela continuará na fila de 30 minutos.',
+                  error instanceof Error?error.message:'erro desconhecido')
+              })
             void this.banFreeTrialParticipant(sock,jid,participant,'flood')
               .catch(()=>console.warn('[resgate grátis] Falha ao bloquear um participante por flood.'))
             continue

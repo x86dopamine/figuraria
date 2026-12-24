@@ -497,8 +497,12 @@ export class LocalWhatsApp {
             await this.sendWhileConnected(sock,async()=>{
               console.info('[som] Enviando resposta pelo WhatsApp.',{address:target.endsWith('@lid')?'lid':'phone'})
               if(text.startsWith('Digite um tempo')){
-                await sock.getUSyncDevices([target],false,false)
-                console.info('[som] Aparelhos do destinatário atualizados.')
+                try{
+                  const devices=await sock.getUSyncDevices([target],false,false)
+                  console.info('[som] Aparelhos do destinatário atualizados.',{count:devices.length})
+                }catch{
+                  console.warn('[som] Não foi possível atualizar os aparelhos. Enviando pelo endereço conhecido.')
+                }
               }
               await sock.relayMessage(target,message.message!,{messageId})
               console.info('[som] Resposta transmitida ao WhatsApp.')

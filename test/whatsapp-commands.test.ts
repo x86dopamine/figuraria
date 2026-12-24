@@ -207,13 +207,14 @@ for(const command of ['som','animada']){
   test(command+' informa o limite VIP e ignora números sem acesso',async()=>{
     for(const unlimited of [false,true]){
       const f=fixture(unlimited),media=video('duration',own)
+      media.key.fromMe=false
       media.message.videoMessage.caption='.'+command
-      await f.commands.handle(media,own,phone,true,[own])
+      await f.commands.handle(media,own,phone,true,[])
       if(!unlimited){assert.equal(f.texts.length,0);assert.equal(f.sends.length,0);continue}
       assert.match(f.texts[0],/1 a 20 segundos/)
-      await f.commands.handle(msg('too-long','21'),own,phone,true,[own])
+      await f.commands.handle(msg('too-long','21',false),own,phone,true,[])
       assert.equal(f.conversions.length,0)
-      await f.commands.handle(msg('valid','20'),own,phone,true,[own])
+      await f.commands.handle(msg('valid','20',false),own,phone,true,[])
       assert.equal(f.sends[0].seconds,20)
     }
   })

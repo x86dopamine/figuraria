@@ -366,6 +366,7 @@ export class LocalWhatsApp {
   private groupMessageExpiryTimer?:ReturnType<typeof setInterval>
   private groupMessageExpiryRunning=false
   private groupMessageExpiryLastWarning=0
+  private groupDeleteMetadata=new Map<string,{expiresAt:number,promise:Promise<any>}>()
   private groupStickerTasks=new Map<string,Promise<void>>()
   private pendingGroupRedemptions=new Set<string>()
   private freeTrialModerationTails=new Map<string,Promise<void>>()
@@ -554,6 +555,40 @@ export class LocalWhatsApp {
     }
     return ''
   }
+  private async resolveGroupMessageDeleteKey(sock:Socket,key:GroupMessageKey,jid:string):Promise<GroupMessageKey>{
+    const deleteKey={...key,remoteJid:jid}
+    const addresses=[key.participant,key.participantAlt].filter((value):value is string=>typeof value==='string'&&Boolean(value))
+    if(!addresses.length)return deleteKey
+    let cached=this.groupDeleteMetadata.get(jid)
+    if(!cached||cached.expiresAt<=Date.now()){
+      const entry:{expiresAt:number,promise:Promise<any>}={expiresAt:Date.now()+60_000,promise:Promise.resolve(undefined)}
+      entry.promise=this.sendWhileConnected(sock,()=>sock.groupMetadata(jid),true,'background')
+        .catch(error=>{
+          if(this.groupDeleteMetadata.get(jid)===entry)this.groupDeleteMetadata.delete(jid)
+          throw error
+        })
+      this.groupDeleteMetadata.set(jid,entry)
+      cached=entry
+    }
+    let metadata:any
+    try{metadata=await cached.promise}catch{return deleteKey}
+    if(sock!==this.socket||!Array.isArray(metadata?.participants))return deleteKey
+    const normalizedAddresses=new Set(addresses.map(jidNormalizedUser))
+    const member=metadata.participants.find((candidate:any)=>
+      [candidate.id,candidate.lid,candidate.phoneNumber].some((value:any)=>
+        typeof value==='string'&&normalizedAddresses.has(jidNormalizedUser(value))))
+    if(!member)return deleteKey
+    const mode=String(metadata.addressingMode||'lid').toLowerCase()
+    const known=[member.id,member.lid,member.phoneNumber,...addresses].filter((value:any)=>typeof value==='string')
+    const lid=known.find((value:string)=>value.endsWith('@lid'))
+    const phone=known.find((value:string)=>value.endsWith('@s.whatsapp.net'))
+    const primary=mode==='pn'?phone:lid
+    const alternate=mode==='pn'?lid:phone
+    const result:GroupMessageKey={...deleteKey,participant:primary||key.participant||key.participantAlt||member.id}
+    if(alternate)result.participantAlt=alternate
+    else delete result.participantAlt
+    return result
+  }
   async deleteExpiredGroupMessage(key:GroupMessageKey):Promise<boolean>{
     const sock=this.socket,jid=this.freeTrialGroupJid
     if(!sock||this.state.state!=='connected'||!jid)
@@ -563,12 +598,13 @@ export class LocalWhatsApp {
     return true
   }
   private async sendGroupDeletion(sock:Socket,jid:string,key:GroupMessageKey,priority:'normal'|'background'='normal'){
+    const deleteKey=await this.resolveGroupMessageDeleteKey(sock,key,jid)
     const messageId=generateMessageIDV2(sock.user?.id)
     let ack:ReturnType<typeof waitForGroupDeliveryAck>|undefined
     try{
       await this.sendWhileConnected(sock,()=>{
         ack=waitForGroupDeliveryAck(sock.ws,jid,messageId,8_000)
-        return sock.sendMessage(jid,{delete:key},{messageId})
+        return sock.sendMessage(jid,{delete:deleteKey},{messageId})
       },true,priority)
       await ack!.result
     }finally{ack?.cancel()}
@@ -1591,6 +1627,7 @@ export class LocalWhatsApp {
     const sock=makeWASocket({auth:state,logger,browser:Browsers.ubuntu('Chrome'),markOnlineOnConnect:false,
       syncFullHistory:false,shouldSyncHistoryMessage:()=>false,generateHighQualityLinkPreview:false,
       getMessage:async()=>undefined,connectTimeoutMs:25_000,defaultQueryTimeoutMs:25_000})
+    this.groupDeleteMetadata.clear()
     this.socket=sock;this.requested=false
     this.resetChannelMirrorSession()
     this.channelCache=undefined

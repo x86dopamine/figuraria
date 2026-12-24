@@ -13,7 +13,7 @@ import { createCipheriv, createHash, createHmac, randomBytes, timingSafeEqual } 
 import makeWASocket,{Browsers,DisconnectReason,useMultiFileAuthState,prepareWAMessageMedia,downloadMediaMessage,proto,
   generateMessageIDV2,generateWAMessageFromContent,getMediaKeys,normalizeMessageContent,jidNormalizedUser,getBinaryNodeChild,getBinaryNodeChildren} from 'baileys'
 import { LocalOrders,LocalOrderFlow,defaultPolicy,type Order,type OrderFile,type MessageRef } from './local-orders.ts'
-import { clearPostgresAuthState, createPostgresAuthState } from './local-whatsapp-auth.ts'
+import { clearPostgresAuthState, createPostgresAuthState, whatsappAuthRepository } from './local-whatsapp-auth.ts'
 import { clientAddress } from './client-address.ts'
 import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.ts'
 import {animatedStickerMaxBytes,bindStickerAudio,checkStickerDeliverySize,prepareSoundStickerImage,soundStickerMaxBytes,type MediaOutput} from './media.ts'
@@ -385,7 +385,9 @@ export class LocalWhatsApp {
   private mirrorRefresh?:ReturnType<typeof setInterval>
   private mirrorQueue:Promise<void>=Promise.resolve()
   private mirrorFailureLogs=new Map<string,{startedAt:number,count:number}>()
-  constructor(directory:string){
+  readonly slot?:1|2
+  constructor(directory:string,slot?:1|2){
+    this.slot=slot
     this.directory=directory
     this.orders=new LocalOrders(join(directory,'orders.sqlite'))
     const settings=this.orders.settings()
@@ -898,6 +900,7 @@ export class LocalWhatsApp {
     }
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){
+    if(this.slot===1)return
     const participant=String(message?.key?.participant||(message?.key?.fromMe?sock.user?.id||'':''))
     const key=jid+'\\0'+participant
     const previous=this.groupStickerTasks.get(key)||Promise.resolve()
@@ -1031,7 +1034,9 @@ export class LocalWhatsApp {
       return send()
     },priority)
   }
-  ready(){return this.state.state==='connected'&&!this.state.paused&&this.orders.today()<this.flow.policy.daily}
+  outboundConnected(){return this.state.state==='connected'&&!this.state.paused}
+  groupDeliveryConnected(){return this.outboundConnected()&&Boolean(this.freeTrialGroupJid)}
+  ready(){return this.outboundConnected()&&this.orders.today()<this.flow.policy.daily}
   async setReplyDelay(value:unknown){
     if(remoteAdminEnabled())await saveRemoteReplyDelay(value)
     else{
@@ -1050,7 +1055,7 @@ export class LocalWhatsApp {
   configure(paused:boolean,archive:boolean){
     this.orders.setSettings(paused,archive);this.state.paused=paused;this.flow.policy.archive=archive
     if(paused){this.resetChannelMirrorSession()}
-    else if(this.socket)this.startChannelMirror(this.socket).catch(error=>console.warn(`[espelhamento] Não foi possível retomar a sincronização: ${describeChannelError(error)}`))
+    else if(this.socket&&!this.slot)this.startChannelMirror(this.socket).catch(error=>console.warn(`[espelhamento] Não foi possível retomar a sincronização: ${describeChannelError(error)}`))
   }
   create(outputs:OrderFile[],duration:number,freeDelivery?:{code:string,reservationId:string}){
     if(!this.ready()||!this.state.phone)throw Error('Entrega temporariamente indisponível. Tente novamente em instantes.')
@@ -1510,15 +1515,20 @@ export class LocalWhatsApp {
     const auth=await this.loadAuthState()
     if(auth.state.creds.registered){this.stopped=false;await this.open(auth)}
   }
+  usesPhone(phone:string){
+    return hasCommandUnlimitedAccess(phone,[this.state.phone,this.number].filter(Boolean))
+  }
   async connect(phone:string){
     if(!/^[1-9]\d{7,14}$/.test(phone))throw Error('Informe DDI, DDD e número, somente dígitos.')
+    const other=this.slot===1?service:this.slot===2?groupService:undefined
+    if(other?.usesPhone(phone))throw Error('Este número já está no outro slot. Use um número diferente.')
     if(['connected','connecting','pairing'].includes(this.state.state))throw Error('Aguarde ou desconecte a conexão atual.')
     this.number=phone;this.stopped=false;this.reconnects=0
     await this.open()
   }
   private async loadAuthState():Promise<AuthState>{
     if(process.env.LOCAL_WHATSAPP_REMOTE_ADMIN==='true')
-      return createPostgresAuthState(process.env.LOCAL_WHATSAPP_ADMIN_SECRET||'')
+      return createPostgresAuthState(process.env.LOCAL_WHATSAPP_ADMIN_SECRET||'',whatsappAuthRepository(this.slot??2))
     return useMultiFileAuthState(join(this.directory,'auth'))
   }
   private async open(initial?:AuthState){
@@ -1557,9 +1567,12 @@ export class LocalWhatsApp {
         clearTimeout(this.deadline);this.reconnects=0
         const phone=jidNormalizedUser(sock.user!.id).split('@')[0]
         this.state={...this.state,state:'connected',phone,code:'',message:'Número do serviço conectado. Pedidos válidos serão atendidos.'}
-        void this.startChannelMirror(sock).catch(error=>console.warn(`[espelhamento] Não foi possível iniciar a sincronização dos canais: ${describeChannelError(error)}`))
-        void this.initializeManualStickerChannel(sock)
-        void this.initializeFreeTrialGroup(sock).catch(()=>console.warn('[resgate grátis] Não foi possível acessar o grupo de resgate. Confira o convite e a participação do bot.'))
+        console.info('[whatsapp] Slot conectado.',{slot:this.slot??2})
+        if(!this.slot){
+          void this.startChannelMirror(sock).catch(error=>console.warn(`[espelhamento] Não foi possível iniciar a sincronização dos canais: ${describeChannelError(error)}`))
+          void this.initializeManualStickerChannel(sock)
+        }
+        if(this.slot!==2)void this.initializeFreeTrialGroup(sock).catch(()=>console.warn('[resgate grátis] Não foi possível acessar o grupo de resgate. Confira o convite e a participação do bot.'))
       }
       if(update.connection==='close'){
         recordWhatsAppHealth('disconnected')
@@ -1588,6 +1601,9 @@ export class LocalWhatsApp {
       for(const message of event.messages){
         const jid=message.key.remoteJid
         if(!jid||!message.key.id)continue
+        const groupChat=jid.endsWith('@g.us')
+        if(this.slot===1&&!groupChat)continue
+        if(this.slot===2&&!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid'))continue
         // Baileys participant joins and leaves arrive as group notification stubs, not user messages.
         if(jid.endsWith('@g.us')&&isWhatsAppGroupSystemEvent(message))continue
         const content=normalizeMessageContent(message.message)
@@ -1638,7 +1654,7 @@ export class LocalWhatsApp {
         }
         // A link sent by the connected account targets the conversation where it was sent.
         // Accept fresh linked-device append events as well as notify events.
-        if(message.key.fromMe&&!this.stickerCommands.isOutgoing(message.key.id)){
+        if(!this.slot&&message.key.fromMe&&!this.stickerCommands.isOutgoing(message.key.id)){
           const ownUrl=ownTikTokRequest({...message,message:content},event.type,ownCommandsSince)
           if(ownUrl&&this.claimTikTokRequest(jid,message.key.id)){
             void this.senderPhone(...stickerCommandAuthorJids(message,self)).then(phone=>this.handleTikTokLink(sock,jid,phone,ownUrl,true))
@@ -1726,13 +1742,13 @@ export class LocalWhatsApp {
           sentAt>=ownCommandsSince-5_000&&sentAt<=Date.now()+300_000
         const firstContact=privateIncoming
           ?this.senderPhone(jid,message.key.remoteJidAlt||'').then(async phone=>{
-            if(phone&&!getSomOnly())void this.queueFirstContactWelcome(sock,jid,phone)
+            if(!this.slot&&phone&&!getSomOnly())void this.queueFirstContactWelcome(sock,jid,phone)
             return phone
           })
           :undefined
         const incomingText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||content?.videoMessage?.caption||''
         const tiktokUrl=findTikTokUrl(String(incomingText))
-        if(tiktokUrl&&privateIncoming){
+        if(!this.slot&&tiktokUrl&&privateIncoming){
           if(this.claimTikTokRequest(jid,message.key.id)){
             void (firstContact||this.senderPhone(jid,message.key.remoteJidAlt||'')).then(phone=>this.handleTikTokLink(sock,jid,phone,tiktokUrl))
               .catch(error=>console.warn('[TikTok] Não foi possível identificar o remetente do link:',error instanceof Error?error.message:'erro desconhecido'))
@@ -1788,16 +1804,25 @@ export class LocalWhatsApp {
     try{if(sock&&this.state.state==='connected')await sock.logout();else sock?.end(undefined)}catch{}
     const auth=join(this.directory,'auth')
     if(process.env.LOCAL_WHATSAPP_REMOTE_ADMIN==='true'){
-      await clearPostgresAuthState()
+      await clearPostgresAuthState(whatsappAuthRepository(this.slot??2))
     }else{
       // Auth helper creates flat JSON files; avoid recursive deletion or following directory entries.
       for(const file of await readdir(auth).catch(()=>[]))if(/^[^\/\\]+\.json$/.test(file))await unlink(join(auth,file)).catch(()=>{})
     }
+    this.number=''
     this.state={state:'disconnected',message:'Número desconectado; chaves locais apagadas. Confira os aparelhos conectados no WhatsApp.',phone:'',code:'',paused:false}
   }
 }
 
 let service:LocalWhatsApp|undefined
+let groupService:LocalWhatsApp|undefined
+const offlineWhatsAppState:State={state:'disconnected',message:'WhatsApp ainda não iniciou neste servidor.',code:'',phone:'',paused:false}
+
+function selectConnectionSlot(value:unknown,privateBot:OperatorBot|undefined,groupBot:OperatorBot|undefined){
+  if(value===undefined||value===2)return privateBot
+  if(value===1)return groupBot
+  throw Error('Escolha o slot 1 ou 2.')
+}
 function startGroupTrialPrewarmListener(bot:LocalWhatsApp){
   if(!process.env.DATABASE_URL)return()=>undefined
   let stopped=false,client:PoolClient|undefined,retryTimer:ReturnType<typeof setTimeout>|undefined
@@ -1842,6 +1867,7 @@ function startGroupTrialPrewarmListener(bot:LocalWhatsApp){
   }
 }
 export const localWhatsApp=()=>service
+export const groupWhatsApp=()=>groupService
 export const localWhatsAppEnabled=()=>process.env.LOCAL_WHATSAPP_ENABLED==='true'
 const remoteAdminEnabled=()=>process.env.LOCAL_WHATSAPP_REMOTE_ADMIN==='true'
 
@@ -1854,29 +1880,38 @@ export async function startLocalWhatsApp(){
   const directory=resolve(process.env.LOCAL_WHATSAPP_DATA_DIR||'.local-whatsapp')
   await mkdir(directory,{recursive:true,mode:0o700})
   if(remoteAdminEnabled())await loadRemoteReplyDelay()
-  service=new LocalWhatsApp(directory)
+  const groupDirectory=join(directory,'group')
+  await mkdir(groupDirectory,{recursive:true,mode:0o700})
+  const privateBot=new LocalWhatsApp(directory,2)
+  const groupBot=new LocalWhatsApp(groupDirectory,1)
+  service=privateBot
+  groupService=groupBot
+  groupBot.configure(privateBot.state.paused,privateBot.flow.policy.archive)
   if(!remoteAdminEnabled()){
     const adminPort=Number(process.env.LOCAL_WHATSAPP_ADMIN_PORT||3002)
     if(!Number.isInteger(adminPort)||adminPort<1024||adminPort>65535)throw Error('Porta do painel local inválida.')
     const session=randomBytes(32).toString('hex')
     const admin=createServer({requestTimeout:15_000},async(req,res)=>{
-      try{await adminRoute(req,res,service!,session,adminPort)}catch{
+      try{await adminRoute(req,res,privateBot,groupBot,session,adminPort)}catch{
         if(!res.headersSent)json(res,503,{error:'Não foi possível atender a solicitação local.'});else res.end()
       }
     })
     await new Promise<void>((resolve,reject)=>{admin.once('error',reject);admin.listen(adminPort,'127.0.0.1',resolve)})
     console.log(`Painel privado da Figuraria: http://127.0.0.1:${adminPort}/`)
   }
-  const cleanup=setInterval(()=>service?.orders.purge(),60_000);cleanup.unref()
-  try{await service.restore()}catch{
-    service.state={...service.state,state:'error',message:'Não foi possível restaurar a sessão salva. Confira o segredo do painel e o banco de dados.',code:''}
-    console.error('Falha ao restaurar a sessão WhatsApp persistida.')
-  }
-  if(remoteAdminEnabled())startGroupTrialPrewarmListener(service)
+  const cleanup=setInterval(()=>{privateBot.orders.purge();groupBot.orders.purge()},60_000)
+  cleanup.unref()
+  await Promise.all([privateBot,groupBot].map(async bot=>{
+    try{await bot.restore()}catch{
+      bot.state={...bot.state,state:'error',message:'Não foi possível restaurar a sessão salva. Confira o segredo do painel e o banco de dados.',code:''}
+      console.error('Falha ao restaurar a sessão WhatsApp persistida.',{slot:bot.slot})
+    }
+  }))
+  if(remoteAdminEnabled())startGroupTrialPrewarmListener(groupBot)
 }
 
 function json(res:ServerResponse,status:number,value:unknown){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value))}
-async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsApp,session:string,port:number){
+async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsApp,groupBot:LocalWhatsApp,session:string,port:number){
   const host=req.headers.host
   if(![`127.0.0.1:${port}`,`localhost:${port}`].includes(host||'')||req.headers['sec-fetch-site']==='cross-site'){
     json(res,403,{error:'Painel disponível apenas neste computador.'});return
@@ -1896,7 +1931,7 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
   const cookie=/(?:^|;\s*)figuraria_admin=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1]||''
   if(cookie.length!==session.length||!timingSafeEqual(Buffer.from(cookie),Buffer.from(session))){json(res,401,{error:'Abra o painel local para iniciar uma sessão.'});return}
   if(req.method==='GET'&&path==='/api/status'){
-    json(res,200,{...bot.state,somOnly:getSomOnly(),replyDelaySeconds:getAutomaticReplyDelayMs()/1000,archive:bot.flow.policy.archive,today:bot.orders.today(),daily:bot.flow.policy.daily,
+    json(res,200,{...bot.state,slots:{1:groupBot.state,2:bot.state},somOnly:getSomOnly(),replyDelaySeconds:getAutomaticReplyDelayMs()/1000,archive:bot.flow.policy.archive,today:bot.orders.today(),daily:bot.flow.policy.daily,
       perFiveMinutes:bot.flow.policy.perFiveMinutes,orders:bot.orders.list(),commandPhones:await bot.getCommandPhones()});return
   }
   if(req.method!=='POST'||req.headers.origin!==`http://${host}`||req.headers['content-type']!=='application/json'){
@@ -1910,8 +1945,11 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
     if(path==='/api/free-credit/renew'){
       json(res,200,{ok:true,state:await renewGroupFreeTrial(body?.phone)});return
     }
-    if(path==='/api/connect')await bot.connect(String(body.phone||'').replace(/\D/g,''))
-    else if(path==='/api/disconnect')await bot.disconnect()
+    if(path==='/api/connect'||path==='/api/disconnect'){
+      const selected=selectConnectionSlot(body.slot,bot,groupBot)!
+      if(path==='/api/connect')await selected.connect(String(body.phone||'').replace(/\D/g,''))
+      else await selected.disconnect()
+    }
     else if(path==='/api/command-phones')await bot.setCommandPhones(body.phones)
     else if(path==='/api/reply-delay'){
       await bot.setReplyDelay(body?.seconds)
@@ -1921,6 +1959,7 @@ async function adminRoute(req:IncomingMessage,res:ServerResponse,bot:LocalWhatsA
     else if(path==='/api/settings'){
       if(typeof body.paused!=='boolean'||typeof body.archive!=='boolean')throw Error('Confira as opções do painel.')
       bot.configure(body.paused,body.archive)
+      groupBot.configure(body.paused,body.archive)
     }else{json(res,404,{error:'Página não encontrada.'});return}
     json(res,200,{ok:true})
   }catch(error){json(res,400,{error:error instanceof Error?error.message:'Solicitação recusada.'})}
@@ -1939,7 +1978,7 @@ type LoginAttempt={start:number,count:number}
 const operatorFile=(name:string)=>new URL('../operator/'+name,import.meta.url)
 
 export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSecret:()=>string,getStore:()=>OperatorCaktoStore=()=>caktoStore() as any,
-  getCommandPhones:()=>Promise<string[]>=listCommandPhones){
+  getCommandPhones:()=>Promise<string[]>=listCommandPhones,getGroupBot:()=>OperatorBot|undefined=()=>undefined){
   const sessions=new Map<string,number>(),attempts=new Map<string,LoginAttempt>()
   const maxAttempts=5,windowMs=15*60_000,sessionMs=12*60*60_000
   return async function remoteOperatorRoute(req:IncomingMessage,res:ServerResponse,url:URL){
@@ -2001,7 +2040,7 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
     }
     if(!authenticated){json(res,401,{error:'Entre no painel do operador.'});return true}
     if(path==='/operator/api/status'&&req.method==='GET'){
-      const bot=getBot()
+      const bot=getBot(),groupBot=getGroupBot()
       let delivery:any[]=[],channelPosts={queued:0,attempted:0,published:0,uncertain:0,interrupted:0}
       let channelPublishing:ChannelPublishingStatus={canPublish:false,canAttempt:false,role:'UNKNOWN',state:'disconnected'}
       try{delivery=await getStore().deliverySummary()}catch{}
@@ -2009,7 +2048,7 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
       try{health=await whatsappHealthSummary()}catch{}
       try{channelPosts=await getStore().channelPostSummary()}catch{}
       try{if(bot)channelPublishing=await bot.channelStatus()}catch{channelPublishing={canPublish:false,canAttempt:false,role:'UNKNOWN',state:'unavailable'}}
-      json(res,200,{...(bot?.state||{state:'disconnected',message:'WhatsApp ainda não iniciou neste servidor.',code:'',phone:'',paused:false}),
+      json(res,200,{...(bot?.state||offlineWhatsAppState),slots:{1:groupBot?.state||offlineWhatsAppState,2:bot?.state||offlineWhatsAppState},
         somOnly:getSomOnly(),replyDelaySeconds:getAutomaticReplyDelayMs()/1000,
         archive:bot?.flow.policy.archive??true,today:bot?.orders.today()??0,daily:bot?.flow.policy.daily??0,
         perFiveMinutes:bot?.flow.policy.perFiveMinutes??0,orders:bot?.orders.list()??[],commandPhones:await getCommandPhones(),
@@ -2055,7 +2094,9 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
           setWalletCookie(req,res,result.code)
           json(res,200,{ok:true,simulated:true,...result});return true
         }
-        const bot=getBot();if(!bot){json(res,503,{error:'WhatsApp ainda não iniciou neste servidor.'});return true}
+        const connectionRequest=path==='/operator/api/connect'||path==='/operator/api/disconnect'
+        const bot=connectionRequest?selectConnectionSlot(data?.slot,getBot(),getGroupBot()):getBot()
+        if(!bot){json(res,503,{error:'WhatsApp ainda não iniciou neste servidor.'});return true}
         if(path==='/operator/api/reply-delay'){
           await bot.setReplyDelay(data?.seconds)
           json(res,200,{ok:true,replyDelaySeconds:getAutomaticReplyDelayMs()/1000});return true
@@ -2066,6 +2107,7 @@ export function createRemoteOperatorRoute(getBot:()=>OperatorBot|undefined,getSe
         else if(path==='/operator/api/settings'){
           if(typeof data?.paused!=='boolean'||typeof data?.archive!=='boolean')throw Error('Confira as opções do painel.')
           bot.configure(data.paused,data.archive)
+          getGroupBot()?.configure(data.paused,data.archive)
         }else{json(res,404,{error:'Página não encontrada.'});return true}
         json(res,200,{ok:true})
       }catch(error){json(res,400,{error:error instanceof Error?error.message:'Solicitação recusada.'})}
@@ -2087,7 +2129,7 @@ async function readAdminJson(req:IncomingMessage){
   }catch{return null}
 }
 
-const remoteOperatorRoute=createRemoteOperatorRoute(()=>service,()=>process.env.LOCAL_WHATSAPP_ADMIN_SECRET||'')
+const remoteOperatorRoute=createRemoteOperatorRoute(localWhatsApp,()=>process.env.LOCAL_WHATSAPP_ADMIN_SECRET||'',undefined,listCommandPhones,groupWhatsApp)
 export async function operatorRoute(req:IncomingMessage,res:ServerResponse,url:URL){
   if(process.env.LOCAL_WHATSAPP_REMOTE_ADMIN!=='true')return false
   return remoteOperatorRoute(req,res,url)

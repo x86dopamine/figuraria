@@ -14,30 +14,29 @@ test('mensagens de resgate não incluem convite direto e cartão de planos mant�
 })
 
 
-test('aviso de figurinha grátis no grupo usa dois checkouts e um botão de indicação',()=>{
+test('aviso de figurinha grátis no grupo usa apenas os dois botões dos planos',()=>{
   const message=freeVipInteractiveNotice(true,'','a'.repeat(32)) as any
   const interactive=message.interactiveMessage
   assert.match(interactive.body.text,/Sua figurinha grátis foi entregue/)
-  assert.equal(interactive.nativeFlowMessage.buttons.length,3)
+  assert.equal(interactive.nativeFlowMessage.buttons.length,2)
   const buttons=interactive.nativeFlowMessage.buttons.map((button:any)=>({name:button.name,...JSON.parse(button.buttonParamsJson)}))
   assert.equal(buttons[0].name,'cta_url')
   assert.equal(buttons[0].display_text,'Quero criar figurinhas ilimitadas')
   assert.match(buttons[0].url,/convite\/[a-f0-9]{32}\?plano=vip_lifetime/)
   assert.equal(buttons[1].name,'cta_url')
   assert.match(buttons[1].url,/convite\/[a-f0-9]{32}\?plano=pack_10/)
-  assert.deepEqual({name:buttons[2].name,id:buttons[2].id,display_text:buttons[2].display_text},{name:'quick_reply',id:'.indicar',display_text:'Link de indicação'})
+  assert.equal(buttons[1].display_text,'Pacote criar 10 figurinhas')
 })
 
 
 
-test('aviso de crédito usado oferece convite e mantém os botões dos planos',()=>{
+test('aviso de crédito usado explica a indicação e exibe apenas os botões dos planos',()=>{
   const message=freeVipInteractiveNotice(false,'b'.repeat(32)) as any
   const interactive=message.interactiveMessage
   assert.match(interactive.body.text,/Seu crédito grátis já foi usado/)
   assert.match(interactive.body.text,/A cada 2 amigos/)
   const buttons=interactive.nativeFlowMessage.buttons.map((button:any)=>({name:button.name,...JSON.parse(button.buttonParamsJson)}))
-  assert.equal(buttons.length,3)
-  assert.equal(buttons[0].name,'cta_url')
-  assert.match(buttons[0].url,/convite\/[a-f0-9]{32}$/)
-  assert.deepEqual(buttons.map((button:any)=>button.display_text),['Compartilhar link','Quero criar figurinhas ilimitadas','Pacote criar 10 figurinhas'])
+  assert.deepEqual(buttons.map((button:any)=>button.name),['cta_url','cta_url'])
+  for(const button of buttons)assert.equal(new URL(button.url).hostname,'pay.cakto.com.br')
+  assert.deepEqual(buttons.map((button:any)=>button.display_text),['Quero criar figurinhas ilimitadas','Pacote criar 10 figurinhas'])
 })

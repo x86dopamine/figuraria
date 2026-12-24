@@ -179,8 +179,10 @@ test('self-chat quoted own media retains its fromMe key for download',async()=>{
   const f=fixture()
   const message={key:{id:'quoted',fromMe:true,remoteJid:own},message:{extendedTextMessage:{text:'.som',contextInfo:{stanzaId:'original',quotedMessage:{videoMessage:{mimetype:'video/mp4',fileLength:5}}}}},messageTimestamp:stamp()}
   await f.commands.handle(message,own,phone,true,[own])
+  assert.match(f.texts[0],/Digite um tempo/)
+  assert.equal(f.downloads.length,0)
+  await f.commands.handle(msg('quoted-duration','5'),own,phone,true,[own])
   assert.equal(f.downloads[0].key.fromMe,true);assert.equal(f.downloads[0].key.id,'original')
-  await f.commands.handle(msg('cancel','.cancelar'),own,phone,true,[own])
 })
 
 

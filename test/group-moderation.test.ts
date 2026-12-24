@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {FreeTrialModerationState,freeTrialModerationFloodLimit,freeTrialModerationFloodWindowMs,freeTrialModerationStrikeWindowMs,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,isWhatsAppGroupSystemEvent} from '../src/group-moderation.ts'
+import {FreeTrialModerationState,freeTrialModerationFloodLimit,freeTrialModerationFloodWindowMs,freeTrialModerationStrikeWindowMs,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,isWhatsAppGroupSystemEvent,classifyGroupMessage} from '../src/group-moderation.ts'
 
 test('ignora eventos de entrada e saída sem ignorar mensagens comuns',()=>{
   assert.equal(isWhatsAppGroupSystemEvent({messageStubType:27,messageStubParameters:['user joined']}),true)
@@ -12,6 +12,32 @@ test('ignora eventos de entrada e saída sem ignorar mensagens comuns',()=>{
   assert.equal(isWhatsAppGroupSystemEvent({message:{conversation:'olá'}}),false)
   assert.equal(isWhatsAppGroupSystemEvent({message:{conversation:'mensagem paralela'}}),false)
   assert.equal(isWhatsAppGroupSystemEvent(null),false)
+})
+
+test('reconhece figurinhas comuns e com som mesmo com metadados de controle',()=>{
+  const sticker={stickerMessage:{audioMessage:{seconds:7}}}
+  const soundSticker={audioStickerMessage:{message:sticker}}
+  const protocolMessage={type:0}
+
+  assert.equal(classifyGroupMessage({message:{stickerMessage:{}}},{stickerMessage:{}}),'sticker')
+  assert.equal(classifyGroupMessage({message:soundSticker},soundSticker),'sticker')
+  assert.equal(classifyGroupMessage({message:{...soundSticker,protocolMessage}}, {protocolMessage}),'sticker')
+  assert.equal(classifyGroupMessage({
+    messageStubType:2,
+    message:{ephemeralMessage:{message:{associatedChildMessage:{message:soundSticker}}}},
+  },undefined),'sticker')
+})
+
+test('não confunde avisos do WhatsApp ou figurinhas citadas com novos envios',()=>{
+  const quotedSticker={stickerMessage:{}}
+  const reaction={reactionMessage:{contextInfo:{quotedMessage:quotedSticker}}}
+  assert.equal(classifyGroupMessage({messageStubType:27},undefined),'control')
+  assert.equal(classifyGroupMessage({messageStubType:32},undefined),'control')
+  assert.equal(classifyGroupMessage({messageStubType:2},undefined),'control')
+  assert.equal(classifyGroupMessage({message:{protocolMessage:{type:0}}},{protocolMessage:{type:0}}),'control')
+  assert.equal(classifyGroupMessage({message:reaction},reaction),'control')
+  const request={extendedTextMessage:{text:'.indicar',contextInfo:{quotedMessage:quotedSticker}}}
+  assert.equal(classifyGroupMessage({message:request},request),'message')
 })
 
 test('detecta flood por participante sem contar eventos duplicados',()=>{

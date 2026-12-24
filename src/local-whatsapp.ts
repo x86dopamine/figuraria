@@ -1,7 +1,7 @@
 import {setTimeout as waitForGroupDelivery} from 'node:timers/promises'
 import {retryGroupDelivery,waitForGroupDeliveryAck} from './group-delivery-retry.ts'
 import {scheduleGroupMessageExpiry,claimExpiredGroupMessageExpirations,completeGroupMessageExpiry,retryGroupMessageExpiry,discardStalledGroupMessageExpirations,isFreshGroupCleanupEvent,type GroupMessageKey} from './group-message-expiry.ts'
-import {FreeTrialModerationState,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,isWhatsAppGroupSystemEvent,isGroupControlContent,registerFreeTrialOffTopicStrike} from './group-moderation.ts'
+import {FreeTrialModerationState,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,classifyGroupMessage,isGroupControlContent,registerFreeTrialOffTopicStrike} from './group-moderation.ts'
 import {freeTrialGroupInvite,normalizeGroupTrialCode,isAllowedFreeTrialGroupMessage,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
 import {freeVipInteractiveNotice} from './free-vip-notice.ts'
 import {planWelcomeNotice} from './free-vip-notice.ts'
@@ -95,10 +95,9 @@ function decodeAudioStickerWire(input:Uint8Array|Buffer):any{
     const stickerBytes=wireBytesField(innerMessage,26)
     if(!stickerBytes)return undefined
     const audioBytes=wireBytesField(stickerBytes,26)
-    if(!audioBytes)return undefined
     const codecs=proto as any
     const stickerMessage=channelProtoJSON(codecs.Message.StickerMessage.decode(stickerBytes))
-    stickerMessage.audioMessage=channelProtoJSON(codecs.Message.AudioMessage.decode(audioBytes))
+    if(audioBytes)stickerMessage.audioMessage=channelProtoJSON(codecs.Message.AudioMessage.decode(audioBytes))
     return {message:{stickerMessage}}
   }catch{return undefined}
 }
@@ -1635,19 +1634,19 @@ export class LocalWhatsApp {
         const groupChat=jid.endsWith('@g.us')
         if(this.slot===1&&!groupChat)continue
         if(this.slot===2&&!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid'))continue
-        // Baileys participant joins and leaves arrive as group notification stubs, not user messages.
-        if(jid.endsWith('@g.us')&&isWhatsAppGroupSystemEvent(message))continue
         const content=normalizeMessageContent(message.message)
-        if(groupChat&&isGroupControlContent(content))continue
+        const groupMessage=groupChat?classifyGroupMessage(message,content):undefined
+        if(groupMessage==='control')continue
         const nativeReply=content?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson
         let buttonReply=''
         if(typeof nativeReply==='string')try{const params=JSON.parse(nativeReply);if(typeof params?.id==='string')buttonReply=params.id}catch{}
-        const plainText=content?.conversation||content?.extendedTextMessage?.text||content?.buttonsResponseMessage?.selectedButtonId||content?.templateButtonReplyMessage?.selectedId||buttonReply||''
+        const plainText=groupMessage==='sticker'?'':(content?.conversation||content?.extendedTextMessage?.text||
+          content?.buttonsResponseMessage?.selectedButtonId||content?.templateButtonReplyMessage?.selectedId||buttonReply||'')
+        const groupText=groupMessage==='message'?(content?.conversation||content?.extendedTextMessage?.text||
+          content?.imageMessage?.caption||content?.videoMessage?.caption||content?.documentMessage?.caption||plainText):''
         if(this.state.paused){
           if(jid.endsWith('@g.us'))this.queueFreeTrialGroupMessageExpiry(sock,message,jid,plainText,content)
           if(jid===this.freeTrialGroupJid&&!message.key.fromMe){
-            const groupText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||
-              content?.videoMessage?.caption||content?.documentMessage?.caption||plainText
             if(!isAllowedFreeTrialGroupMessage(groupText,plainText.trim().toLowerCase()==='.indicar'))
               this.queueFreeTrialGroupModeration(sock,message,jid)
           }
@@ -1658,8 +1657,6 @@ export class LocalWhatsApp {
             typeof message.key.participantAlt==='string'?message.key.participantAlt:''
           if(participant&&this.freeTrialModerationState.recordGroupMessage(jid,participant,String(message.key.id))){
             this.queueFreeTrialGroupMessageExpiry(sock,message,jid,plainText,content)
-            const groupText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||
-              content?.videoMessage?.caption||content?.documentMessage?.caption||plainText
             if(!isAllowedFreeTrialGroupMessage(groupText,plainText.trim().toLowerCase()==='.indicar')){
               void this.sendGroupDeletion(sock,jid,{...message.key,remoteJid:jid,fromMe:false})
                 .catch(error=>{
@@ -1725,8 +1722,6 @@ export class LocalWhatsApp {
           continue
         }
         if(jid.endsWith('@g.us')){
-          const groupText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||
-            content?.videoMessage?.caption||content?.documentMessage?.caption||plainText
           this.queueFreeTrialGroupMessageExpiry(sock,message,jid,plainText,content)
           const freeCode=normalizeGroupTrialCode(groupText)
           const rawTime=message.messageTimestamp as any

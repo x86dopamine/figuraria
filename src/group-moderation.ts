@@ -10,15 +10,8 @@ export const freeTrialModerationFloodWindowMs=15_000
 
 export function isWhatsAppGroupSystemEvent(message:unknown){
   if(!message||typeof message!=='object')return false
-  const value=message as Record<string,unknown>
-  const stubType=value.messageStubType
-  if(stubType!==undefined&&stubType!==null)return true
-  const stubParameters=value.messageStubParameters
-  if(Array.isArray(stubParameters)&&stubParameters.length>0)return true
-  const content=value.message
-  if(!content||typeof content!=='object')return true
-  const fields=content as Record<string,unknown>
-  return fields.protocolMessage!==undefined||fields.senderKeyDistributionMessage!==undefined
+  const stubType=(message as Record<string,unknown>).messageStubType
+  return stubType!==undefined&&stubType!==null
 }
 
 export type FreeTrialModerationStrike={strikes:number,shouldBan:boolean}
@@ -76,19 +69,8 @@ export async function registerFreeTrialOffTopicStrike(groupJid:string,participan
 type FloodWindow={timestamps:number[],seen:Map<string,number>,banned:boolean}
 type OffTopicWindow={strikes:number,windowStarted:number}
 export class FreeTrialModerationState{
-  private handledOffTopicMessages=new Map<string,number>()
   private senders=new Map<string,FloodWindow>()
   private offTopic=new Map<string,OffTopicWindow>()
-  claimOffTopicMessage(groupJid:string,participantJid:string,messageId:string,now=Date.now()){
-    if(!groupJid.endsWith('@g.us')||!participantJid||!messageId||!Number.isFinite(now))return false
-    const cutoff=now-2*60_000
-    for(const [key,at] of this.handledOffTopicMessages)if(at<cutoff||now<at)this.handledOffTopicMessages.delete(key)
-    const key=groupJid+'\\0'+participantJid+'\\0'+messageId
-    if(this.handledOffTopicMessages.has(key))return false
-    if(this.handledOffTopicMessages.size>=10_000)this.handledOffTopicMessages.delete(this.handledOffTopicMessages.keys().next().value as string)
-    this.handledOffTopicMessages.set(key,now)
-    return true
-  }
   recordOffTopic(groupJid:string,participantJid:string,now=Date.now()){
     if(!groupJid.endsWith('@g.us')||!participantJid||!Number.isFinite(now))return 0
     const key=groupJid+'\\0'+participantJid

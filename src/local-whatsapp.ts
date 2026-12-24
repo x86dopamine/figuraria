@@ -1,6 +1,6 @@
 import {setTimeout as waitForGroupDelivery} from 'node:timers/promises'
 import {retryGroupDelivery,waitForGroupDeliveryAck} from './group-delivery-retry.ts'
-import {scheduleGroupMessageExpiry,claimExpiredGroupMessageExpirations,completeGroupMessageExpiry,retryGroupMessageExpiry} from './group-message-expiry.ts'
+import {scheduleGroupMessageExpiry,claimExpiredGroupMessageExpirations,completeGroupMessageExpiry,retryGroupMessageExpiry,type GroupMessageKey} from './group-message-expiry.ts'
 import {FreeTrialModerationState,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,isWhatsAppGroupSystemEvent,registerFreeTrialOffTopicStrike} from './group-moderation.ts'
 import {freeTrialGroupInvite,normalizeGroupTrialCode,isAllowedFreeTrialGroupMessage,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial,groupTrialInvite} from './group-free-trial.ts'
 import {freeVipInteractiveNotice} from './free-vip-notice.ts'
@@ -502,15 +502,26 @@ export class LocalWhatsApp {
     }
     return ''
   }
+  async deleteExpiredGroupMessage(key:GroupMessageKey):Promise<boolean>{
+    const sock=this.socket,jid=this.freeTrialGroupJid
+    if(!sock||this.state.state!=='connected'||!jid)
+      throw Error('A sessão do WhatsApp ou o grupo de resgate não está disponível.')
+    if(key.remoteJid!==jid)return false
+    await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:key}),true,'background')
+    return true
+  }
   private startGroupMessageExpiryWorker(){
     if(this.groupMessageExpiryTimer)return
+    const requestedInterval=Number(process.env.LOCAL_GROUP_MESSAGE_EXPIRY_POLL_MS||10_000)
+    const interval=Number.isInteger(requestedInterval)&&requestedInterval>=10_000&&requestedInterval<=600_000
+      ?requestedInterval:10_000
     this.groupMessageExpiryTimer=setInterval(()=>void this.expireGroupMessages().catch(()=>{
       const now=Date.now()
       if(now-this.groupMessageExpiryLastWarning>60_000){
         this.groupMessageExpiryLastWarning=now
         console.warn('[resgate grátis] Não foi possível consultar a fila de exclusão automática.')
       }
-    }),10_000)
+    }),interval)
     this.groupMessageExpiryTimer.unref?.()
     void this.expireGroupMessages().catch(()=>{})
   }

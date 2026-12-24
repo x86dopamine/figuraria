@@ -7,8 +7,8 @@ import {freeTrialPhoneHash} from './free-trial-store.ts'
 import {commandPhoneVariants} from './whatsapp-command-access.ts'
 import {issueReferralInvite,recordReferral} from './referrals.ts'
 
-export const freeTrialGroupUrl = 'https://chat.whatsapp.com/JBPZEf5eTdr4DKIV0HEsX3'
-export const freeTrialGroupInvite = 'JBPZEf5eTdr4DKIV0HEsX3'
+export const freeTrialGroupUrl = 'https://chat.whatsapp.com/HXtYKGa5vtU8nEnpFJdmCI?s=cl&p=i&iam=2'
+export const freeTrialGroupInvite = 'HXtYKGa5vtU8nEnpFJdmCI'
 type Output = {type:string,mime:string,filename:string,bytes:Buffer,duration?:number}
 type SavedOutput = Omit<Output,'bytes'> & {bytes:string}
 const hash = (value:string) => createHash('sha256').update(value).digest('hex')

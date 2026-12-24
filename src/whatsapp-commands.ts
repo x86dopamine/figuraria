@@ -7,7 +7,7 @@ type StickerCommand='estatica'|'animada'|'som'
 type ParsedStickerCommand=StickerCommand|'catalogo'|'cancelar'
 const catalogOwnerPhone='5584921769767'
 type GroupSomUse={phone:string,reservationId:string,paid?:boolean}
-type Pending={command:Exclude<StickerCommand,'estatica'>,media:CommandMedia,expires:number,timer:ReturnType<typeof setTimeout>,groupUse?:GroupSomUse}
+type Pending={command:Exclude<StickerCommand,'estatica'>,reference:Pick<RecentMedia,'envelope'|'media'>,expires:number,timer:ReturnType<typeof setTimeout>,groupUse?:GroupSomUse}
 type RecentMedia={envelope:any,media:CommandMedia,expires:number}
 type Dependencies={
   allowed(phone:string):Promise<boolean>
@@ -254,11 +254,12 @@ export class WhatsAppStickerCommands{
       if(this.pending.get(key)!==active)return true
       clearTimeout(active.timer);this.pending.delete(key)
       // Clamp the requested clip to WhatsApp's duration metadata when the source is shorter.
-      const clipDuration=active.media.duration&&active.media.duration>0?Math.min(duration,active.media.duration):duration
+      const sourceDuration=active.reference.media.duration
+      const clipDuration=sourceDuration&&sourceDuration>0?Math.min(duration,sourceDuration):duration
       // A number can become unlimited while its free request is waiting for a duration.
       const becameUnlimited=allowedNumber&&!paidPackage
       if(becameUnlimited)await this.releaseGroupSomUse(active.groupUse)
-      await this.execute(jid,active.command,active.media,clipDuration,becameUnlimited?undefined:active.groupUse,maxDuration,allowedNumber,phone)
+      await this.downloadAndExecute(jid,active.command,active.reference,clipDuration,becameUnlimited?undefined:active.groupUse,maxDuration,allowedNumber,phone)
       return true
     }
     if(!match)return false
@@ -288,16 +289,11 @@ export class WhatsAppStickerCommands{
         try{groupUse={phone,reservationId:await this.dependencies.reservePaid(phone),paid:true}}
         catch{await this.safeText(jid,'Seu pacote está sem créditos disponíveis ou há uma criação em andamento. Confira seu saldo no site da Figuraria.');return true}
       }
-      const media=await this.dependencies.download(reference.envelope,reference.media)
-      if(!media.bytes.length)throw Error('Arquivo vazio.')
-      if(media.bytes.length>maxInput)throw Error('O vídeo/foto precisa ter até 16 MiB.')
-      const pendingBytes=[...this.pending.values()].reduce((total,item)=>total+item.media.bytes.length,0)
-      if(this.queuedBytes+pendingBytes+media.bytes.length>48*1024*1024)throw Error('A fila de criação está cheia. Tente novamente em alguns instantes.')
       if(selected==='estatica'){
-        await this.execute(jid,selected,media,1,groupUse,10,allowedNumber,phone);return true
+        await this.downloadAndExecute(jid,selected,reference,1,groupUse,10,allowedNumber,phone);return true
       }
       if(this.pending.size>=8&&!this.pending.has(key))throw Error('Há muitas edições aguardando resposta. Tente novamente em alguns minutos.')
-      const pending:Pending={command:selected,media,groupUse,expires:Date.now()+120_000,timer:setTimeout(()=>{
+      const pending:Pending={command:selected,reference,groupUse,expires:Date.now()+120_000,timer:setTimeout(()=>{
         if(this.pending.get(key)===pending){
           this.pending.delete(key)
           void this.releaseGroupSomUse(pending.groupUse)
@@ -315,6 +311,21 @@ export class WhatsAppStickerCommands{
       this.dependencies.report(error)
       await this.safeText(jid,safeError(error),command==='som');return true
     }
+  }
+  private async downloadAndExecute(jid:string,command:StickerCommand,reference:Pending['reference'],seconds:number,groupUse:GroupSomUse|undefined,maxDuration:number,priority:boolean,phone:string){
+    let media:CommandMedia
+    try{
+      media=await this.dependencies.download(reference.envelope,reference.media)
+      if(!media.bytes.length)throw Error('Arquivo vazio.')
+      if(media.bytes.length>maxInput)throw Error('O vídeo/foto precisa ter até 16 MiB.')
+      if(this.queuedBytes+media.bytes.length>48*1024*1024)throw Error('A fila de criação está cheia. Tente novamente em alguns instantes.')
+    }catch(error){
+      await this.releaseGroupSomUse(groupUse)
+      this.dependencies.report(error)
+      await this.safeText(jid,safeError(error),command==='som')
+      return
+    }
+    await this.execute(jid,command,media,seconds,groupUse,maxDuration,priority,phone)
   }
   private async releaseGroupSomUse(use?:GroupSomUse){
     if(!use)return

@@ -436,9 +436,14 @@ export class LocalWhatsApp {
           const bytes=await downloadChannelMedia(sock,envelope,content,type,16*1024*1024)
           return {...media,bytes}
         }
-        const bytes=await downloadMediaMessage(envelope as any,'buffer',{},{
+        const signal=AbortSignal.timeout(15_000)
+        const timeout=new Promise<never>((_,reject)=>{
+          signal.addEventListener('abort',()=>reject(Error('O vídeo demorou muito tempo para baixar. Reenvie o arquivo e tente novamente.')),{once:true})
+        })
+        const download=downloadMediaMessage(envelope as any,'buffer',{options:{signal}},{
           logger,reuploadRequest:(value:any)=>sock.updateMediaMessage(value)
-        }) as Uint8Array
+        })
+        const bytes=await Promise.race([download,timeout])
         return {...media,bytes:Buffer.from(bytes)}
       },
       send:async(jid,outputs,seconds)=>{

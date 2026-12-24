@@ -385,7 +385,9 @@ export class LocalWhatsApp {
   private mirrorRefresh?:ReturnType<typeof setInterval>
   private mirrorQueue:Promise<void>=Promise.resolve()
   private mirrorFailureLogs=new Map<string,{startedAt:number,count:number}>()
-  constructor(directory:string,readonly slot?:1|2){
+  readonly slot?:1|2
+  constructor(directory:string,slot?:1|2){
+    this.slot=slot
     this.directory=directory
     this.orders=new LocalOrders(join(directory,'orders.sqlite'))
     const settings=this.orders.settings()

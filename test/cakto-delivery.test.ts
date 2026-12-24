@@ -225,7 +225,7 @@ test('a fila mantém a compra pendente enquanto só o slot do grupo está conect
     context.mock.timers.tick(2500)
     await new Promise<void>(resolve=>setImmediate(resolve))
     assert.deepEqual(groupMessages,['Progresso do grupo'])
-    assert.deepEqual(vipMessages,[])
+    assert.equal(vipMessages.length,0)
     assert.equal(store.db.prepare("SELECT attempts FROM delivery_outbox WHERE status='pending'").get()?.attempts,0)
     privateOnline=true
     context.mock.timers.tick(2500)

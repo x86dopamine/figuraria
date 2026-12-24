@@ -108,7 +108,10 @@ function fallbackToRender(args:ConvertArgs,reason:string):Promise<MediaOutput[]>
     lastRenderFallbackWarning=now
     console.warn('[conversor remoto] VPS indisponível; usando o Render como reserva.',reason)
   }
-  return convertMedia(...args)
+  const fallbackArgs=[...args] as ConvertArgs
+  const sourceOptions=(fallbackArgs[8]||{}) as ConversionOptions
+  fallbackArgs[8]={...sourceOptions,deadlineAt:Date.now()+90_000}
+  return convertMedia(...fallbackArgs)
 }
 
 export async function convertMediaRemotely(...args:ConvertArgs):Promise<MediaOutput[]>{

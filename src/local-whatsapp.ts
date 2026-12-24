@@ -512,9 +512,9 @@ export class LocalWhatsApp {
   }
   private startGroupMessageExpiryWorker(){
     if(this.groupMessageExpiryTimer)return
-    const requestedInterval=Number(process.env.LOCAL_GROUP_MESSAGE_EXPIRY_POLL_MS||60_000)
+    const requestedInterval=Number(process.env.LOCAL_GROUP_MESSAGE_EXPIRY_POLL_MS||10_000)
     const interval=Number.isInteger(requestedInterval)&&requestedInterval>=10_000&&requestedInterval<=600_000
-      ?requestedInterval:60_000
+      ?requestedInterval:10_000
     this.groupMessageExpiryTimer=setInterval(()=>void this.expireGroupMessages().catch(()=>{
       const now=Date.now()
       if(now-this.groupMessageExpiryLastWarning>60_000){

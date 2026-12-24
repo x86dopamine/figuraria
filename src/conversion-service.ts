@@ -101,58 +101,88 @@ async function readResponse(response:Response){
   return Buffer.concat(chunks,size).toString('utf8')
 }
 
+let lastRenderFallbackWarning=0
+function fallbackToRender(args:ConvertArgs,reason:string):Promise<MediaOutput[]>{
+  const now=Date.now()
+  if(now-lastRenderFallbackWarning>60_000){
+    lastRenderFallbackWarning=now
+    console.warn('[conversor remoto] VPS indisponível; usando o Render como reserva.',reason)
+  }
+  return convertMedia(...args)
+}
+
 export async function convertMediaRemotely(...args:ConvertArgs):Promise<MediaOutput[]>{
   const endpoint=process.env.REMOTE_CONVERSION_URL?.trim()
   const token=process.env.REMOTE_CONVERSION_TOKEN||''
-  if(!endpoint||token.length<32)return convertMedia(...args)
+  if(!endpoint||token.length<32)return fallbackToRender(args,'REMOTE_CONVERSION_URL ou token ausente.')
 
   let target:URL
-  try{target=new URL(endpoint)}catch{return convertMedia(...args)}
+  try{target=new URL(endpoint)}catch{return fallbackToRender(args,'URL do conversor inválida.')}
   const loopback=target.hostname==='127.0.0.1'||target.hostname==='localhost'||target.hostname==='::1'
   if((target.protocol!=='https:'&&!(target.protocol==='http:'&&loopback))||target.username||target.password||target.search||target.hash){
     console.error('[conversor remoto] URL rejeitada. Use uma URL HTTPS sem credenciais nem query.')
-    return convertMedia(...args)
+    return fallbackToRender(args,'URL do conversor não aceita HTTPS.')
   }
   target.pathname='/internal/conversion'
 
   const [input,mime,audioMode,stickerMode='source',framing='contain',externalAudio,startSeconds=0,durationSeconds=10,sourceOptions={}]=args
   const {onProgress,deadlineAt,...options}=sourceOptions
-  const remaining=deadlineAt?Math.max(1_000,deadlineAt-Date.now()):90_000
   const audioLength=externalAudio?.bytes.length||0
-  const meta={mime,audioMode,stickerMode,framing,startSeconds,durationSeconds,audioLength,
-    audioMime:externalAudio?.mime,timeoutMs:Math.min(240_000,remaining),options}
   const body=audioLength?Buffer.concat([input,externalAudio!.bytes],input.length+audioLength):input
   onProgress?.('Enviando a mídia ao conversor rápido.')
-  let response:Response
-  try{
-    response=await fetch(target,{method:'POST',headers:{authorization:`Bearer ${token}`,
-      'content-type':'application/octet-stream','x-figuraria-conversion-meta':Buffer.from(JSON.stringify(meta)).toString('base64url')},
-      body:new Uint8Array(body),signal:AbortSignal.timeout(Math.min(260_000,remaining+15_000))})
-  }catch(error){
-    console.warn('[conversor remoto] Indisponível. Usando o conversor do site.',error instanceof Error?error.message:'')
-    return convertMedia(...args)
-  }
-  let payload:{outputs?:Array<{type?:unknown,mime?:unknown,bytes?:unknown,duration?:unknown,qualityAdjusted?:unknown}>,error?:unknown}
-  try{payload=JSON.parse(await readResponse(response)) as typeof payload}catch(error){
-    if(response.status>=500){console.warn('[conversor remoto] Resposta inválida. Usando conversor local.');return convertMedia(...args)}
-    throw error
-  }
-  if(!response.ok){
-    const message=typeof payload.error==='string'?payload.error:'O conversor remoto está indisponível.'
-    if(response.status>=500){console.warn('[conversor remoto] Indisponível. Usando conversor local.',response.status);return convertMedia(...args)}
-    throw Error(message)
-  }
-  if(!Array.isArray(payload.outputs))throw Error('Resposta inválida do conversor remoto.')
-  return payload.outputs.map(item=>{
-    if(!['sticker','audio','video'].includes(String(item.type))||typeof item.mime!=='string'||
-      typeof item.bytes!=='string'||item.bytes.length>maxResponseBytes*2)
-      throw Error('Resposta inválida do conversor remoto.')
-    return {type:item.type as MediaOutput['type'],mime:item.mime,bytes:Buffer.from(item.bytes,'base64'),
-      duration:typeof item.duration==='number'?item.duration:undefined,
-      qualityAdjusted:typeof item.qualityAdjusted==='boolean'?item.qualityAdjusted:undefined}
-  })
-}
 
+  let lastFailure='Falha sem detalhes.'
+  for(let attempt=1;attempt<=2;attempt++){
+    const remaining=deadlineAt?Math.max(1_000,deadlineAt-Date.now()):90_000
+    const meta={mime,audioMode,stickerMode,framing,startSeconds,durationSeconds,audioLength,
+      audioMime:externalAudio?.mime,timeoutMs:Math.min(240_000,remaining),options}
+    let response:Response
+    try{
+      response=await fetch(target,{method:'POST',headers:{authorization:`Bearer ${token}`,
+        'content-type':'application/octet-stream','x-figuraria-conversion-meta':Buffer.from(JSON.stringify(meta)).toString('base64url')},
+        body:new Uint8Array(body),signal:AbortSignal.timeout(Math.min(260_000,remaining+15_000))})
+    }catch(error){
+      lastFailure=error instanceof Error?error.message:'Falha de rede.'
+      if(attempt===1){await new Promise(resolve=>setTimeout(resolve,350));continue}
+      break
+    }
+
+    if(!response.ok){
+      const transient=response.status===408||response.status===425||response.status===429||response.status>=500
+      if(transient){
+        lastFailure=`HTTP ${response.status}`
+        if(attempt===1){await new Promise(resolve=>setTimeout(resolve,350));continue}
+        break
+      }
+      let message=`O conversor remoto recusou o arquivo (HTTP ${response.status}).`
+      try{
+        const payload=JSON.parse(await readResponse(response)) as {error?:unknown}
+        if(typeof payload.error==='string')message=payload.error
+      }catch{}
+      throw Error(message)
+    }
+
+    try{
+      const payload=JSON.parse(await readResponse(response)) as {
+        outputs?:Array<{type?:unknown,mime?:unknown,bytes?:unknown,duration?:unknown,qualityAdjusted?:unknown}>
+      }
+      if(!Array.isArray(payload.outputs))throw Error('Resposta inválida do conversor remoto.')
+      return payload.outputs.map(item=>{
+        if(!['sticker','audio','video'].includes(String(item.type))||typeof item.mime!=='string'||
+          typeof item.bytes!=='string'||item.bytes.length>maxResponseBytes*2)
+          throw Error('Resposta inválida do conversor remoto.')
+        return {type:item.type as MediaOutput['type'],mime:item.mime,bytes:Buffer.from(item.bytes,'base64'),
+          duration:typeof item.duration==='number'?item.duration:undefined,
+          qualityAdjusted:typeof item.qualityAdjusted==='boolean'?item.qualityAdjusted:undefined}
+      })
+    }catch(error){
+      lastFailure=error instanceof Error?error.message:'Resposta inválida do conversor.'
+      if(attempt===1){await new Promise(resolve=>setTimeout(resolve,350));continue}
+      break
+    }
+  }
+  return fallbackToRender(args,lastFailure)
+}
 
 
 export const convertMediaForSite=convertMediaRemotely

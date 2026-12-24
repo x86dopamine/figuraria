@@ -367,6 +367,7 @@ export class LocalWhatsApp {
   private groupMessageExpiryTimer?:ReturnType<typeof setInterval>
   private groupMessageExpiryRunning=false
   private groupMessageExpiryLastWarning=0
+  private groupDeleteMetadata=new Map<string,{expiresAt:number,promise:Promise<any>}>()
   private groupStickerTasks=new Map<string,Promise<void>>()
   private pendingGroupRedemptions=new Set<string>()
   private freeTrialModerationTails=new Map<string,Promise<void>>()
@@ -502,12 +503,48 @@ export class LocalWhatsApp {
     }
     return ''
   }
+  private async resolveGroupMessageDeleteKey(sock:Socket,key:GroupMessageKey,jid:string):Promise<GroupMessageKey>{
+    const deleteKey={...key,remoteJid:jid}
+    const addresses=[key.participant,key.participantAlt].filter((value):value is string=>typeof value==='string'&&Boolean(value))
+    if(!addresses.length)return deleteKey
+    let cached=this.groupDeleteMetadata.get(jid)
+    if(!cached||cached.expiresAt<=Date.now()){
+      const entry:{expiresAt:number,promise:Promise<any>}={expiresAt:Date.now()+60_000,promise:Promise.resolve(undefined)}
+      entry.promise=this.sendWhileConnected(sock,()=>sock.groupMetadata(jid),true,'background')
+        .catch(error=>{
+          if(this.groupDeleteMetadata.get(jid)===entry)this.groupDeleteMetadata.delete(jid)
+          throw error
+        })
+      this.groupDeleteMetadata.set(jid,entry)
+      cached=entry
+    }
+    let metadata:any
+    try{metadata=await cached.promise}catch{return deleteKey}
+    if(sock!==this.socket||!Array.isArray(metadata?.participants))return deleteKey
+    const normalizedAddresses=new Set(addresses.map(jidNormalizedUser))
+    const member=metadata.participants.find((candidate:any)=>
+      [candidate.id,candidate.lid,candidate.phoneNumber].some((value:any)=>
+        typeof value==='string'&&normalizedAddresses.has(jidNormalizedUser(value))))
+    if(!member)return deleteKey
+    const mode=String(metadata.addressingMode||key.addressingMode||'lid').toLowerCase()
+    const known=[member.id,member.lid,member.phoneNumber,...addresses].filter((value:any)=>typeof value==='string')
+    const lid=known.find((value:string)=>value.endsWith('@lid'))
+    const phone=known.find((value:string)=>value.endsWith('@s.whatsapp.net'))
+    const primary=mode==='pn'?phone:lid
+    const alternate=mode==='pn'?lid:phone
+    const result={...deleteKey,participant:primary||key.participant||key.participantAlt||member.id}
+    if(alternate)result.participantAlt=alternate
+    else delete result.participantAlt
+    result.addressingMode=mode
+    return result
+  }
   async deleteExpiredGroupMessage(key:GroupMessageKey):Promise<boolean>{
     const sock=this.socket,jid=this.freeTrialGroupJid
     if(!sock||this.state.state!=='connected'||!jid)
       throw Error('A sessão do WhatsApp ou o grupo de resgate não está disponível.')
     if(key.remoteJid!==jid)return false
-    await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:key}),true,'background')
+    const deleteKey=await this.resolveGroupMessageDeleteKey(sock,key,jid)
+    await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:deleteKey}),true,'background')
     return true
   }
   private startGroupMessageExpiryWorker(){
@@ -535,7 +572,8 @@ export class LocalWhatsApp {
       for(const job of jobs){
         if(job.chatJid!==groupJid){await completeGroupMessageExpiry(job.chatJid,job.messageId);continue}
         try{
-          await retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(groupJid,{delete:job.key}),true,'background'),connected)
+          const deleteKey=await this.resolveGroupMessageDeleteKey(sock,job.key,groupJid)
+          await retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(groupJid,{delete:deleteKey}),true,'background'),connected)
           await completeGroupMessageExpiry(job.chatJid,job.messageId)
         }catch(error){
           await retryGroupMessageExpiry(job.chatJid,job.messageId,job.attempts)
@@ -652,7 +690,8 @@ export class LocalWhatsApp {
       !await this.freeTrialGroupMatches(sock,jid))return
     const connected=()=>sock===this.socket&&this.state.state==='connected'
     try{
-      await retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:key}),true),connected)
+      const deleteKey=await this.resolveGroupMessageDeleteKey(sock,key,jid)
+      await retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:deleteKey}),true),connected)
     }catch(error){
       this.trackFreeTrialGroupMessageExpiry(key)
       console.warn('[resgate grátis] O WhatsApp não confirmou a remoção de uma mensagem paralela; ela continuará na fila de 30 minutos.',
@@ -1478,6 +1517,7 @@ export class LocalWhatsApp {
     const sock=makeWASocket({auth:state,logger,browser:Browsers.ubuntu('Chrome'),markOnlineOnConnect:false,
       syncFullHistory:false,shouldSyncHistoryMessage:()=>false,generateHighQualityLinkPreview:false,
       getMessage:async()=>undefined,connectTimeoutMs:25_000,defaultQueryTimeoutMs:25_000})
+    this.groupDeleteMetadata.clear()
     this.socket=sock;this.requested=false
     this.resetChannelMirrorSession()
     this.channelCache=undefined
@@ -1563,8 +1603,9 @@ export class LocalWhatsApp {
               content?.videoMessage?.caption||content?.documentMessage?.caption||plainText
             if(!isAllowedFreeTrialGroupMessage(groupText,plainText.trim().toLowerCase()==='.indicar')){
               const connected=()=>sock===this.socket&&this.state.state==='connected'&&!this.state.paused
-              void retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:{...message.key,remoteJid:jid}}),true),
-                ()=>sock===this.socket&&this.state.state==='connected')
+              const deleteKeyTask=this.resolveGroupMessageDeleteKey(sock,{...message.key,remoteJid:jid},jid)
+              void deleteKeyTask.then(deleteKey=>retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:deleteKey}),true),
+                ()=>sock===this.socket&&this.state.state==='connected'))
                 .catch(error=>{
                   this.trackFreeTrialGroupMessageExpiry({...message.key,remoteJid:jid})
                   console.warn('[resgate grátis] Não foi possível remover a mensagem de flood; ela continuará na fila de 30 minutos.',

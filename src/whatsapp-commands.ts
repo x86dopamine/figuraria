@@ -117,6 +117,18 @@ export function liveStickerCommandEvent(message:any,eventType:string,connectedAt
   return Number.isFinite(sentAt)&&sentAt>=connectedAt-5000&&sentAt<=now+300_000
 }
 
+export function livePrivateSomEvent(message:any,eventType:string,connectedAt:number,now=Date.now()){
+  const raw=message?.messageTimestamp
+  const seconds=typeof raw?.toNumber==='function'?Number(raw.toNumber()):Number(raw)
+  const sentAt=seconds*1000
+  if(!Number.isFinite(sentAt)||sentAt>now+300_000)return false
+  if(eventType==='notify')return sentAt>=connectedAt-5000
+  if(eventType!=='append'||sentAt<Math.max(connectedAt,now-15_000))return false
+  const text=messageText(message)
+  const command=stickerCommand(text)
+  return command==='som'||command==='cancelar'||stickerDuration(text)!==null
+}
+
 export function liveNewsletterStickerCommandEvent(message:any,eventType:string,connectedAt:number,now=Date.now()){
   if(!message?.key?.remoteJid?.endsWith('@newsletter'))return false
   if(eventType!=='notify'&&eventType!=='append')return false
@@ -187,8 +199,16 @@ export class WhatsAppStickerCommands{
     const trustedNewsletterAdmin=allowNewsletter&&jid.endsWith('@newsletter')
     const groupSomChat=allowGroupSom&&jid.endsWith('@g.us')
     const ownAccount=!groupSomChat&&!trustedNewsletterAdmin&&isOwnAccountMessage(message,phone,ownJids)
-    if(!this.shouldInspect(message,jid,live,allowNewsletter,groupSomChat,phone)||!phone&&!trustedNewsletterAdmin&&!ownAccount)return false
+    if(!this.shouldInspect(message,jid,live,allowNewsletter,groupSomChat,phone))return false
     const text=messageText(message),privateChat=jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid')
+    if(!phone&&!trustedNewsletterAdmin&&!ownAccount){
+      if(privateChat&&stickerCommand(text)==='som'){
+        console.warn('[som] Número do remetente não resolvido.')
+        await this.safeText(jid,'Não consegui confirmar seu número no WhatsApp. Tente reenviar o vídeo com .som na legenda em instantes.',true)
+        return true
+      }
+      return false
+    }
     let match=stickerCommand(text)
     if(match==='catalogo'&&!privateChat)match=null
     const catalogCode=privateChat?catalogStickerCode(text):null
@@ -303,7 +323,11 @@ export class WhatsAppStickerCommands{
       const previous=this.pending.get(key)
       if(previous){clearTimeout(previous.timer);await this.releaseGroupSomUse(previous.groupUse)}
       this.pending.set(key,pending)
-      const limit=allowedNumber&&!trustedNewsletterAdmin&&(paidPackage||!ownAccount||await this.dependencies.allowed(phone))?20:10
+      let limit=trustedNewsletterAdmin?10:20
+      if(ownAccount&&(!phone||!await this.dependencies.allowed(phone).catch(error=>{
+        this.dependencies.report(error)
+        return false
+      })))limit=10
       await this.safeText(jid,`Digite um tempo de 1 a ${limit} segundos para cortar o vídeo. Vou usar o trecho a partir do início. Envie .cancelar para desistir.${unlimited&&limit===20?vipDurationHint:''}`,true)
       return true
     }catch(error){

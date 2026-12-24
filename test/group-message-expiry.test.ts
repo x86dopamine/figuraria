@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {groupMessageExpiryAt,groupMessageRetentionMs} from '../src/group-message-expiry.ts'
+import {groupMessageExpiryAt,groupMessageRetentionMs,isFreshGroupCleanupEvent} from '../src/group-message-expiry.ts'
 
 test('mensagem de grupo vence 30 minutos depois do horário de envio',()=>{
   assert.equal(groupMessageRetentionMs,30*60_000)
@@ -12,6 +12,9 @@ test('mensagem de grupo vence 30 minutos depois do horário de envio',()=>{
   assert.equal(groupMessageExpiryAt(sentAt),sentAt+groupMessageRetentionMs)
   assert.equal(groupMessageExpiryAt(sentAt/1000),sentAt+groupMessageRetentionMs)
   assert.equal(groupMessageExpiryAt(Number.NaN,1234),1234+groupMessageRetentionMs)
+  assert.equal(isFreshGroupCleanupEvent(sentAt/1000,sentAt+60_000),true)
+  assert.equal(isFreshGroupCleanupEvent(sentAt,sentAt+300_001),false)
+  assert.equal(isFreshGroupCleanupEvent(undefined,sentAt),false)
 })
 
 test('fila persistente libera mensagens vencidas, aplica retentativa e remove após confirmar',()=>{
@@ -43,6 +46,13 @@ test('fila persistente libera mensagens vencidas, aplica retentativa e remove ap
     assert.equal(overdue.length,1)
     assert.equal(overdue[0].messageId,'MSG-OLD')
     await m.completeGroupMessageExpiry(old.remoteJid,old.id)
+    const stalled={...key,id:'MSG-STALLED'}
+    const recent={...key,id:'MSG-RECENT'}
+    await m.scheduleGroupMessageExpiry(stalled,now-3*60*60_000)
+    await m.scheduleGroupMessageExpiry(recent,now)
+    assert.equal(await m.discardStalledGroupMessageExpirations(now),1)
+    assert.equal((await m.claimExpiredGroupMessageExpirations(now)).length,0)
+    assert.equal((await m.claimExpiredGroupMessageExpirations(expiry))[0].messageId,recent.id)
   `
   try{
     const result=spawnSync(process.execPath,['--input-type=module','-e',script],{
@@ -50,4 +60,12 @@ test('fila persistente libera mensagens vencidas, aplica retentativa e remove ap
     })
     assert.equal(result.status,0,result.stderr||result.error?.message)
   }finally{rmSync(directory,{recursive:true,force:true})}
+})
+
+test('a limpeza ignora eventos de revogação sem confundir mídia com evento de sistema',async()=>{
+  const {isGroupControlContent}=await import('../src/group-moderation.ts')
+  assert.equal(isGroupControlContent({protocolMessage:{type:0}}),true)
+  assert.equal(isGroupControlContent({senderKeyDistributionMessage:{}}),true)
+  assert.equal(isGroupControlContent({senderKeyDistributionMessage:{},stickerMessage:{}}),false)
+  assert.equal(isGroupControlContent({conversation:'FGN-CODIGO'}),false)
 })

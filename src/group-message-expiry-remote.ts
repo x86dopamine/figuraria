@@ -49,7 +49,8 @@ export async function groupMessageExpiryDeliveryRoute(
   if(!tokenMatches(req)){json(res,404,{error:'Rota não encontrada.'});return true}
   try{
     const key=await readKey(req)
-    await deleteMessage(key)
+    const deleted=await deleteMessage(key)
+    if(!deleted){json(res,410,{error:'A mensagem pertence a outro grupo de resgate.'});return true}
     res.writeHead(204,{'Cache-Control':'no-store'})
     res.end()
   }catch(error){
@@ -78,7 +79,7 @@ async function processRemoteGroupExpirations(){
         const response=await fetch(url,{method:'POST',
           headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},
           body:JSON.stringify(job.key),signal:AbortSignal.timeout(remoteTimeoutMs)})
-        if(!response.ok)throw Error(`Render HTTP ${response.status}`)
+        if(!response.ok&&response.status!==410)throw Error(`Render HTTP ${response.status}`)
         await completeGroupMessageExpiry(job.chatJid,job.messageId)
       }catch(error){
         await retryGroupMessageExpiry(job.chatJid,job.messageId,job.attempts)

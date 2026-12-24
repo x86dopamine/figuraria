@@ -132,8 +132,10 @@ export async function convertMediaRemotely(...args:ConvertArgs):Promise<MediaOut
   onProgress?.('Enviando a mídia ao conversor rápido.')
 
   let lastFailure='Falha sem detalhes.'
+  const deadline=deadlineAt||Date.now()+90_000
   for(let attempt=1;attempt<=2;attempt++){
-    const remaining=deadlineAt?Math.max(1_000,deadlineAt-Date.now()):90_000
+    const remaining=deadline-Date.now()
+    if(remaining<=0){lastFailure='Prazo da conversão esgotado.';break}
     const meta={mime,audioMode,stickerMode,framing,startSeconds,durationSeconds,audioLength,
       audioMime:externalAudio?.mime,timeoutMs:Math.min(240_000,remaining),options}
     let response:Response

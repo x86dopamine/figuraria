@@ -560,15 +560,18 @@ export class LocalWhatsApp {
     if(!sock||this.state.state!=='connected'||!jid)
       throw Error('A sessão do WhatsApp ou o grupo de resgate não está disponível.')
     if(key.remoteJid!==jid)return false
+    await this.sendGroupDeletion(sock,jid,key,'background')
+    return true
+  }
+  private async sendGroupDeletion(sock:Socket,jid:string,key:GroupMessageKey,priority:'normal'|'background'='normal'){
     const messageId=generateMessageIDV2(sock.user?.id)
     let ack:ReturnType<typeof waitForGroupDeliveryAck>|undefined
     try{
       await this.sendWhileConnected(sock,()=>{
         ack=waitForGroupDeliveryAck(sock.ws,jid,messageId,8_000)
         return sock.sendMessage(jid,{delete:key},{messageId})
-      },true,'background')
+      },true,priority)
       await ack!.result
-      return true
     }finally{ack?.cancel()}
   }
   private startGroupMessageExpiryWorker(){
@@ -642,7 +645,22 @@ export class LocalWhatsApp {
       this.freeTrialGroupJid=jid
       console.info('[resgate grátis] Grupo de resgate conectado.')
       this.startGroupMessageExpiryWorker()
+      void this.refreshGroupModerationRole(sock,jid)
     }
+  }
+  private async refreshGroupModerationRole(sock:Socket,jid:string){
+    if(this.slot!==1||sock!==this.socket||!this.sends.claimNotice('group-admin-check:'+jid,30_000))return
+    try{
+      const metadata=await sock.groupMetadata(jid)
+      if(sock!==this.socket||jid!==this.freeTrialGroupJid||this.state.state!=='connected')return
+      const ownJids=[sock.user?.id,sock.user?.lid].filter((value):value is string=>typeof value==='string').map(value=>jidNormalizedUser(value))
+      const member=metadata.participants.find(item=>[item.id,item.lid,item.phoneNumber].some(value=>value&&ownJids.includes(jidNormalizedUser(value))))
+      if(!member)return
+      const admin=Boolean(member.admin||member.isAdmin||member.isSuperAdmin)
+      const message=admin?'Número do grupo conectado como administrador.':'Número do grupo conectado. Dê permissão de administrador ao slot 1 para que o bot possa apagar mensagens de participantes.'
+      this.state={...this.state,message}
+      console.info('[resgate grátis] Permissão de moderação do slot 1.',{admin})
+    }catch{console.warn('[resgate grátis] Não foi possível conferir a permissão de administrador.')}
   }
   private async freeTrialGroupMatches(sock:Socket,jid:string){
     if(!jid.endsWith('@g.us'))return false
@@ -686,7 +704,7 @@ export class LocalWhatsApp {
     const messageKey=jid+'\0'+String(message.key.id||'')
     if(this.pendingFreeTrialModeration.has(messageKey))return
     this.pendingFreeTrialModeration.add(messageKey)
-    const key={...message.key,remoteJid:jid}
+    const key={...message.key,remoteJid:jid,participant:message.key.participant||message.key.participantAlt,fromMe:false}
     const previous=this.freeTrialModerationTails.get(jid)||Promise.resolve()
     const task=previous.catch(()=>undefined).then(()=>this.moderateFreeTrialGroupMessage(sock,key,jid))
       .catch(()=>console.warn('[resgate grátis] Não foi possível moderar uma mensagem paralela.'))
@@ -703,7 +721,8 @@ export class LocalWhatsApp {
     if(this.pendingFreeTrialBans.has(banKey))return
     this.pendingFreeTrialBans.add(banKey)
     try{
-      await this.sendWhileConnected(sock,()=>sock.groupParticipantsUpdate(jid,[participant],'remove'),true)
+      const result=await this.sendWhileConnected(sock,()=>sock.groupParticipantsUpdate(jid,[participant],'remove'),true)
+      if(!result.some(entry=>entry.status==='200'))throw Error('O WhatsApp não confirmou a remoção.')
       this.freeTrialModerationState.markBanned(jid,participant)
       console.info('[resgate grátis] Participante removido por violar as regras.',{reason})
     }catch(error){
@@ -714,13 +733,14 @@ export class LocalWhatsApp {
   private async moderateFreeTrialGroupMessage(sock:Socket,key:any,jid:string){
     if(sock!==this.socket||this.state.state!=='connected'||key?.fromMe||
       !await this.freeTrialGroupMatches(sock,jid))return
-    const connected=()=>sock===this.socket&&this.state.state==='connected'
     try{
-      await retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:key}),true),connected)
+      await this.sendGroupDeletion(sock,jid,key)
+      console.info('[resgate grátis] WhatsApp confirmou a remoção de uma mensagem fora das regras.')
     }catch(error){
       this.trackFreeTrialGroupMessageExpiry(key)
-      console.warn('[resgate grátis] O WhatsApp não confirmou a remoção de uma mensagem paralela; ela continuará na fila de 30 minutos.',
-        error instanceof Error?error.message:'erro desconhecido')
+      const status=(error as {statusCode?:number}|undefined)?.statusCode
+      console.warn('[resgate grátis] Exclusão pela moderação sem confirmação.',{status:status??null})
+      if(status!==408)void this.refreshGroupModerationRole(sock,jid)
       return
     }
     const participant=typeof key.participant==='string'&&key.participant?key.participant:
@@ -1641,9 +1661,7 @@ export class LocalWhatsApp {
             const groupText=content?.conversation||content?.extendedTextMessage?.text||content?.imageMessage?.caption||
               content?.videoMessage?.caption||content?.documentMessage?.caption||plainText
             if(!isAllowedFreeTrialGroupMessage(groupText,plainText.trim().toLowerCase()==='.indicar')){
-              const connected=()=>sock===this.socket&&this.state.state==='connected'&&!this.state.paused
-              void retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{delete:{...message.key,remoteJid:jid}}),true),
-                ()=>sock===this.socket&&this.state.state==='connected')
+              void this.sendGroupDeletion(sock,jid,{...message.key,remoteJid:jid,fromMe:false})
                 .catch(error=>{
                   this.trackFreeTrialGroupMessageExpiry({...message.key,remoteJid:jid})
                   console.warn('[resgate grátis] Não foi possível remover a mensagem de flood; ela continuará na fila de 30 minutos.',

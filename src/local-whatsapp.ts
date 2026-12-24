@@ -19,7 +19,7 @@ import {caktoReady,caktoStore,caktoUpgradeReady,setWalletCookie} from './cakto.t
 import {animatedStickerMaxBytes,bindStickerAudio,checkStickerDeliverySize,prepareSoundStickerImage,soundStickerMaxBytes,type MediaOutput} from './media.ts'
 import {convertMediaRemotely} from './conversion-service.ts'
 import {hasCommandUnlimitedAccess,listCommandPhones,normalizeCommandPhones,replaceCommandPhones} from './whatsapp-command-access.ts'
-import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,stickerCommandAuthorJids} from './whatsapp-commands.ts'
+import {WhatsAppStickerCommands,liveStickerCommandEvent,liveNewsletterStickerCommandEvent,livePrivateSomEvent,stickerCommandAuthorJids,stickerCommand} from './whatsapp-commands.ts'
 import {channelCanPublish,channelInviteCode,describeChannelError} from './channel-publishing.ts'
 import {getCatalogSticker,publishCatalogSticker} from './sticker-catalog.ts'
 import {downloadTikTokVideo,findTikTokUrl,ownTikTokRequest} from './tiktok.ts'
@@ -352,6 +352,7 @@ export class LocalWhatsApp {
   private sends = new WhatsAppSendGuard()
   private automaticTexts=new AutomaticTextDedup()
   private healthCommandSends=new Map<string,number>()
+  private commandReplyAcks=new Map<string,ReturnType<typeof setTimeout>>()
   private stopped=true
   private reconnects=0
   private requested=false
@@ -477,7 +478,27 @@ export class LocalWhatsApp {
           await this.publishTextToChannel(text,jid,messageId)
           return
         }
-        await this.sendWhileConnected(sock,()=>sock.sendMessage(jid,{text},{messageId}))
+        const tracked=Boolean(commandReply&&(jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid')))
+        let replyTimer:ReturnType<typeof setTimeout>|undefined
+        if(tracked){
+          replyTimer=setTimeout(()=>{
+            this.commandReplyAcks.delete(messageId)
+            console.warn('[som] WhatsApp não confirmou a resposta em 20 segundos.')
+          },20_000)
+          replyTimer.unref?.()
+          this.commandReplyAcks.set(messageId,replyTimer)
+          console.info('[som] Resposta na fila.',{prompt:text.startsWith('Digite um tempo')})
+        }
+        try{
+          await this.sendWhileConnected(sock,()=>{
+            if(tracked)console.info('[som] Enviando resposta pelo WhatsApp.')
+            return sock.sendMessage(jid,{text},{messageId})
+          })
+        }catch(error){
+          if(replyTimer)clearTimeout(replyTimer)
+          this.commandReplyAcks.delete(messageId)
+          throw error
+        }
         }catch(error){this.automaticTexts.release(jid,text);throw error}
       },
       report:error=>console.warn('[comandos] Falha ao criar figurinha:',error instanceof Error?error.message:'erro desconhecido'),
@@ -1699,9 +1720,13 @@ export class LocalWhatsApp {
           void (firstContact||this.senderPhone(...author)).then(phone=>this.stickerCommands.rememberMedia(message,jid,phone,privateIncoming,self))
             .catch(()=>console.warn('[comandos] Não foi possível vincular mídia recente.'))
         }
-        if(this.stickerCommands.shouldInspect(message,jid,privateIncoming)){
+        const privateJid=jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid')
+        const liveSom=privateJid&&livePrivateSomEvent(message,event.type,ownCommandsSince)
+        if(this.stickerCommands.shouldInspect(message,jid,liveSom)){
+          const isSom=stickerCommand(incomingText)==='som'
+          if(isSom)console.info('[som] Comando recebido no privado.',{event:event.type,address:jid.endsWith('@lid')?'lid':'phone'})
           void (firstContact||this.senderPhone(jid,message.key.remoteJidAlt||'')).then(phone=>
-            this.stickerCommands.handle(message,jid,phone,privateIncoming,self)
+            this.stickerCommands.handle(message,jid,phone,liveSom,self)
           ).catch(error=>console.warn('[comandos] Falha ao processar uma mensagem:',error instanceof Error?error.message:'erro desconhecido'))
           continue
         }
@@ -1716,6 +1741,12 @@ export class LocalWhatsApp {
     sock.ev.on('messages.update',updates=>{
       if(sock!==this.socket)return
       for(const entry of updates)if(entry.key.id&&typeof entry.update.status==='number'){
+        const timer=this.commandReplyAcks.get(entry.key.id)
+        if(timer&&(entry.update.status===0||entry.update.status>=2)){
+          clearTimeout(timer)
+          this.commandReplyAcks.delete(entry.key.id)
+          console.info('[som] Resultado da resposta no WhatsApp.',{status:entry.update.status})
+        }
         const order=this.orders.byId(entry.key.id)
         if(this.healthCommandSends.has(entry.key.id)){
           if(entry.update.status===0||[3,4,5].includes(entry.update.status)){

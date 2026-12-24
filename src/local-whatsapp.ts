@@ -3,7 +3,7 @@ import {retryGroupDelivery,waitForGroupDeliveryAck} from './group-delivery-retry
 import {scheduleGroupMessageExpiry,claimExpiredGroupMessageExpirations,completeGroupMessageExpiry,retryGroupMessageExpiry,discardStalledGroupMessageExpirations,isFreshGroupCleanupEvent,groupMessageRetentionMs,type GroupMessageKey} from './group-message-expiry.ts'
 import {FreeTrialModerationState,freeTrialModerationGraceLimit,freeTrialModerationWarningLimit,classifyGroupMessage,isGroupControlContent,registerFreeTrialOffTopicStrike} from './group-moderation.ts'
 import {freeTrialGroupInvite,normalizeGroupTrialCode,isAllowedFreeTrialGroupMessage,claimGroupFreeTrial,releaseGroupFreeTrial,completeGroupFreeTrial,renewGroupFreeTrial} from './group-free-trial.ts'
-import {freeVipGroupLinksNotice,planWelcomeNotice} from './free-vip-notice.ts'
+import {freeVipGroupButtonsNotice,freeVipGroupLinksNotice,planWelcomeNotice} from './free-vip-notice.ts'
 import {referralProgress,referralProgressMessage} from './referrals.ts'
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
@@ -1026,21 +1026,32 @@ export class LocalWhatsApp {
     }
   }
   private async sendFreeTrialGroupOffer(sock:Socket,jid:string,afterDelivery:boolean,referralCode=''){
-    const text=freeVipGroupLinksNotice(afterDelivery,referralCode)
     const messageId=generateMessageIDV2(sock.user?.id)
+    const notice=generateWAMessageFromContent(jid,freeVipGroupButtonsNotice(afterDelivery,referralCode),
+      {userJid:sock.user!.id,messageId})
+    const additionalNodes=[{tag:'biz',attrs:{},content:[{
+      tag:'interactive',attrs:{type:'native_flow',v:'1'},
+      content:[{tag:'native_flow',attrs:{v:'9',name:'mixed'}}],
+    }]}]
     let ack:ReturnType<typeof waitForGroupDeliveryAck>|undefined
     try{
       await this.sendAutomaticText(sock,()=>{
         ack=waitForGroupDeliveryAck(sock.ws,jid,messageId,8_000)
-        return sock.sendMessage(jid,{text,linkPreview:null},{messageId})
+        this.rememberGroupMessage(jid,messageId,notice.message!)
+        return sock.relayMessage(jid,notice.message!,{messageId,additionalNodes})
       })
       await ack!.result
-      console.info('[resgate grátis] WhatsApp aceitou a mensagem de planos.',{afterDelivery})
+      this.trackFreeTrialGroupMessageExpiry(notice.key)
+      console.info('[resgate grátis] WhatsApp aceitou o cartão de planos.',{afterDelivery})
     }catch(error){
       const failure=error as {statusCode?:number,output?:{statusCode?:number}}|undefined
-      console.warn('[resgate grátis] Mensagem de planos sem confirmação do WhatsApp.',{
-        status:failure?.output?.statusCode??failure?.statusCode??null,
-      })
+      const status=failure?.output?.statusCode??failure?.statusCode
+      console.warn('[resgate grátis] Cartão de planos sem confirmação do WhatsApp.',{status:status??null})
+      // Post links only when WhatsApp definitively rejects the card format.
+      // A timeout could be an accepted send and must not trigger a duplicate.
+      if(status!==400&&status!==406&&status!==415&&status!==422)return
+      const text=freeVipGroupLinksNotice(afterDelivery,referralCode)
+      await this.sendAutomaticText(sock,()=>sock.sendMessage(jid,{text,linkPreview:null}))
     }finally{ack?.cancel()}
   }
   private queueGroupStickerCommand(sock:Socket,message:any,jid:string,eventType:string,self:string[],connectedAt:number){

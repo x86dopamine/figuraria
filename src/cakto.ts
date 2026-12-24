@@ -16,6 +16,7 @@ const permanentTestExpiry=Number.MAX_SAFE_INTEGER
 const same=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y)}
 type DeliveryPayload={code:string,plan:string,test:boolean,phone?:string,email?:string,notice?:string,groupNotice?:string}
 type DeliveryChannel='whatsapp'|'email'
+type WhatsAppDeliveryRoutes={private:boolean,group:boolean}
 type WhatsAppFollowUp={phone:string,plan:string,notice:string}
 export type ChannelPostRequest={wallet:string,receiptId:string,outputs:{type:string,bytes:Buffer}[]}
 export type ChannelAutomationRequest={source:'channel-promo'|'whatsapp-redemption'|'channel-mirror',eventId:string,text?:string,sticker?:Buffer,audio?:Buffer,duration?:number}
@@ -226,10 +227,10 @@ export class CaktoStore{
         .run(token(),orderId,channel,encrypted,now,now)
     }
   }
-  claimDelivery(skipWhatsApp=false){
+  claimDelivery(skipWhatsApp=false,routes?:WhatsAppDeliveryRoutes){
     const now=this.now();this.db.exec('BEGIN IMMEDIATE')
     try{
-      const row=this.db.prepare("SELECT id,order_id,channel,encrypted_payload FROM delivery_outbox WHERE attempts<10 AND (?=0 OR channel<>'whatsapp') AND ((status='pending' AND available_at<=?) OR (status='processing' AND locked_until<?)) ORDER BY created LIMIT 1").get(Number(skipWhatsApp),now,now) as any
+      const row=this.db.prepare("SELECT id,order_id,channel,encrypted_payload FROM delivery_outbox WHERE attempts<10 AND (channel<>'whatsapp' OR (?=1 AND order_id NOT LIKE 'referral-progress:%') OR (?=1 AND order_id LIKE 'referral-progress:%')) AND ((status='pending' AND available_at<=?) OR (status='processing' AND locked_until<?)) ORDER BY created LIMIT 1").get(Number(!skipWhatsApp&&(routes?.private??true)),Number(!skipWhatsApp&&(routes?.group??true)),now,now) as any
       if(!row){this.db.exec('COMMIT');return undefined}
       this.db.prepare("UPDATE delivery_outbox SET status='processing',attempts=attempts+1,locked_until=? WHERE id=?").run(now+60_000,row.id)
       const payload=decryptDelivery<DeliveryPayload>(row.encrypted_payload,`${row.order_id}:${row.channel}`)
@@ -620,13 +621,15 @@ export class PostgresCaktoStore{
       return Boolean(result.rows[0]?.pack&&!result.rows[0]?.vip)
     })
   }
-  async claimDelivery(skipWhatsApp=false){
+  async claimDelivery(skipWhatsApp=false,routes?:WhatsAppDeliveryRoutes){
     return this.persist(async()=>{
       await this.ready
       return transaction(async client=>{
         const result=await client.query<{id:string,order_id:string,channel:DeliveryChannel,encrypted_payload:string}>(`SELECT id,order_id,channel,encrypted_payload FROM cakto_delivery_outbox
-          WHERE attempts<10 AND ($2::boolean=false OR channel<>'whatsapp') AND ((status='pending' AND available_at<=$1) OR (status='processing' AND locked_until<$1))
-          ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1`,[Date.now(),skipWhatsApp])
+          WHERE attempts<10 AND (channel<>'whatsapp' OR ($2::boolean AND order_id NOT LIKE 'referral-progress:%')
+            OR ($3::boolean AND order_id LIKE 'referral-progress:%'))
+            AND ((status='pending' AND available_at<=$1) OR (status='processing' AND locked_until<$1))
+          ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1`,[Date.now(),!skipWhatsApp&&(routes?.private??true),!skipWhatsApp&&(routes?.group??true)])
         const row=result.rows[0]
         if(!row)return undefined
         await client.query("UPDATE cakto_delivery_outbox SET status='processing',attempts=attempts+1,locked_until=$1 WHERE id=$2",[Date.now()+60_000,row.id])

@@ -11,28 +11,33 @@ export type AuthRepository={
   clear():Promise<void>,
 }
 
-const postgresRepository:AuthRepository={
-  async get(kind,key){
-    const {rows:[row]}=await pool.query<EncryptedAuthValue>(
-      'SELECT iv,tag,ciphertext FROM local_whatsapp_auth WHERE kind=$1 AND auth_key=$2',[kind,key])
-    return row??null
-  },
-  async apply(changes){
-    await transaction(async client=>{
-      for(const change of changes){
-        if(!change.value){
-          await client.query('DELETE FROM local_whatsapp_auth WHERE kind=$1 AND auth_key=$2',[change.kind,change.key])
-          continue
+export function whatsappAuthRepository(slot:1|2):AuthRepository{
+  const table=slot===1?'local_whatsapp_group_auth':'local_whatsapp_auth'
+  return {
+    async get(kind,key){
+      const {rows:[row]}=await pool.query<EncryptedAuthValue>(
+        `SELECT iv,tag,ciphertext FROM ${table} WHERE kind=$1 AND auth_key=$2`,[kind,key])
+      return row??null
+    },
+    async apply(changes){
+      await transaction(async client=>{
+        for(const change of changes){
+          if(!change.value){
+            await client.query(`DELETE FROM ${table} WHERE kind=$1 AND auth_key=$2`,[change.kind,change.key])
+            continue
+          }
+          await client.query(`INSERT INTO ${table}(kind,auth_key,iv,tag,ciphertext)
+            VALUES($1,$2,$3,$4,$5) ON CONFLICT(kind,auth_key) DO UPDATE SET
+            iv=excluded.iv,tag=excluded.tag,ciphertext=excluded.ciphertext,updated_at=now()`,
+          [change.kind,change.key,change.value.iv,change.value.tag,change.value.ciphertext])
         }
-        await client.query(`INSERT INTO local_whatsapp_auth(kind,auth_key,iv,tag,ciphertext)
-          VALUES($1,$2,$3,$4,$5) ON CONFLICT(kind,auth_key) DO UPDATE SET
-          iv=excluded.iv,tag=excluded.tag,ciphertext=excluded.ciphertext,updated_at=now()`,
-        [change.kind,change.key,change.value.iv,change.value.tag,change.value.ciphertext])
-      }
-    })
-  },
-  async clear(){await pool.query('DELETE FROM local_whatsapp_auth')},
+      })
+    },
+    async clear(){await pool.query(`DELETE FROM ${table}`)},
+  }
 }
+
+const postgresRepository=whatsappAuthRepository(2)
 
 export async function clearPostgresAuthState(repository:AuthRepository=postgresRepository){await repository.clear()}
 

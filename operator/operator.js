@@ -19,13 +19,26 @@ async function request(path,data){
   if(!response.ok)throw Error(body.error||'Não foi possível concluir.');return body;
 }
 if(prefix){el('logout').hidden=false;el('logout').addEventListener('click',async()=>{try{await request('/api/logout',{});location.replace('/operator');}catch(error){el('feedback').textContent=error.message;}});}
+const connectionSlots=[{id:1,prefix:'group-'},{id:2,prefix:''}];
+function renderConnectionSlot(slot,state){
+  const field=name=>el(slot.prefix+name);
+  field('status').textContent=state.phone?`+${state.phone} · ${state.message}`:state.message;
+  field('pairing').hidden=state.state!=='pairing';
+  field('code').textContent=state.code?.replace(/^(.{4})(.{4})$/,'$1-$2')||'';
+  field('connect').hidden=state.state==='connected';
+  field('connect-button').disabled=['connecting','pairing'].includes(state.state);
+  field('disconnect').hidden=state.state==='disconnected';
+}
 async function refresh(){
   const delayRevision=replyDelayRevision;
   try{
     current=await request('/api/status');
     if(!somOnlySaving&&!somOnlyDirty)el('som-only').checked=Boolean(current.somOnly);
     if(!replyDelayDirty&&delayRevision===replyDelayRevision&&Number.isInteger(current.replyDelaySeconds))el('reply-delay').value=current.replyDelaySeconds;
-    el('status').textContent=current.message;
+    for(const slot of connectionSlots){
+      const state=current.slots?.[slot.id];
+      renderConnectionSlot(slot,state??(slot.id===2?current:{state:'disconnected',message:'Conexão indisponível neste servidor.'}));
+    }
     const health=current.health;
     const date=value=>value?new Date(value).toLocaleString('pt-BR'):'sem registro';
     el('health-summary').textContent=health
@@ -34,9 +47,6 @@ async function refresh(){
     el('session-protection').textContent=current.sessionProtection
       ?'Sessão remota configurada com criptografia AES-256-GCM e painel autenticado.'
       :'Confira a configuração de proteção da sessão remota.';
-    el('pairing').hidden=current.state!=='pairing';el('code').textContent=current.code?.replace(/^(.{4})(.{4})$/,'$1-$2')||'';
-    el('connect').hidden=current.state==='connected';el('connect-button').disabled=['connecting','pairing'].includes(current.state);
-    el('disconnect').hidden=current.state==='disconnected';
     if(!dirty){el('archive').checked=current.archive;el('paused').checked=current.paused;}
     if(!commandPhonesDirty){commandPhones=current.commandPhones||[];renderCommandPhones();}
     el('limits').textContent=`Últimas 24h: ${current.today}/${current.daily} envios. Por cliente: até ${current.perFiveMinutes} pedidos em 5 minutos. Limites configuráveis no .env.`;
@@ -48,7 +58,7 @@ async function refresh(){
     });el('orders').replaceChildren(...rows);
     const pending=(current.delivery||[]).filter(item=>item.status==='pending'||item.status==='processing').reduce((sum,item)=>sum+Number(item.count),0);
     const failed=(current.delivery||[]).filter(item=>item.status==='failed').reduce((sum,item)=>sum+Number(item.count),0);
-    const channels=`WhatsApp ${current.whatsappDeliveryReady?'conectado':'desconectado'} · E-mail ${current.emailDeliveryReady?'Brevo configurado':'aguardando configuração Brevo'}`;
+    const channels=`WhatsApp slot 2 ${current.whatsappDeliveryReady?'conectado':'desconectado'} · E-mail ${current.emailDeliveryReady?'Brevo configurado':'aguardando configuração Brevo'}`;
     const billing=`Cakto ${current.caktoConfigured?'configurada':'aguardando configuração'} · upgrade ${current.upgradeConfigured?'ativo':'sem oferta cadastrada'}`;
     el('delivery-config').textContent=`${channels} · ${billing}`;
     el('delivery-queue').textContent=`Fila: ${pending} aguardando/em processamento, ${failed} com falha final. O número e o e-mail não aparecem neste painel.`;
@@ -107,12 +117,28 @@ function showPrivateCode(container,message,code,expiresAt){
   copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(code);copy.textContent='Código copiado';}catch{copy.textContent='Selecione e copie o código';}});
   container.append(copy);
 }
-el('connect').addEventListener('submit',async event=>{
-  event.preventDefault();el('connect-button').disabled=true;
-  try{await request('/api/connect',{phone:el('phone').value});el('feedback').textContent='';await refresh();}
-  catch(error){el('feedback').textContent=error.message;el('connect-button').disabled=false;}
-});
-el('disconnect').addEventListener('click',async()=>{try{await request('/api/disconnect',{});await refresh();}catch(error){el('feedback').textContent=error.message;}});
+for(const slot of connectionSlots){
+  const field=name=>el(slot.prefix+name);
+  field('connect').addEventListener('submit',async event=>{
+    event.preventDefault();
+    field('connect-button').disabled=true;
+    try{
+      await request('/api/connect',{slot:slot.id,phone:field('phone').value});
+      field('feedback').textContent='';
+      await refresh();
+    }catch(error){
+      field('feedback').textContent=error.message;
+      field('connect-button').disabled=false;
+    }
+  });
+  field('disconnect').addEventListener('click',async()=>{
+    try{
+      await request('/api/disconnect',{slot:slot.id});
+      field('feedback').textContent='';
+      await refresh();
+    }catch(error){field('feedback').textContent=error.message;}
+  });
+}
 for(const id of ['archive','paused'])el(id).addEventListener('change',()=>{dirty=true;});
 el('reply-delay').addEventListener('input',()=>{replyDelayDirty=true;});
 el('som-only').addEventListener('change',()=>{somOnlyDirty=true;});

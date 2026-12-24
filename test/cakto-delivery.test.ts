@@ -1,3 +1,4 @@
+import {encryptDelivery} from '../src/cakto.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {CaktoStore} from '../src/cakto.ts'
@@ -203,4 +204,35 @@ test('compra envia confirmação e tutorial em ordem, com nova tentativa indepen
     delete process.env.CAKTO_VIP_OFFER_ID
     delete process.env.CAKTO_PACK_OFFER_ID
   }
+})
+
+test('a fila mantém a compra pendente enquanto só o slot do grupo está conectado',async context=>{
+  context.mock.timers.enable({apis:['setTimeout']})
+  const store=new CaktoStore(':memory:',()=>1_800_000_000_000)
+  const purchase=store.simulatePurchase('vip_lifetime',{phone:'5585999999999'})
+  let privateOnline=false
+  const groupMessages:string[]=[]
+  const vipMessages:string[]=[]
+  const id='referral-progress:fixture:purchase'
+  store.db.prepare("INSERT INTO delivery_outbox(id,order_id,channel,encrypted_payload,status,attempts,available_at,created) VALUES(?,?,'whatsapp',?,'pending',0,0,0)")
+    .run('group-fixture',id,encryptDelivery({code:'',plan:'invite_credit',test:false,groupNotice:'Progresso do grupo'},`${id}:whatsapp`))
+  const stop=startCaktoDeliveryWorker({
+    getStore:()=>store,
+    getWhatsApp:()=>privateOnline?{sendText:async(_phone,message)=>{vipMessages.push(message)}}:undefined,
+    getGroupWhatsApp:()=>({sendReferralProgress:async message=>{groupMessages.push(message)}}),
+  })
+  try{
+    context.mock.timers.tick(2500)
+    await new Promise<void>(resolve=>setImmediate(resolve))
+    assert.deepEqual(groupMessages,['Progresso do grupo'])
+    assert.deepEqual(vipMessages,[])
+    assert.equal(store.db.prepare("SELECT attempts FROM delivery_outbox WHERE status='pending'").get()?.attempts,0)
+    privateOnline=true
+    context.mock.timers.tick(2500)
+    await new Promise<void>(resolve=>setImmediate(resolve))
+    assert.equal(vipMessages.length,2)
+    assert.ok(vipMessages[0].includes(purchase.code))
+    assert.match(vipMessages[1],/Como usar o bot/)
+    assert.equal(groupMessages.length,1)
+  }finally{stop();store.db.close()}
 })

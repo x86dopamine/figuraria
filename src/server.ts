@@ -6,7 +6,7 @@ import { accountRoute } from './account.ts'
 import { creatorRoute } from './creator.ts'
 import { ingest } from './flow.ts'
 import { validSignature } from './whatsapp.ts'
-import { operatorRoute, startLocalWhatsApp,localWhatsApp } from './local-whatsapp.ts'
+import { operatorRoute, startLocalWhatsApp,localWhatsApp,groupWhatsApp } from './local-whatsapp.ts'
 import {caktoRoute,caktoStore} from './cakto.ts'
 import {freeTrialRoute} from './free-trial.ts'
 import {pendingRedemptionRoute} from './pending-redemption.ts'
@@ -28,7 +28,7 @@ async function handleRequest(req:import('node:http').IncomingMessage,res:import(
       if (req.method === 'GET' && url.pathname === '/health') return reply(200,'OK')
       if (await conversionServiceRoute(req,res,url)) return
       if (await groupMessageExpiryDeliveryRoute(req,res,url,key=>{
-        const service=localWhatsApp()
+        const service=groupWhatsApp()
         if(!service)throw Error('A sessão de envio não está ativa no Render.')
         return service.deleteExpiredGroupMessage(key)
       })) return
@@ -93,7 +93,11 @@ if(import.meta.main) {
       process.env.LOCAL_WHATSAPP_ENABLED==='false'&&Boolean(process.env.CONVERSION_SERVICE_TOKEN))
   if(remoteExpiryWorkerEnabled)startRemoteGroupMessageExpiryWorker()
   if(process.env.CAKTO_DELIVERY_WORKER_ENABLED!=='false')
-    startCaktoDeliveryWorker({getStore:()=>caktoStore(),getWhatsApp:localWhatsApp})
+    startCaktoDeliveryWorker({
+      getStore:()=>caktoStore(),
+      getWhatsApp:()=>{const bot=localWhatsApp();return bot?.outboundConnected()?bot:undefined},
+      getGroupWhatsApp:()=>{const bot=groupWhatsApp();return bot?.groupDeliveryConnected()?bot:undefined},
+    })
   const host=process.env.HOST || '127.0.0.1'
   const port=Number(process.env.PORT || 3000)
   const certFile=process.env.HTTPS_CERT_FILE

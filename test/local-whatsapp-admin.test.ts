@@ -150,3 +150,34 @@ test('o texto automático no grupo usa o atraso salvo e aceita zero',async()=>{
     rmSync(directory,{recursive:true,force:true})
   }
 })
+
+test('o painel conecta e desconecta cada slot de forma independente',async context=>{
+  const directory=mkdtempSync(join(tmpdir(),'figuraria-whatsapp-slots-'))
+  const group=new LocalWhatsApp(directory,1)
+  const vipDirectory=mkdtempSync(join(tmpdir(),'figuraria-whatsapp-vip-'))
+  const vip=new LocalWhatsApp(vipDirectory,2)
+  const calls:string[]=[]
+  context.mock.method(group,'connect',async()=>{calls.push('connect-group')})
+  context.mock.method(group,'disconnect',async()=>{calls.push('disconnect-group')})
+  context.mock.method(vip,'connect',async()=>{calls.push('connect-vip')})
+  context.mock.method(vip,'disconnect',async()=>{calls.push('disconnect-vip')})
+  const secret='s'.repeat(48)
+  const route=createRemoteOperatorRoute(()=>vip,()=>secret,undefined,async()=>[],()=>group)
+  const invoke=async(method:string,path:string,body?:unknown,cookie?:string)=>{
+    const result=response()
+    await route(request(method,path,body,{origin,'content-type':'application/json',...(cookie?{cookie}:{})}),result,new URL(origin+path))
+    return result
+  }
+  try{
+    const login=await invoke('POST','/operator/api/login',{secret})
+    const cookie=login.headers.get('set-cookie')?.split(';')[0]
+    assert.ok(cookie)
+    const status=await invoke('GET','/operator/api/status',undefined,cookie)
+    assert.deepEqual(Object.keys(JSON.parse(status.body).slots),['1','2'])
+    assert.equal((await invoke('POST','/operator/api/connect',{slot:1,phone:'5511999999999'},cookie)).statusCode,200)
+    assert.equal((await invoke('POST','/operator/api/connect',{slot:2,phone:'5511888888888'},cookie)).statusCode,200)
+    assert.equal((await invoke('POST','/operator/api/disconnect',{slot:1},cookie)).statusCode,200)
+    assert.equal((await invoke('POST','/operator/api/disconnect',{slot:3},cookie)).statusCode,400)
+    assert.deepEqual(calls,['connect-group','connect-vip','disconnect-group'])
+  }finally{group.orders.close();vip.orders.close();rmSync(directory,{recursive:true,force:true});rmSync(vipDirectory,{recursive:true,force:true})}
+})

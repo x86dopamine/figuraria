@@ -50,7 +50,7 @@ Abra https://figuraria.onrender.com/, escolha o vídeo, ajuste o início e a dur
 ${access}`
 }
 
-export function startCaktoDeliveryWorker(options:{getStore:()=>Store,getWhatsApp:()=>Sender|undefined,sendEmail?:(message:AccessEmail)=>Promise<void>}){
+export function startCaktoDeliveryWorker(options:{getStore:()=>Store,getWhatsApp:()=>Sender|undefined,getGroupWhatsApp?:()=>Pick<Sender,'sendReferralProgress'>|undefined,sendEmail?:(message:AccessEmail)=>Promise<void>}){
   let stopped=false,running=false,timer:ReturnType<typeof setTimeout>|undefined
   const schedule=(delay:number)=>{if(!stopped){timer=setTimeout(()=>void drain(),delay);timer.unref?.()}}
   const drain=async()=>{
@@ -58,14 +58,16 @@ export function startCaktoDeliveryWorker(options:{getStore:()=>Store,getWhatsApp
     running=true
     try{
       for(let count=0;count<10&&!stopped;count++){
-        const store=options.getStore(),job=await store.claimDelivery()
+        const bot=options.getWhatsApp()
+        const groupBot=options.getGroupWhatsApp?options.getGroupWhatsApp():bot
+        const store=options.getStore()
+        const job=await store.claimDelivery(false,{private:Boolean(bot),group:Boolean(groupBot?.sendReferralProgress)})
         if(!job)break
         try{
           if(job.channel==='whatsapp'){
-            const bot=options.getWhatsApp()
             if(job.payload.groupNotice){
-              if(!bot?.sendReferralProgress)throw Error('Grupo de resgate indisponível.')
-              await bot.sendReferralProgress(job.payload.groupNotice,job.id)
+              if(!groupBot?.sendReferralProgress)throw Error('Grupo de resgate indisponível.')
+              await groupBot.sendReferralProgress(job.payload.groupNotice,job.id)
               await store.finishDelivery(job.id,true)
               continue
             }

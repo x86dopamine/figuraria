@@ -1760,7 +1760,8 @@ export class LocalWhatsApp {
           if(participant&&this.freeTrialModerationState.recordGroupMessage(jid,participant,String(message.key.id))){
             this.queueFreeTrialGroupMessageExpiry(sock,message,jid,plainText,content)
             if(!isAllowedFreeTrialGroupMessage(groupText,plainText.trim().toLowerCase()==='.indicar')){
-              void this.sendGroupDeletion(sock,jid,{...message.key,remoteJid:jid,fromMe:false})
+              void this.sendGroupDeletion(sock,jid,{...message.key,id:message.key.id,remoteJid:jid,
+                participant:message.key.participant??undefined,fromMe:false})
                 .catch(error=>{
                   this.trackFreeTrialGroupMessageExpiry({...message.key,remoteJid:jid})
                   console.warn('[resgate grátis] Não foi possível remover a mensagem de flood; ela continuará na fila de 30 minutos.',

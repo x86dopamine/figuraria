@@ -524,7 +524,7 @@ export class LocalWhatsApp {
       for(const job of jobs){
         if(job.chatJid!==groupJid){await completeGroupMessageExpiry(job.chatJid,job.messageId);continue}
         try{
-          await retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(groupJid,{delete:job.key}),true),connected)
+          await retryGroupDelivery(()=>this.sendWhileConnected(sock,()=>sock.sendMessage(groupJid,{delete:job.key}),true,'background'),connected)
           await completeGroupMessageExpiry(job.chatJid,job.messageId)
         }catch(error){
           await retryGroupMessageExpiry(job.chatJid,job.messageId,job.attempts)
@@ -963,11 +963,11 @@ export class LocalWhatsApp {
     if(key?.remoteJid===this.freeTrialGroupJid&&key?.id)this.trackFreeTrialGroupMessageExpiry(key)
     return result
   }
-  private sendWhileConnected<T>(sock:Socket,send:()=>Promise<T>,allowPaused=false){
+  private sendWhileConnected<T>(sock:Socket,send:()=>Promise<T>,allowPaused=false,priority:'normal'|'background'='normal'){
     return this.sends.send(()=>{
       if(this.requireSocket(allowPaused)!==sock)throw Error('Conexão interrompida antes do envio.')
       return send()
-    })
+    },priority)
   }
   ready(){return this.state.state==='connected'&&!this.state.paused&&this.orders.today()<this.flow.policy.daily}
   async setReplyDelay(value:unknown){

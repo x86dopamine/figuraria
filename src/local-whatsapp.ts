@@ -635,10 +635,17 @@ export class LocalWhatsApp {
     this.trackFreeTrialGroupMessageExpiry(message.key,seconds*1000)
   }
   private async initializeFreeTrialGroup(sock:Socket) {
-    const info=await this.sendWhileConnected(sock,()=>sock.groupGetInviteInfo(freeTrialGroupInvite))
-    if(sock===this.socket&&info.id?.endsWith('@g.us'))this.freeTrialGroupJid=info.id
     const groups=await this.sendWhileConnected(sock,()=>sock.groupFetchAllParticipating())
-    const jid=groups[info.id]?info.id:await this.sendWhileConnected(sock,()=>sock.groupAcceptInvite(freeTrialGroupInvite))
+    const existing=Object.entries(groups).find(([jid,group])=>{
+      const subject=String(group.subject||'').normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'')
+        .replace(/ª/g,'a').toLowerCase().replace(/[^a-z0-9]+/g,' ')
+      return jid.endsWith('@g.us')&&subject.includes('figuraria')&&subject.includes('figurinha')&&subject.includes('gratuita')
+    })?.[0]
+    let jid=existing
+    if(!jid){
+      const info=await this.sendWhileConnected(sock,()=>sock.groupGetInviteInfo(freeTrialGroupInvite))
+      jid=groups[info.id]?info.id:await this.sendWhileConnected(sock,()=>sock.groupAcceptInvite(freeTrialGroupInvite))
+    }
     if(!jid?.endsWith('@g.us'))throw Error('A participação no grupo ainda não foi confirmada.')
     if(sock===this.socket){
       this.freeTrialGroupJid=jid
@@ -1602,7 +1609,11 @@ export class LocalWhatsApp {
           void this.startChannelMirror(sock).catch(error=>console.warn(`[espelhamento] Não foi possível iniciar a sincronização dos canais: ${describeChannelError(error)}`))
           void this.initializeManualStickerChannel(sock)
         }
-        if(this.slot!==2)void this.initializeFreeTrialGroup(sock).catch(()=>console.warn('[resgate grátis] Não foi possível acessar o grupo de resgate. Confira o convite e a participação do bot.'))
+        if(this.slot!==2)void this.initializeFreeTrialGroup(sock).catch((error:any)=>{
+          const status=Number(error?.output?.statusCode??error?.statusCode??error?.status)
+          console.warn('[resgate grátis] Não foi possível acessar o grupo de resgate. Confira o convite e a participação do bot.',
+            {name:error instanceof Error?error.name:'unknown',status:Number.isFinite(status)?status:undefined})
+        })
       }
       if(update.connection==='close'){
         recordWhatsAppHealth('disconnected')

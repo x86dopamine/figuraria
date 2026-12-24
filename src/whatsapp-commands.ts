@@ -186,7 +186,8 @@ export class WhatsAppStickerCommands{
   async handle(message:any,jid:string,phone:string,live:boolean,ownJids:string[],allowNewsletter=false,allowGroupSom=false):Promise<boolean>{
     const trustedNewsletterAdmin=allowNewsletter&&jid.endsWith('@newsletter')
     const groupSomChat=allowGroupSom&&jid.endsWith('@g.us')
-    if(!this.shouldInspect(message,jid,live,allowNewsletter,groupSomChat,phone)||!phone&&!trustedNewsletterAdmin)return false
+    const ownAccount=!groupSomChat&&!trustedNewsletterAdmin&&isOwnAccountMessage(message,phone,ownJids)
+    if(!this.shouldInspect(message,jid,live,allowNewsletter,groupSomChat,phone)||!phone&&!trustedNewsletterAdmin&&!ownAccount)return false
     const text=messageText(message),privateChat=jid.endsWith('@s.whatsapp.net')||jid.endsWith('@lid')
     let match=stickerCommand(text)
     if(match==='catalogo'&&!privateChat)match=null
@@ -220,8 +221,7 @@ export class WhatsAppStickerCommands{
       return true
     }
     if(catalogCode){await this.redeemCatalogSticker(jid,phone,catalogCode);return true}
-    const ownAccount=!groupSomChat&&!trustedNewsletterAdmin&&isOwnAccountMessage(message,phone,ownJids)
-    const unlimited=trustedNewsletterAdmin||catalogOwner||await this.dependencies.allowed(phone)
+    const unlimited=ownAccount||trustedNewsletterAdmin||catalogOwner||await this.dependencies.allowed(phone)
     const paidPackage=!unlimited&&Boolean(await this.dependencies.hasPackage?.(phone))
     const allowedNumber=unlimited||paidPackage
     // Preserve the existing quiet behavior for ordinary commands from unpaid numbers.

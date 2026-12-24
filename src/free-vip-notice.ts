@@ -1,5 +1,4 @@
 import {referralLink} from './referrals.ts'
-import {proto} from 'baileys'
 
 export const vipGroupUrl='https://chat.whatsapp.com/JVrWkPFgGnQ0abU9tDFUdG'
 const packCheckout='https://pay.cakto.com.br/tcqdbwy_1444596?sck=pagina-de-vendas'
@@ -47,19 +46,26 @@ ${offers}
 ${checkoutDetails}`
 }
 
-export function freeVipInteractiveNotice(afterDelivery=true,inviteCode='',referralCode=''){
-  const packUrl=referralCode?referralLink(referralCode,'pack_10'):packCheckout
-  const vipUrl=referralCode?referralLink(referralCode,'vip_lifetime'):vipCheckout
-  const body=afterDelivery
+function freeVipCheckoutUrls(referralCode:string){
+  return {
+    packUrl:referralCode?referralLink(referralCode,'pack_10'):packCheckout,
+    vipUrl:referralCode?referralLink(referralCode,'vip_lifetime'):vipCheckout,
+  }
+}
+
+function freeVipGroupBody(afterDelivery:boolean){
+  return afterDelivery
     ?'🎉 Sua figurinha grátis foi entregue!\n\nGostou? Crie figurinhas ilimitadas com áudio por apenas R$ 13,48 e aumente o limite de 10 para 20 segundos.\n\n👑 Acesso vitalício\n🔥 Liberação automática após a aprovação do pagamento\n💰 Sem mensalidade'
     :'🎁 Seu crédito grátis já foi usado.\n\nCompartilhe seu link e ganhe créditos. A cada 2 amigos que receberem a figurinha grátis ou 1 amigo com pagamento aprovado, você ganha 1 crédito extra.\n\nUse seus créditos com .som no privado do bot.'
-  const buttons=[
-    {name:'cta_url',buttonParamsJson:JSON.stringify({display_text:'Quero criar figurinhas ilimitadas',url:vipUrl,merchant_url:vipUrl})},
-    {name:'cta_url',buttonParamsJson:JSON.stringify({display_text:'Pacote criar 10 figurinhas',url:packUrl,merchant_url:packUrl})},
-  ]
-  return proto.Message.fromObject({interactiveMessage:{
-    body:{text:body},
-    footer:{text:'Escolha uma opção abaixo'},
-    nativeFlowMessage:{messageVersion:1,messageParamsJson:'',buttons},
-  }})
+}
+
+export function freeVipGroupLinksNotice(afterDelivery=true,referralCode=''){
+  const {vipUrl,packUrl}=freeVipCheckoutUrls(referralCode)
+  return `${freeVipGroupBody(afterDelivery)}
+
+👑 *VIP vitalício · R$ 13,48 no Pix*
+${vipUrl}
+
+🎟️ *Pacote 10 · R$ 8,99 no Pix*
+${packUrl}`
 }

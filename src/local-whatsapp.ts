@@ -485,7 +485,8 @@ export class LocalWhatsApp {
     })
   }
   private async senderPhone(jid:string,alternate=''){
-    for(const candidate of [alternate,jid]){
+    const candidates=[alternate,jid].sort((a,b)=>Number(b.endsWith('@s.whatsapp.net'))-Number(a.endsWith('@s.whatsapp.net')))
+    for(const candidate of candidates){
       if(candidate.endsWith('@s.whatsapp.net')){
         const phone=candidate.split('@')[0].split(':')[0]
         if(/^[1-9]\d{7,14}$/.test(phone))return phone

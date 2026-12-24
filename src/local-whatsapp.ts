@@ -526,7 +526,7 @@ export class LocalWhatsApp {
       [candidate.id,candidate.lid,candidate.phoneNumber].some((value:any)=>
         typeof value==='string'&&normalizedAddresses.has(jidNormalizedUser(value))))
     if(!member)return deleteKey
-    const mode=String(metadata.addressingMode||key.addressingMode||'lid').toLowerCase()
+    const mode=String(metadata.addressingMode||'lid').toLowerCase()
     const known=[member.id,member.lid,member.phoneNumber,...addresses].filter((value:any)=>typeof value==='string')
     const lid=known.find((value:string)=>value.endsWith('@lid'))
     const phone=known.find((value:string)=>value.endsWith('@s.whatsapp.net'))
@@ -535,7 +535,6 @@ export class LocalWhatsApp {
     const result={...deleteKey,participant:primary||key.participant||key.participantAlt||member.id}
     if(alternate)result.participantAlt=alternate
     else delete result.participantAlt
-    result.addressingMode=mode
     return result
   }
   async deleteExpiredGroupMessage(key:GroupMessageKey):Promise<boolean>{

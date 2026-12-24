@@ -1,3 +1,4 @@
+import {proto} from 'baileys'
 import {referralLink} from './referrals.ts'
 
 export const vipGroupUrl='https://chat.whatsapp.com/JVrWkPFgGnQ0abU9tDFUdG'
@@ -68,4 +69,17 @@ ${vipUrl}
 
 🎟️ *Pacote 10 · R$ 8,99 no Pix*
 ${packUrl}`
+}
+
+export function freeVipGroupButtonsNotice(afterDelivery=true,referralCode=''){
+  const {vipUrl,packUrl}=freeVipCheckoutUrls(referralCode)
+  const buttons=[
+    {name:'cta_url',buttonParamsJson:JSON.stringify({display_text:'Quero criar figurinhas ilimitadas',url:vipUrl,merchant_url:vipUrl})},
+    {name:'cta_url',buttonParamsJson:JSON.stringify({display_text:'Pacote criar 10 figurinhas',url:packUrl,merchant_url:packUrl})},
+  ]
+  return proto.Message.fromObject({interactiveMessage:{
+    body:{text:freeVipGroupBody(afterDelivery)},
+    footer:{text:'Escolha uma opção abaixo'},
+    nativeFlowMessage:{messageVersion:1,messageParamsJson:'',buttons},
+  }})
 }

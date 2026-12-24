@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {freeVipNotice,freeVipGroupLinksNotice,planWelcomeNotice,vipGroupUrl} from '../src/free-vip-notice.ts'
+import {freeVipNotice,freeVipGroupButtonsNotice,freeVipGroupLinksNotice,planWelcomeNotice,vipGroupUrl} from '../src/free-vip-notice.ts'
 import {renderPlanCatalog} from '../src/catalog.ts'
 
 test('mensagens de resgate não incluem convite direto e cartão de planos mantém o convite',()=>{
@@ -35,4 +35,15 @@ test('aviso de crédito usado explica a indicação e inclui os dois checkouts',
   assert.equal(links.length,2)
   assert.ok(links.every(url=>url.hostname==='pay.cakto.com.br'))
   assert.notEqual(links[0].pathname,links[1].pathname)
+})
+
+test('cartão de resgate apresenta só os dois botões de checkout e usa os mesmos destinos do texto de contingência',()=>{
+  const code='a'.repeat(32)
+  for(const afterDelivery of [true,false]){
+    const card=freeVipGroupButtonsNotice(afterDelivery,code).interactiveMessage
+    const buttons=card?.nativeFlowMessage?.buttons??[]
+    assert.deepEqual(buttons.map(button=>button.name),['cta_url','cta_url'])
+    const urls=buttons.map(button=>JSON.parse(button.buttonParamsJson??'{}').url)
+    assert.deepEqual(urls,freeVipGroupLinksNotice(afterDelivery,code).split('\n').filter(line=>line.startsWith('https://')))
+  }
 })

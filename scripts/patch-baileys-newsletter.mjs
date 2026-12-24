@@ -45,6 +45,22 @@ async function patchAudioStickerSending(){
   const branch="if (hasNonNullishProperty(message, 'audioStickerMessage')) {\n"+indent+"    return { audioStickerMessage: message.audioStickerMessage }\n"+indent+"}\n"+indent
   await writeFile(path,original.slice(0,at)+branch+original.slice(at))
 }
+// Retries go straight to relayMessage, so it never receives the original send options.
+function groupRetryOptions(message, revokeType){
+  const protocol=message.protocolMessage
+  if(protocol?.type===revokeType&&protocol.key){
+    return {additionalAttributes:{edit:protocol.key.fromMe?'7':'8'}}
+  }
+  const buttons=message.interactiveMessage?.nativeFlowMessage?.buttons
+  if(!buttons?.length||!buttons.every(button=>button.name==='cta_url'))return {}
+  return {additionalNodes:[{
+    tag:'biz',attrs:{},content:[{
+      tag:'interactive',attrs:{type:'native_flow',v:'1'},
+      content:[{tag:'native_flow',attrs:{v:'9',name:'mixed'}}],
+    }],
+  }]}
+}
+
 export async function patchBaileysNewsletter(){
   await patchStickerAudioDecoder()
   await patchAudioStickerSending()
@@ -157,14 +173,29 @@ export const MEDIA_HKDF_KEY_MAPPING = {`,
     'newsletter media type attribute'
   ]])
 
-  await patch('Socket/messages-recv.js',[[
-    `    const handleBadAck = async ({ attrs }) => {
+  await patch('Socket/messages-recv.js',[
+    [
+      'export const makeMessagesRecvSocket = (config) => {',
+      `${groupRetryOptions.toString()}\nexport const makeMessagesRecvSocket = (config) => {`,
+      'group retry metadata helper'
+    ],
+    [
+      '                const msgRelayOpts = { messageId: ids[i] };',
+      `                const msgRelayOpts = {
+                    messageId: ids[i],
+                    ...(isJidGroup(remoteJid) ? groupRetryOptions(msg, proto.Message.ProtocolMessage.Type.REVOKE) : {})
+                };`,
+      'group button and revoke retry metadata'
+    ],
+    [
+      `    const handleBadAck = async ({ attrs }) => {
         const key = { remoteJid: attrs.from, fromMe: true, id: attrs.id };`,
-    `    const handleBadAck = async ({ attrs }) => {
+      `    const handleBadAck = async ({ attrs }) => {
         ev.emit('newsletter.ack', { id: attrs.id, jid: attrs.from, error: attrs.error });
         const key = { remoteJid: attrs.from, fromMe: true, id: attrs.id };`,
-    'newsletter acknowledgement event'
-  ]])
+      'newsletter acknowledgement event'
+    ]
+  ])
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

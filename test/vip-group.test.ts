@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {freeVipNotice,freeVipInteractiveNotice,planWelcomeNotice,vipGroupUrl} from '../src/free-vip-notice.ts'
+import {freeVipNotice,freeVipGroupLinksNotice,planWelcomeNotice,vipGroupUrl} from '../src/free-vip-notice.ts'
 import {renderPlanCatalog} from '../src/catalog.ts'
 
 test('mensagens de resgate não incluem convite direto e cartão de planos mantém o convite',()=>{
@@ -14,29 +14,25 @@ test('mensagens de resgate não incluem convite direto e cartão de planos mant�
 })
 
 
-test('aviso de figurinha grátis no grupo usa apenas os dois botões dos planos',()=>{
-  const message=freeVipInteractiveNotice(true,'','a'.repeat(32)) as any
-  const interactive=message.interactiveMessage
-  assert.match(interactive.body.text,/Sua figurinha grátis foi entregue/)
-  assert.equal(interactive.nativeFlowMessage.buttons.length,2)
-  const buttons=interactive.nativeFlowMessage.buttons.map((button:any)=>({name:button.name,...JSON.parse(button.buttonParamsJson)}))
-  assert.equal(buttons[0].name,'cta_url')
-  assert.equal(buttons[0].display_text,'Quero criar figurinhas ilimitadas')
-  assert.match(buttons[0].url,/convite\/[a-f0-9]{32}\?plano=vip_lifetime/)
-  assert.equal(buttons[1].name,'cta_url')
-  assert.match(buttons[1].url,/convite\/[a-f0-9]{32}\?plano=pack_10/)
-  assert.equal(buttons[1].display_text,'Pacote criar 10 figurinhas')
+test('aviso de entrega apresenta as duas opções com links clicáveis e mantém a indicação da compra',()=>{
+  const referralCode='a'.repeat(32)
+  const message=freeVipGroupLinksNotice(true,referralCode)
+  assert.match(message,/Sua figurinha grátis foi entregue/)
+  assert.match(message,/limite de 10 para 20 segundos/)
+  const links=message.split('\n').filter(line=>line.startsWith('https://')).map(link=>new URL(link))
+  assert.equal(links.length,2)
+  assert.deepEqual(links.map(url=>url.pathname),Array(2).fill('/convite/'+referralCode))
+  assert.deepEqual(links.map(url=>url.searchParams.get('plano')),['vip_lifetime','pack_10'])
 })
 
-
-
-test('aviso de crédito usado explica a indicação e exibe apenas os botões dos planos',()=>{
-  const message=freeVipInteractiveNotice(false,'b'.repeat(32)) as any
-  const interactive=message.interactiveMessage
-  assert.match(interactive.body.text,/Seu crédito grátis já foi usado/)
-  assert.match(interactive.body.text,/A cada 2 amigos/)
-  const buttons=interactive.nativeFlowMessage.buttons.map((button:any)=>({name:button.name,...JSON.parse(button.buttonParamsJson)}))
-  assert.deepEqual(buttons.map((button:any)=>button.name),['cta_url','cta_url'])
-  for(const button of buttons)assert.equal(new URL(button.url).hostname,'pay.cakto.com.br')
-  assert.deepEqual(buttons.map((button:any)=>button.display_text),['Quero criar figurinhas ilimitadas','Pacote criar 10 figurinhas'])
+test('aviso de crédito usado explica a indicação e inclui os dois checkouts',()=>{
+  const message=freeVipGroupLinksNotice(false)
+  assert.match(message,/Seu crédito grátis já foi usado/)
+  assert.match(message,/A cada 2 amigos/)
+  assert.match(message,/VIP vitalício/)
+  assert.match(message,/Pacote 10/)
+  const links=message.split('\n').filter(line=>line.startsWith('https://')).map(link=>new URL(link))
+  assert.equal(links.length,2)
+  assert.ok(links.every(url=>url.hostname==='pay.cakto.com.br'))
+  assert.notEqual(links[0].pathname,links[1].pathname)
 })

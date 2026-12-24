@@ -21,6 +21,26 @@ export function isGroupControlContent(content:unknown){
   return !Object.keys(fields).some(key=>key!=='senderKeyDistributionMessage'&&key!=='messageContextInfo'&&fields[key]!=null)
 }
 
+const stickerEnvelopes=[
+  'audioStickerMessage','associatedChildMessage','deviceSentMessage','ephemeralMessage',
+  'lottieStickerMessage','viewOnceMessage','viewOnceMessageV2','viewOnceMessageV2Extension',
+] as const
+
+function containsGroupSticker(content:unknown,depth=0):boolean{
+  if(!content||typeof content!=='object'||depth>5)return false
+  const fields=content as Record<string,{message?:unknown}|null|undefined>
+  if(fields.stickerMessage)return true
+  return stickerEnvelopes.some(key=>containsGroupSticker(fields[key]?.message,depth+1))
+}
+
+export function classifyGroupMessage(message:{message?:unknown,messageStubType?:number|null},content:unknown){
+  // A CIPHERTEXT stub can coexist with a decoded payload when a stanza contains multiple parts.
+  const isCiphertextStub=message.messageStubType===2
+  if(isWhatsAppGroupSystemEvent(message)&&!isCiphertextStub)return 'control'
+  if(containsGroupSticker(message.message)||containsGroupSticker(content))return 'sticker'
+  return isCiphertextStub||isGroupControlContent(content)?'control':'message'
+}
+
 export type FreeTrialModerationStrike={strikes:number,shouldBan:boolean}
 const postgres=()=>Boolean(process.env.DATABASE_URL||process.env.NODE_ENV==='production')
 let database:DatabaseSync|undefined

@@ -56,7 +56,7 @@ function freeVipCheckoutUrls(referralCode:string){
 
 function freeVipGroupBody(afterDelivery:boolean){
   return afterDelivery
-    ?'🎉 Sua figurinha grátis foi entregue!\n\nGostou? Crie figurinhas ilimitadas com áudio por apenas R$ 13,48 e aumente o limite de 10 para 20 segundos.\n\n👑 Acesso vitalício\n🔥 Liberação automática após a aprovação do pagamento\n💰 Sem mensalidade\n📲 No VIP, envie o link no privado do bot para baixar vídeos públicos do TikTok sem marca d’água.'
+    ?'🎉 Sua figurinha grátis foi entregue!\n\nGostou? Crie figurinhas ilimitadas com áudio por apenas R$ 13,48 e aumente o limite de 10 para 20 segundos.\n\n*Benefícios do VIP*\n👑 Acesso vitalício\n🔥 Liberação automática após a aprovação do pagamento\n💰 Sem mensalidade\n📲 Download de vídeos públicos do TikTok sem marca d’água'
     :'🎁 Seu crédito grátis já foi usado.\n\nCompartilhe seu link e ganhe créditos. A cada 2 amigos que receberem a figurinha grátis ou 1 amigo com pagamento aprovado, você ganha 1 crédito extra.\n\nUse seus créditos com .som no privado do bot.'
 }
 
